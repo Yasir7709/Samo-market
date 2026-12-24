@@ -1,0 +1,74 @@
+import React, { createContext, useContext } from 'react';
+import { I18nManager } from 'react-native';
+import type { AreaId, L10n, Lang, PayMethod, Role } from '../data/types';
+import { money, pct, S, SKey, t as tt, tr as trr } from '../i18n';
+
+export type Route = { key: string; name: string; params?: Record<string, any> };
+
+export type Session = {
+  userId: string | null;
+  role: Role;
+  lang: Lang;
+  area: AreaId;
+  demo: boolean;
+  sound: boolean;
+  seen: string[]; // notice ids already shown
+  pendingPhone?: string;
+  storeId?: string; // which of my stores I am managing
+};
+
+export type PayRequest = { amount: number; method: PayMethod; label: string };
+export type ToastOpts = { link?: { screen: string; params?: Record<string, string> }; action?: { label: string; onPress: () => void }; ms?: number };
+
+export type AppCtx = {
+  instanceId: string;
+  session: Session;
+  setSession: (p: Partial<Session>) => void;
+  stack: Route[];
+  push: (name: string, params?: Record<string, any>) => void;
+  replace: (name: string, params?: Record<string, any>) => void;
+  pop: () => void;
+  resetTo: (tab?: string, then?: { name: string; params?: Record<string, any> }) => void;
+  tab: string;
+  setTab: (t: string) => void;
+  toast: (text: string, opts?: ToastOpts) => void;
+  pay: (r: PayRequest) => Promise<boolean>;
+  width: number;
+  openLink: (link?: { screen: string; params?: Record<string, string> }) => void;
+};
+
+export const Ctx = createContext<AppCtx | null>(null);
+
+export function useApp(): AppCtx {
+  const c = useContext(Ctx);
+  if (!c) throw new Error('no app ctx');
+  return c;
+}
+
+/** Language helpers: text, money and which way rows run. */
+export function useL() {
+  const { session } = useApp();
+  return makeL(session.lang);
+}
+
+export function makeL(lang: Lang) {
+  const rtl = lang === 'ar';
+  // The app flips layout itself (so the language can change without a restart).
+  // If the system already flipped everything, undo our flip.
+  const flip = rtl !== (I18nManager.isRTL === true);
+  return {
+    lang,
+    rtl,
+    row: (flip ? 'row-reverse' : 'row') as 'row' | 'row-reverse',
+    align: (rtl ? 'right' : 'left') as 'left' | 'right',
+    start: (flip ? 'right' : 'left') as 'left' | 'right',
+    end: (flip ? 'left' : 'right') as 'left' | 'right',
+    t: (k: SKey, vars?: Record<string, string | number>) => tt(k, lang, vars),
+    tr: (l?: L10n) => trr(l, lang),
+    m: (n: number) => money(n, lang),
+    pct: (n: number) => pct(n, lang),
+  };
+}
+
+export type LH = ReturnType<typeof makeL>;
+export { S };

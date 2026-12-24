@@ -1,0 +1,643 @@
+import React, { createContext, useContext, useEffect, useRef } from 'react';
+import {
+  ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleProp, Text, TextInput, TextInputProps,
+  TextStyle, View, ViewStyle,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { Art } from '../art/Art';
+import { useApp, useL } from '../core/ctx';
+import { BTN_H, C, F, PAD, R } from '../theme';
+import { Icon, IconName } from './Icon';
+import strokes from './sealStrokes.json';
+
+// ---------- text ----------
+type W = 'r' | 'm' | 's' | 'b';
+const FAM: Record<W, string> = { r: F.regular, m: F.medium, s: F.semibold, b: F.bold };
+
+export function T({
+  children, size = 16, w = 'r', color = C.ink, align, style, center, lh, onPress, selectable, ltr,
+}: {
+  children: React.ReactNode; size?: number; w?: W; color?: string; align?: 'left' | 'right' | 'center'; style?: StyleProp<TextStyle>;
+  center?: boolean; lh?: number; onPress?: () => void; selectable?: boolean; ltr?: boolean;
+}) {
+  const L = useL();
+  // ltr: phone numbers and codes always read left to right, even inside Arabic text.
+  const dirRtl = L.rtl && !ltr;
+  const s = Math.max(12, size);
+  return (
+    <Text
+      {...(Platform.OS === 'web' ? ({ dir: dirRtl ? 'rtl' : 'ltr' } as any) : null)}
+      onPress={onPress}
+      selectable={selectable}
+      style={[
+        {
+          fontFamily: FAM[w], fontSize: s, color, lineHeight: lh ?? Math.round(s * (L.rtl ? 1.55 : 1.4)),
+          textAlign: center ? 'center' : align ?? L.align, writingDirection: dirRtl ? 'rtl' : 'ltr',
+        },
+        style,
+      ]}
+    >
+      {children}
+    </Text>
+  );
+}
+
+// ---------- layout ----------
+export function Row({ children, style, gap, align = 'center' }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; gap?: number; align?: ViewStyle['alignItems'] }) {
+  const L = useL();
+  return <View style={[{ flexDirection: L.row, alignItems: align, gap }, style]}>{children}</View>;
+}
+
+export function Gap({ h = 12 }: { h?: number }) {
+  return <View style={{ height: h }} />;
+}
+
+export function Card({ children, style, pad = 16 }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; pad?: number }) {
+  return <View style={[{ backgroundColor: C.card, borderRadius: R.card, padding: pad }, style]}>{children}</View>;
+}
+
+export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
+  return <View style={[{ height: 1, backgroundColor: C.border }, style]} />;
+}
+
+// ---------- seal / logo ----------
+export function Seal({ size = 30 }: { size?: number }) {
+  return (
+    <View style={{ width: size, height: size, borderRadius: size * 0.18, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center' }}>
+      <Svg width={size * 0.78} height={size * 0.78} viewBox="0 0 100 100">
+        {strokes.lines.map((l, i) => (
+          <Path key={i} d={l.map((p, j) => `${j ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' ')} stroke="#FFFFFF" strokeWidth={strokes.width + 1.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        ))}
+      </Svg>
+    </View>
+  );
+}
+
+export function Logo({ size = 30 }: { size?: number }) {
+  const L = useL();
+  return (
+    <Row gap={8}>
+      <Seal size={size} />
+      <T size={Math.round(size * 0.78)} w="b">{L.t('appName')}</T>
+    </Row>
+  );
+}
+
+// ---------- pictures ----------
+export function Pic({ pic, w, h, radius = 0, style }: { pic?: string; w: number | `${number}%`; h: number | `${number}%`; radius?: number; style?: StyleProp<ViewStyle> }) {
+  const box: ViewStyle = { width: w, height: h, borderRadius: radius, overflow: 'hidden', backgroundColor: C.tab };
+  if (!pic) return <View style={[box, style]} />;
+  if (pic.startsWith('art:')) {
+    return (
+      <View style={[box, style]}>
+        <Art name={pic.slice(4)} width="100%" height="100%" />
+      </View>
+    );
+  }
+  return (
+    <View style={[box, style]}>
+      <Image source={{ uri: pic }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+    </View>
+  );
+}
+
+export function Label({ text, dark = true, style }: { text: string; dark?: boolean; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[{ backgroundColor: dark ? 'rgba(26,26,26,0.88)' : C.card, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 3 }, style]}>
+      <T size={12} w="s" color={dark ? C.white : C.ink} center>
+        {text}
+      </T>
+    </View>
+  );
+}
+
+// ---------- buttons ----------
+type BV = 'ink' | 'red' | 'outline' | 'ghost' | 'soft';
+export function Btn({
+  title, onPress, v = 'ink', disabled, style, small, icon, busy, flex,
+}: {
+  title: string; onPress?: () => void; v?: BV; disabled?: boolean; style?: StyleProp<ViewStyle>; small?: boolean; icon?: IconName; busy?: boolean; flex?: boolean;
+}) {
+  const L = useL();
+  const bg = v === 'ink' ? C.ink : v === 'red' ? C.red : v === 'soft' ? C.tab : 'transparent';
+  const fg = v === 'ink' || v === 'red' ? C.white : C.ink;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={disabled || busy ? undefined : onPress}
+      style={({ pressed }) => [
+        {
+          height: small ? 40 : BTN_H, borderRadius: R.btn, backgroundColor: bg, alignItems: 'center', justifyContent: 'center',
+          paddingHorizontal: small ? 14 : 16, borderWidth: v === 'outline' ? 1.5 : 0, borderColor: C.ink,
+          opacity: disabled ? 0.35 : pressed ? 0.85 : 1, flexDirection: L.row, gap: 8,
+        },
+        flex && { flex: 1 },
+        style,
+      ]}
+    >
+      {busy ? <ActivityIndicator color={fg} /> : null}
+      {icon && !busy ? <Icon name={icon} size={18} color={fg} rtl={L.rtl} /> : null}
+      {!busy ? (
+        <T size={small ? 14 : 16} w="b" color={fg} center style={{ flexShrink: 1 }}>
+          {title}
+        </T>
+      ) : null}
+    </Pressable>
+  );
+}
+
+export function LinkBtn({ title, onPress, color = C.sub, style }: { title: string; onPress: () => void; color?: string; style?: StyleProp<ViewStyle> }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={10} style={[{ paddingVertical: 8 }, style]}>
+      <T size={14} w="s" color={color}>
+        {title}
+      </T>
+    </Pressable>
+  );
+}
+
+export function IconBtn({ name, onPress, size = 40, bg = C.card, color = C.ink, style, label }: { name: IconName; onPress: () => void; size?: number; bg?: string; color?: string; style?: StyleProp<ViewStyle>; label?: string }) {
+  const L = useL();
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => [{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 }, style]}
+    >
+      <Icon name={name} size={size * 0.52} color={color} rtl={L.rtl} />
+    </Pressable>
+  );
+}
+
+// ---------- header ----------
+export function Header({ title, onBack, right, sub }: { title?: string; onBack?: () => void; right?: React.ReactNode; sub?: string }) {
+  const L = useL();
+  const app = useApp();
+  return (
+    <Row style={{ minHeight: 56, paddingHorizontal: PAD - 6, gap: 6 }}>
+      {onBack !== undefined || app.stack.length > 1 ? (
+        <Pressable onPress={onBack ?? app.pop} hitSlop={10} accessibilityLabel={L.t('back')} style={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="back" size={24} rtl={L.rtl} />
+        </Pressable>
+      ) : (
+        <View style={{ width: 6 }} />
+      )}
+      <View style={{ flex: 1 }}>
+        {title ? (
+          <T size={20} w="b">
+            {title}
+          </T>
+        ) : null}
+        {sub ? (
+          <T size={13} color={C.sub}>
+            {sub}
+          </T>
+        ) : null}
+      </View>
+      {right}
+    </Row>
+  );
+}
+
+// ---------- screen with keyboard-safe scroll ----------
+type ScrollCtxT = { focus: (node: View | null) => void };
+const ScrollCtx = createContext<ScrollCtxT | null>(null);
+
+export function Screen({
+  children, header, footer, scroll = true, pad = true, bg = C.bg, top = true, contentStyle, refScroll,
+}: {
+  children: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; scroll?: boolean; pad?: boolean; bg?: string; top?: boolean;
+  contentStyle?: StyleProp<ViewStyle>; refScroll?: React.RefObject<ScrollView | null>;
+}) {
+  const insets = useSafeAreaInsets();
+  const own = useRef<ScrollView>(null);
+  const sv = refScroll ?? own;
+  const content = useRef<View>(null);
+  const ctx: ScrollCtxT = {
+    focus: (node) => {
+      setTimeout(() => {
+        if (!node || !content.current) return;
+        try {
+          node.measureLayout(content.current as any, (_x, y) => {
+            sv.current?.scrollTo({ y: Math.max(0, y - 110), animated: true });
+          }, () => {});
+        } catch {
+          // ignore
+        }
+      }, Platform.OS === 'android' ? 350 : 280);
+    },
+  };
+  // Popups (Sheet, and components marked isSheet) float over the whole screen, not inside the scrolling page.
+  const all = React.Children.toArray(children);
+  const isSheet = (k: React.ReactNode) => React.isValidElement(k) && !!(k.type as any)?.isSheet;
+  const sheets = all.filter(isSheet);
+  const page = all.filter((k) => !isSheet(k));
+  const body = scroll ? (
+    <ScrollView
+      ref={sv}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      contentContainerStyle={{ paddingBottom: 28 }}
+      showsVerticalScrollIndicator={false}
+    >
+      <View ref={content} style={[pad && { paddingHorizontal: PAD }, contentStyle]}>
+        {page}
+      </View>
+    </ScrollView>
+  ) : (
+    <View ref={content} style={[{ flex: 1 }, pad && { paddingHorizontal: PAD }, contentStyle]}>
+      {page}
+    </View>
+  );
+  return (
+    <ScrollCtx.Provider value={ctx}>
+      <View style={{ flex: 1, backgroundColor: bg, paddingTop: top ? insets.top : 0 }}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          {header}
+          <View style={{ flex: 1 }}>{body}</View>
+          {footer ? <Footer>{footer}</Footer> : null}
+        </KeyboardAvoidingView>
+        {sheets}
+      </View>
+    </ScrollCtx.Provider>
+  );
+}
+
+export function Footer({ children }: { children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{ borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bg, paddingHorizontal: PAD, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4 }}>
+      {children}
+    </View>
+  );
+}
+
+// ---------- inputs ----------
+export function Field({
+  label, value, onChangeText, placeholder, keyboardType, multiline, suffix, big, style, autoFocus, maxLength, inputRef, onSubmitEditing, prefix, dir,
+}: {
+  label?: string; value: string; onChangeText: (s: string) => void; placeholder?: string; keyboardType?: TextInputProps['keyboardType'];
+  multiline?: boolean; suffix?: string; big?: boolean; style?: StyleProp<ViewStyle>; autoFocus?: boolean; maxLength?: number;
+  inputRef?: React.RefObject<TextInput | null>; onSubmitEditing?: () => void; prefix?: string; dir?: 'ltr' | 'rtl' | 'auto';
+}) {
+  const L = useL();
+  const sc = useContext(ScrollCtx);
+  const wrap = useRef<View>(null);
+  // Inputs follow the text: Arabic text runs right-to-left, numbers and phone numbers stay readable.
+  const hasArabic = /[؀-ۿ]/.test(value);
+  const rtlText = dir === 'rtl' || (dir !== 'ltr' && (hasArabic || (!value && L.rtl)));
+  return (
+    <View ref={wrap} style={style}>
+      {label ? (
+        <T size={15} w="s" style={{ marginBottom: 8 }}>
+          {label}
+        </T>
+      ) : null}
+      <View style={{ flexDirection: dir === 'ltr' && prefix ? 'row' : L.row, alignItems: multiline ? 'flex-start' : 'center', backgroundColor: C.card, borderRadius: R.field, borderWidth: 1, borderColor: C.border, paddingHorizontal: 16, minHeight: big ? 64 : 52, gap: 8 }}>
+        {prefix ? (
+          <T ltr size={16} color={C.sub}>
+            {prefix}
+          </T>
+        ) : null}
+        <TextInput
+          ref={inputRef}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor="#A39B8F"
+          keyboardType={keyboardType}
+          multiline={multiline}
+          autoFocus={autoFocus}
+          maxLength={maxLength}
+          onSubmitEditing={onSubmitEditing}
+          onFocus={() => sc?.focus(wrap.current)}
+          style={{
+            flex: 1, minWidth: 0, fontFamily: big ? F.bold : F.regular, fontSize: big ? 26 : 16, color: C.ink, paddingVertical: multiline ? 14 : 0,
+            minHeight: multiline ? 110 : big ? 62 : 50, textAlign: rtlText || (dir === 'ltr' && !prefix && L.rtl) ? 'right' : 'left', writingDirection: rtlText ? 'rtl' : 'ltr',
+            textAlignVertical: multiline ? 'top' : 'center',
+            ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
+          }}
+        />
+        {suffix ? (
+          <T size={15} color={C.sub}>
+            {suffix}
+          </T>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** A button that looks like a field and opens our own picker sheet (never a system menu). */
+export function SelectField({ label, value, onPress }: { label?: string; value: string; onPress: () => void }) {
+  const L = useL();
+  return (
+    <View>
+      {label ? (
+        <T size={15} w="s" style={{ marginBottom: 8 }}>
+          {label}
+        </T>
+      ) : null}
+      <Pressable onPress={onPress} style={{ flexDirection: L.row, alignItems: 'center', backgroundColor: C.card, borderRadius: R.field, borderWidth: 1, borderColor: C.border, paddingHorizontal: 16, minHeight: 52, gap: 8 }}>
+        <View style={{ flex: 1, paddingVertical: 12 }}>
+          <T>{value}</T>
+        </View>
+        <Icon name="down" size={20} />
+      </Pressable>
+    </View>
+  );
+}
+
+// ---------- choices ----------
+export function Choice({
+  title, sub, selected, onPress, right, disabled, check = true, style, left,
+}: {
+  title: string; sub?: string; selected?: boolean; onPress?: () => void; right?: React.ReactNode; disabled?: boolean; check?: boolean;
+  style?: StyleProp<ViewStyle>; left?: React.ReactNode;
+}) {
+  const L = useL();
+  return (
+    <Pressable
+      onPress={disabled ? undefined : onPress}
+      style={[
+        {
+          flexDirection: L.row, alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 12, borderRadius: R.card,
+          backgroundColor: selected ? C.selBg : C.card, borderWidth: selected ? 1.5 : 1, borderColor: selected ? C.red : C.border, opacity: disabled ? 0.45 : 1,
+        },
+        style,
+      ]}
+    >
+      {left}
+      <View style={{ flex: 1 }}>
+        <T size={16} w={sub ? 's' : 'r'}>
+          {title}
+        </T>
+        {sub ? (
+          <T size={13} color={C.sub} style={{ marginTop: 2 }}>
+            {sub}
+          </T>
+        ) : null}
+      </View>
+      {right}
+      {check && selected ? <Icon name="check" size={20} color={C.red} stroke={2.2} /> : null}
+    </Pressable>
+  );
+}
+
+export function Radio({ on }: { on: boolean }) {
+  return on ? (
+    <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name="check" size={16} color={C.white} stroke={2.6} />
+    </View>
+  ) : (
+    <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: '#8C857B' }} />
+  );
+}
+
+export function Chip({ title, selected, onPress, disabled, style, strike, minW }: { title: string; selected?: boolean; onPress?: () => void; disabled?: boolean; style?: StyleProp<ViewStyle>; strike?: boolean; minW?: number }) {
+  return (
+    <Pressable
+      onPress={disabled ? undefined : onPress}
+      style={[
+        {
+          minHeight: 46, minWidth: minW, paddingHorizontal: 14, borderRadius: R.btn, alignItems: 'center', justifyContent: 'center',
+          backgroundColor: disabled ? '#EFEAE1' : selected ? C.selBg : C.card, borderWidth: selected ? 1.5 : 1, borderColor: selected ? C.red : C.border,
+        },
+        style,
+      ]}
+    >
+      <T size={14} w={selected ? 's' : 'r'} color={disabled ? C.dim : C.ink} center style={strike ? { textDecorationLine: 'line-through' } : undefined}>
+        {title}
+      </T>
+    </Pressable>
+  );
+}
+
+/** A sideways-scrolling row of chips with visible padding at both edges (flips in Arabic). */
+export function ChipRow({ children, pad = PAD }: { children: React.ReactNode; pad?: number }) {
+  const L = useL();
+  const ref = useRef<ScrollView>(null);
+  return (
+    <ScrollView
+      ref={ref}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={{ marginHorizontal: -pad, flexGrow: 0, transform: L.row === 'row-reverse' ? [{ scaleX: -1 }] : undefined }}
+      contentContainerStyle={{ paddingHorizontal: pad, gap: 8, flexDirection: 'row' }}
+    >
+      {React.Children.map(children, (c) => (c ? <View style={{ transform: L.row === 'row-reverse' ? [{ scaleX: -1 }] : undefined }}>{c}</View> : null))}
+    </ScrollView>
+  );
+}
+
+export function Segments({ items, value, onChange }: { items: { id: string; title: string }[]; value: string; onChange: (id: string) => void }) {
+  const L = useL();
+  return (
+    <View style={{ flexDirection: L.row, backgroundColor: C.tab, borderRadius: R.card, padding: 4 }}>
+      {items.map((it) => (
+        <Pressable key={it.id} onPress={() => onChange(it.id)} style={{ flex: 1, minHeight: 44, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: value === it.id ? C.card : 'transparent', paddingHorizontal: 6 }}>
+          <T size={15} w={value === it.id ? 'b' : 's'} center>
+            {it.title}
+          </T>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  const L = useL();
+  // In Arabic the knob's "on" side is the left (mirror of English).
+  const onSide = L.rtl ? 'flex-start' : 'flex-end';
+  const offSide = L.rtl ? 'flex-end' : 'flex-start';
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: on }}
+      onPress={() => onChange(!on)}
+      hitSlop={8}
+      style={{ width: 54, height: 32, borderRadius: 16, backgroundColor: on ? C.ink : '#8C857B', padding: 3, alignItems: on ? onSide : offSide, justifyContent: 'center' }}
+    >
+      <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: C.white }} />
+    </Pressable>
+  );
+}
+
+export function SwitchRow({ title, sub, on, onChange }: { title: string; sub?: string; on: boolean; onChange: (v: boolean) => void }) {
+  const L = useL();
+  return (
+    <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14, minHeight: 56 }}>
+      <View style={{ flex: 1 }}>
+        <T size={16} w="s">
+          {title}
+        </T>
+        {sub ? (
+          <T size={13} color={C.sub}>
+            {sub}
+          </T>
+        ) : null}
+      </View>
+      <Toggle on={on} onChange={onChange} />
+    </View>
+  );
+}
+
+export function Stepper({ value, onChange, min = 0, max = 99 }: { value: number; onChange: (n: number) => void; min?: number; max?: number }) {
+  const L = useL();
+  return (
+    <View style={{ flexDirection: L.row, alignItems: 'center', backgroundColor: C.card, borderRadius: 22, height: 44, paddingHorizontal: 4, borderWidth: 1, borderColor: '#EFE9DF' }}>
+      <Pressable accessibilityLabel="minus" onPress={() => value > min && onChange(value - 1)} hitSlop={6} style={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center', opacity: value > min ? 1 : 0.35 }}>
+        <Icon name="minus" size={18} color={C.red} stroke={2.4} />
+      </Pressable>
+      <View style={{ minWidth: 26, alignItems: 'center' }}>
+        <T size={16} w="b" center>
+          {value}
+        </T>
+      </View>
+      <Pressable accessibilityLabel="plus" onPress={() => value < max && onChange(value + 1)} hitSlop={6} style={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="plus" size={18} color={C.red} stroke={2.4} />
+      </Pressable>
+    </View>
+  );
+}
+
+// ---------- notices, money card, steps ----------
+export function Notice({ title, text, style, children }: { title?: string; text?: string; style?: StyleProp<ViewStyle>; children?: React.ReactNode }) {
+  return (
+    <View style={[{ backgroundColor: C.notice, borderRadius: R.card, padding: 16 }, style]}>
+      {title ? (
+        <T size={16} w="b">
+          {title}
+        </T>
+      ) : null}
+      {text ? (
+        <T size={14} color={C.ink} style={title ? { marginTop: 2 } : undefined}>
+          {text}
+        </T>
+      ) : null}
+      {children}
+    </View>
+  );
+}
+
+export function MoneyCard({ label, amount, rows }: { label: string; amount: string; rows: { k: string; v: string }[] }) {
+  return (
+    <View style={{ backgroundColor: C.money, borderRadius: R.card, padding: 20 }}>
+      <T size={14} color="#D8D2C8">
+        {label}
+      </T>
+      <T size={34} w="b" color={C.white} lh={46}>
+        {amount}
+      </T>
+      <View style={{ height: 1, backgroundColor: '#3A3A3A', marginVertical: 14 }} />
+      {rows.map((r) => (
+        <KV key={r.k} k={r.k} v={r.v} color={C.white} />
+      ))}
+    </View>
+  );
+}
+
+export function KV({ k, v, color = C.ink, bold, size = 15, sub }: { k: string; v: string; color?: string; bold?: boolean; size?: number; sub?: boolean }) {
+  const L = useL();
+  return (
+    <View style={{ flexDirection: L.row, alignItems: 'flex-start', paddingVertical: 4, gap: 12 }}>
+      <View style={{ flex: 1 }}>
+        <T size={size} w={bold ? 'b' : 'r'} color={sub ? C.sub : color}>
+          {k}
+        </T>
+      </View>
+      <T size={size} w={bold ? 'b' : 'r'} color={color} style={{ flexShrink: 0 }}>
+        {v}
+      </T>
+    </View>
+  );
+}
+
+export function Steps({ items }: { items: string[] }) {
+  const L = useL();
+  return (
+    <View style={{ gap: 12 }}>
+      {items.map((s, i) => (
+        <View key={i} style={{ flexDirection: L.row, alignItems: 'flex-start', gap: 12 }}>
+          <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: C.selBg, alignItems: 'center', justifyContent: 'center' }}>
+            <T size={14} w="b" color={C.red} center>
+              {i + 1}
+            </T>
+          </View>
+          <View style={{ flex: 1, paddingTop: 2 }}>
+            <T size={15}>{s}</T>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export function Avatar({ name, size = 44, bg = C.ink, color = C.white }: { name: string; size?: number; bg?: string; color?: string }) {
+  const ch = (name || '?').trim().charAt(0).toUpperCase();
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+      <T size={size * 0.4} w="b" color={color} center lh={size * 0.6}>
+        {ch}
+      </T>
+    </View>
+  );
+}
+
+export function SectionTitle({ title, right, style }: { title: string; right?: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const L = useL();
+  return (
+    <View style={[{ flexDirection: L.row, alignItems: 'center', marginTop: 22, marginBottom: 12, gap: 10 }, style]}>
+      <View style={{ flex: 1 }}>
+        <T size={18} w="b">
+          {title}
+        </T>
+      </View>
+      {right}
+    </View>
+  );
+}
+
+export function Empty({ text, icon = 'box' }: { text: string; icon?: IconName }) {
+  return (
+    <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}>
+      <Icon name={icon} size={36} color={C.dim} />
+      <T size={15} color={C.sub} center>
+        {text}
+      </T>
+    </View>
+  );
+}
+
+// ---------- bottom sheet (inside the phone, not a system dialog) ----------
+export function Sheet({ visible, onClose, children, dim = true }: { visible: boolean; onClose?: () => void; children: React.ReactNode; dim?: boolean }) {
+  const insets = useSafeAreaInsets();
+  if (!visible) return null;
+  return (
+    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 50 }}>
+      <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: dim ? C.overlay : 'transparent' }} />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={{ backgroundColor: C.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: PAD, paddingTop: 26, paddingBottom: Math.max(insets.bottom, 16) + 8, maxHeight: 640 }}>
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {children}
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+(Sheet as any).isSheet = true;
+
+export function useInterval(fn: () => void, ms: number) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    const h = setInterval(() => ref.current(), ms);
+    return () => clearInterval(h);
+  }, [ms]);
+}
+
+export { C, PAD };

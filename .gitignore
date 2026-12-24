@@ -1,0 +1,13 @@
+node_modules/
+ios/
+android/
+build/
+dist/
+web-build/
+.expo/
+*.ipa
+*.apk
+*.aab
+*.log
+.DS_Store
+shots/

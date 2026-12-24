@@ -1,0 +1,186 @@
+name: Build Samorai (iOS .ipa + Android .apk)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - '**/README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+  NODE_VERSION: '22'
+  # The desktop preview tool (Electron) is not needed to build the phone apps.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  ios:
+    name: iOS (unsigned .ipa)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Expo prebuild (iOS)
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Remove entitlements that need a paid Apple account
+        run: |
+          for f in $(find ios -name "*.entitlements"); do
+            for k in aps-environment com.apple.developer.in-app-payments com.apple.developer.applesignin \
+                     com.apple.developer.associated-domains com.apple.security.application-groups \
+                     com.apple.developer.icloud-container-identifiers com.apple.developer.icloud-services \
+                     com.apple.developer.ubiquity-container-identifiers com.apple.developer.ubiquity-kvstore-identifier; do
+              /usr/libexec/PlistBuddy -c "Delete :$k" "$f" 2>/dev/null || true
+            done
+            echo "== $f"; cat "$f"
+          done
+
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install
+
+      - name: Build Release app (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/Samorai.xcworkspace \
+            -scheme Samorai \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log
+
+      - name: Make Samorai.ipa
+        run: |
+          APP=build/Build/Products/Release-iphoneos/Samorai.app
+          test -d "$APP"
+          test -f "$APP/main.jsbundle" && echo "JavaScript bundle is embedded."
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Samorai.ipa Payload
+          ls -lh Samorai.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samorai-ipa
+          path: Samorai.ipa
+          if-no-files-found: error
+
+      - name: Show errors in the summary
+        if: failure()
+        run: |
+          echo "## iOS build failed" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -h "error:" xcodebuild.log 2>/dev/null | sort -u | head -80 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  android:
+    name: Android (release .apk)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Expo doctor (information only)
+        continue-on-error: true
+        run: npx --yes expo-doctor
+
+      - name: Expo prebuild (Android)
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Check release uses the debug keystore
+        run: grep -n "signingConfig signingConfigs.debug" android/app/build.gradle
+
+      - name: Build release APK (assembleRelease)
+        run: |
+          set -o pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a 2>&1 | tee ../gradle.log
+
+      - name: Rename APK
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Samorai.apk
+          ls -lh Samorai.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samorai-apk
+          path: Samorai.apk
+          if-no-files-found: error
+
+      - name: Show errors in the summary
+        if: failure()
+        run: |
+          echo "## Android build failed" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -h "error:" gradle.log 2>/dev/null | sort -u | head -80 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Publish release "latest"
+    needs: [ios, android]
+    # Publish when iOS worked, even if only Android failed.
+    if: ${{ always() && needs.ios.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samorai-*
+          merge-multiple: true
+          path: out
+
+      - name: Replace the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -lh out
+          gh release delete latest --repo "$REPO" --cleanup-tag --yes || true
+          git ls-remote --tags "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" | grep -q "refs/tags/latest$" && \
+            gh api -X DELETE "repos/${REPO}/git/refs/tags/latest" || true
+          NOTES="Demo build from ${GITHUB_SHA::7}. Install Samorai.ipa with SideStore. Samorai.apk is for Android."
+          if [ ! -f out/Samorai.apk ]; then NOTES="$NOTES (Android build failed this time; only the iPhone file is included.)"; fi
+          gh release create latest out/* --repo "$REPO" --target "$GITHUB_SHA" --title "Samorai (latest)" --notes "$NOTES" --latest

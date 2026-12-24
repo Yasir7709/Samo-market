@@ -1,0 +1,93 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "used item fee",
+   "group": "fees",
+   "value": 3,
+   "unit": "%",
+   "source": "request"
+  },
+  {
+   "name": "ask to pay from balance",
+   "group": "fees",
+   "value": 10,
+   "unit": "SAR",
+   "source": "request"
+  },
+  {
+   "name": "posting blocked after unpaid",
+   "group": "timers",
+   "value": 14,
+   "unit": "days",
+   "source": "request"
+  },
+  {
+   "name": "reminders after",
+   "group": "timers",
+   "value": "3 and 7 days",
+   "source": "request"
+  },
+  {
+   "name": "edit sold price within",
+   "group": "timers",
+   "value": 7,
+   "unit": "days",
+   "source": "request"
+  },
+  {
+   "name": "buyer confirm within",
+   "group": "timers",
+   "value": 3,
+   "unit": "days",
+   "source": "request"
+  },
+  {
+   "name": "store order fee",
+   "group": "fees",
+   "value": 10,
+   "unit": "%",
+   "source": "request"
+  },
+  {
+   "name": "hold time",
+   "group": "timers",
+   "value": 120,
+   "unit": "min",
+   "source": "request"
+  },
+  {
+   "name": "minimum store order",
+   "group": "rules",
+   "value": 30,
+   "unit": "SAR",
+   "source": "request"
+  },
+  {
+   "name": "undo window",
+   "group": "ui",
+   "value": 5,
+   "unit": "s",
+   "source": "request"
+  },
+  {
+   "name": "demo OTP code",
+   "group": "rules",
+   "value": "123456",
+   "source": "request"
+  },
+  {
+   "name": "max photos per post",
+   "group": "rules",
+   "value": 6,
+   "source": "request"
+  },
+  {
+   "name": "booking slot step",
+   "group": "timers",
+   "value": 30,
+   "unit": "min",
+   "estimated": true
+  }
+ ]
+}

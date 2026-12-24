@@ -1,0 +1,75 @@
+{
+  "expo": {
+    "name": "Samorai",
+    "slug": "samorai-market",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "backgroundColor": "#F7F3EC",
+    "ios": {
+      "bundleIdentifier": "com.yasir.samoraimarket",
+      "buildNumber": "1",
+      "supportsTablet": false,
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleAllowMixedLocalizations": true,
+        "NSCameraUsageDescription": "Samorai uses the camera so you can take photos of the items you sell.",
+        "NSPhotoLibraryUsageDescription": "Samorai uses your photos so you can add pictures of the items you sell.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "locales": {
+      "en": "./locales/en.json",
+      "ar": "./locales/ar.json"
+    },
+    "android": {
+      "package": "com.yasir.samoraimarket",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#C8341E"
+      },
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "./plugins/withNoPaidEntitlements",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 120,
+          "resizeMode": "contain",
+          "backgroundColor": "#F7F3EC"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Samorai uses your photos so you can add pictures of the items you sell.",
+          "cameraPermission": "Samorai uses the camera so you can take photos of the items you sell.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/adaptive-icon.png",
+          "color": "#C8341E"
+        }
+      ],
+      "expo-font"
+    ]
+  }
+}
