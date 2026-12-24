@@ -7,6 +7,8 @@ export type Role = 'user' | 'store' | 'admin';
 export type AreaId = 'umluj' | 'rsi' | 'wajh' | 'amaala';
 export type Condition = 'new' | 'good' | 'fair';
 export type PayMethod = 'apple' | 'google' | 'card' | 'mada' | 'visa' | 'cash';
+/** The card behind a payment (Apple Pay / Google Pay use the card inside them). Admin uses it for card costs. */
+export type CardType = 'mada' | 'visa' | 'mastercard' | 'foreign';
 export type ItemCategory = 'furniture' | 'electronics' | 'appliances' | 'home' | 'sports' | 'kids' | 'other';
 
 /** A picture: a bundled illustration ("art:sofa") or a photo file uri. */
@@ -290,6 +292,8 @@ export interface StoreOrder {
   extraFeeNote?: L10n;
   extraSaleId?: string; // the earlier used-item sale that fee belongs to (Admin only)
   creditUsed: number; // app balance used
+  smallFee?: number; // small order fee (orders under SAR 20); goes fully to the app, returned on a full release or refund
+  cardType?: CardType;
   charged: number; // paid by card / Apple Pay = total + extraFee − creditUsed
   status: OrderStatus;
   payMethod: PayMethod;
@@ -383,6 +387,13 @@ export interface Settings {
   categories: L10n[];
   cardCostPct?: number; // estimated card / Apple Pay processing cost, % of what the customer paid
   bookDaysAhead?: number; // bookings up to this many days ahead (a mada hold lasts 14 days at most)
+  smallFeeOn?: boolean; // small order fee on/off
+  smallFeePct?: number; // 6 (%)
+  smallFeeFreeFrom?: number; // SAR 20
+  minOrderAll?: number; // SAR 5: minimum order or booking
+  cardCosts?: Partial<Record<'mada' | 'saudi' | 'foreign', { pct: number; fixed: number }>>; // estimated card costs (Admin)
+  cardVatPct?: number; // 15
+  releaseCost?: number; // cost of releasing a hold (SAR 0 by default)
   demoFailCapture?: boolean; // demo: the next "take the money" fails
   demoFailRelease?: boolean; // demo: the next "release the hold" fails once
 }

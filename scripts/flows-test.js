@@ -79,7 +79,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
 
   // e) Money taken on 30 + 3: the store receives SAR 27 and the app earns SAR 6.
   const slot5 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
-  const b5 = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slot5.time, 'sf_ahmed', 'apple', true);
+  const b5 = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slot5.time, 'sf_ahmed', 'apple', true, undefined, 'mada');
   const o5 = () => db().orders.find((o) => o.id === b5);
   const takeAt = o5().pay.captureAt;
   ok(takeAt === core.startMs(day, slot5.time) - 2 * 3600 * 1000, 'the money is taken 2 hours before the booking (store cancellation time)');
@@ -88,7 +88,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   const p5 = pay.paymentRows(db()).find((r) => r.orderId === b5);
   ok(p5.customerPaid === 33 && p5.storeOrder === 30 && p5.saleFee === 3 && p5.storeReceives === 27 && p5.appEarns === 6, 'e) taken 33 = 30 + 3: store receives SAR 27, app earns SAR 6 (10% fee 3 + sale fee 3)');
   ok(p5.saleId && db().sales.find((x) => x.id === p5.saleId).itemId === item, 'the unpaid sale fee links to that sale');
-  ok(p5.cardCost === 0.5 && p5.appKeeps === 5.5, 'estimated card cost 1.5% (0.50); app keeps 5.50');
+  ok(p5.cardCost === 1.53 && p5.appKeeps === 4.47 && p5.cardType === 'mada', 'mada card cost on 33 = (1% + SAR 1) + VAT = 1.53; app keeps 4.47');
   ok(bal('u_new') === 0, 'the SAR 3 counts as paid now that the money was taken');
   ok(pay.paymentsCsv(db(), [p5]).split('\n').length === 2, 'export: one CSV line per payment');
   // g) The store cancels after the money was taken: the customer gets a full refund.
@@ -225,6 +225,58 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(back === 'لابتوب للبيع ماك ١٦ جيجا', 'English → Arabic gives the original back');
   ok(!!repo.cachedTranslation('ar>en|لابتوب للبيع ماك ١٦ جيجا'), 'translation saved so it is not repeated');
   ok((await translateText('كلمات غير معروفة تمامًا هنا', 'ar', 'en')) === null, 'unknown text: no translation → the original is shown (never empty)');
+
+  // ---------- small order fee and card costs ----------
+  repo.reset();
+  const fees = require(path.join(dir, 'data', 'fees.js'));
+  const S0 = db().settings;
+  ok([5, 8, 10, 15, 20, 25].map((v) => fees.smallOrderFee(S0, v)).join() === '0.9,0.75,0.6,0.3,0,0', `fee table: SAR 5/8/10/15/20/25 → ${[5, 8, 10, 15, 20, 25].map((v) => fees.smallOrderFee(S0, v)).join(' / ')}`);
+  const line = (price) => [{ productId: 'p_c1_day', name: { en: 'Coffee', ar: 'قهوة' }, qty: 1, price }];
+  const row = (id) => pay.paymentRows(db()).find((r) => r.orderId === id);
+  const ord = (o) => db().orders.find((x) => x.id === o);
+  // SAR 8 order: customer pays 8.75, store receives 7.20, app fees 1.55; app keeps ~0.30 mada, 0.15 Saudi Visa, 0.02 foreign.
+  ok(bal('u_user3') === 0, 'User 3 owes nothing');
+  const q8 = quote('u_user3', 'st_cafe1', line(8), 'pickup', false);
+  ok(q8.total === 8 && q8.smallFee === 0.75 && q8.charged === 8.75, `SAR 8 order: small order fee 0.75, customer pays ${q8.charged}`);
+  const keeps = {};
+  for (const card of ['mada', 'visa', 'mastercard', 'foreign']) {
+    const id = repo.placeOrder('st_cafe1', 'u_user3', line(8), 'pickup', 'apple', false, card);
+    repo.setOrderStatus(id, 'accepted');
+    const r = row(id);
+    ok(ord(id).charged === 8.75 && r.storeReceives === 7.2 && r.storeFee === 0.8 && r.appEarns === 1.55 && r.smallFee === 0.75, `SAR 8 (${card}): paid 8.75, store receives 7.20, app fees 1.55 (10% 0.80 + small fee 0.75)`);
+    keeps[card] = r.appKeeps;
+  }
+  ok(keeps.mada === 0.3 && keeps.visa === 0.15 && keeps.mastercard === 0.15 && keeps.foreign === 0.02, `app keeps after card cost: mada ${keeps.mada}, Saudi Visa ${keeps.visa}, Mastercard ${keeps.mastercard}, foreign ${keeps.foreign}`);
+  // SAR 20 order: no small order fee, store receives 18, app fee 2.
+  const q20 = quote('u_user3', 'st_cafe1', line(20), 'pickup', false);
+  const o20 = repo.placeOrder('st_cafe1', 'u_user3', line(20), 'pickup', 'apple', false, 'mada');
+  repo.setOrderStatus(o20, 'accepted');
+  ok(q20.smallFee === 0 && q20.charged === 20 && row(o20).storeReceives === 18 && row(o20).appEarns === 2, 'SAR 20 order: no small order fee, store receives 18, app fee 2');
+  // SAR 8 order + SAR 3 old sale fee: customer pays 11.75; the store sees only its SAR 8 order.
+  ok(bal('u_user1') === 3, 'User 1 owes an earlier SAR 3 sale fee');
+  const q83 = quote('u_user1', 'st_cafe1', line(8), 'pickup', true);
+  ok(q83.smallFee === 0.75 && q83.extraFee === 3 && q83.charged === 11.75, `SAR 8 + small fee 0.75 + earlier sale fee 3 = ${q83.charged} (the small fee is not charged on the old 3)`);
+  const o83 = repo.placeOrder('st_cafe1', 'u_user1', line(8), 'pickup', 'apple', true, 'mada');
+  repo.setOrderStatus(o83, 'accepted');
+  ok(ord(o83).total === 8 && ord(o83).fee === 0.8 && row(o83).storeReceives === 7.2 && ord(o83).charged === 11.75, 'the store sees its SAR 8 order, its 10% fee (0.80) and 7.20; Pay, bank and receipt all show 11.75');
+  ok(row(o83).appEarns === 4.55, 'app earns 10% 0.80 + small fee 0.75 + sale fee 3 = 4.55');
+  // SAR 4 order: cannot continue; add SAR 1.
+  const q4 = quote('u_user3', 'st_cafe1', line(4), 'pickup', false);
+  ok(q4.belowMin === 1 && repo.placeOrder('st_cafe1', 'u_user3', line(4), 'pickup', 'apple', false) === null, 'SAR 4 order: cannot continue, "Add SAR 1 more to order"');
+  // Full release and full refund return the small order fee too.
+  const oRel = repo.placeOrder('st_cafe1', 'u_user3', line(8), 'pickup', 'apple', false, 'mada');
+  repo.setOrderStatus(oRel, 'cancelled', 'Busy');
+  ok(ord(oRel).pay.state === 'released' && row(oRel).appEarns === 0 && row(oRel).cardCost === 0, 'released hold: nothing taken (fee included), release cost SAR 0 by default');
+  const oRef = repo.placeOrder('st_cafe1', 'u_user3', line(8), 'pickup', 'apple', false, 'mada');
+  repo.setOrderStatus(oRef, 'accepted');
+  repo.setOrderStatus(oRef, 'cancelled', 'Machine broken');
+  const rr = db().refunds.find((r) => r.id === ord(oRef).refundId);
+  ok(rr.amount === 8.75 && row(oRef).loss === 'refunded' && row(oRef).appKeeps === -1.25, 'refund after the money was taken: full 8.75 back (fee too); the card cost 1.25 is a loss (shown in brown)');
+  ok(fees.cardCost(S0, 8.75, 'mada') === 1.25 && fees.cardCost(S0, 8.75, 'visa') === 1.4 && fees.cardCost(S0, 8.75, 'foreign') === 1.53, 'card cost = (rate × amount paid + SAR 1) + 15% VAT');
+  ok(fees.addSar(0.1, 0.2) === 0.3 && fees.toH(8.75) === 875, 'money is added in whole halalas (0.10 + 0.20 = 0.30 exactly)');
+  repo.setSettings({ smallFeeOn: false });
+  ok(quote('u_user3', 'st_cafe1', line(8), 'pickup', false).smallFee === 0, 'Admin can turn the fee off');
+  repo.setSettings({ smallFeeOn: true, smallFeePct: 6, smallFeeFreeFrom: 20, minOrderAll: 5 });
 
   // ---------- product options, cart lines, prices kept ----------
   const menu = require(path.join(dir, 'data', 'menu.js'));

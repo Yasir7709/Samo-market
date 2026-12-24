@@ -1,0 +1,40 @@
+import type { L10n } from './data/types';
+
+/** Text for the automatic small order fee and the Admin card costs. */
+export const S5 = {
+  subtotal: { en: 'Subtotal', ar: 'المجموع الفرعي' },
+  smallFeeLine: { en: 'Small order fee', ar: 'رسوم الطلب الصغير' },
+  smallFeeInfo: { en: 'This helps cover payment costs on small orders. The bigger your order, the smaller the fee. Free from {p}.', ar: 'تساعد على تغطية تكاليف الدفع للطلبات الصغيرة. كلما كبر طلبك قلّت الرسوم. مجانية من {p}.' },
+  earlierSaleFee: { en: 'Earlier sale fee', ar: 'رسوم بيع سابقة' },
+  addMoreToOrder: { en: 'Add {p} more to order', ar: 'أضف {p} لإتمام الطلب' },
+  continueBtn: { en: 'Continue', ar: 'متابعة' },
+  continueOrder: { en: 'Continue · {n} · {p}', ar: 'متابعة · {n} · {p}' },
+  continueBooking: { en: 'Continue: {n}, {d} {t}', ar: 'متابعة: {n}، {d} {t}' },
+  viewOrder2: { en: 'View order · {n} · {p}', ar: 'عرض الطلب · {n} · {p}' },
+  // ---- TEST payment sheet ----
+  testCard: { en: 'Card used (test)', ar: 'البطاقة المستخدمة (تجربة)' },
+  cardMada: { en: 'mada', ar: 'مدى' },
+  cardVisa: { en: 'Saudi Visa', ar: 'فيزا سعودية' },
+  cardMaster: { en: 'Mastercard', ar: 'ماستركارد' },
+  cardForeign: { en: 'Foreign card', ar: 'بطاقة أجنبية' },
+  // ---- Admin ----
+  smallFeeSettings: { en: 'Small order fee', ar: 'رسوم الطلب الصغير' },
+  smallFeeOnLbl: { en: 'Charge a small order fee', ar: 'تطبيق رسوم الطلب الصغير' },
+  smallFeePctLbl: { en: 'Fee % of the missing amount', ar: 'نسبة الرسوم من المبلغ الناقص' },
+  smallFeeFreeLbl: { en: 'Free from', ar: 'مجانية من' },
+  minOrderAllLbl: { en: 'Minimum order or booking', ar: 'الحد الأدنى للطلب أو الحجز' },
+  cardCostsLbl: { en: 'Card costs (estimate, + VAT)', ar: 'تكاليف البطاقات (تقديرية، + الضريبة)' },
+  cardPctLbl: { en: '{c}: %', ar: '{c}: %' },
+  cardFixedLbl: { en: '{c}: fixed (halalas)', ar: '{c}: مبلغ ثابت (هللة)' },
+  vatLbl: { en: 'VAT on card costs', ar: 'الضريبة على تكاليف البطاقات' },
+  releaseCostLbl: { en: 'Release cost per hold (halalas)', ar: 'تكلفة إلغاء الحجز (هللة)' },
+  cardSaudi: { en: 'Saudi Visa / Mastercard', ar: 'فيزا / ماستركارد سعودية' },
+  cardCostShort: { en: 'Card cost', ar: 'تكلفة البطاقة' },
+  cardLbl: { en: 'Card', ar: 'البطاقة' },
+  perCardTotals: { en: 'Per card type', ar: 'حسب نوع البطاقة' },
+  smallFeesTotal: { en: 'Small order fees', ar: 'رسوم الطلبات الصغيرة' },
+  lossCard: { en: 'Loss: the card cost is more than the app\'s fees', ar: 'خسارة: تكلفة البطاقة أكبر من رسوم التطبيق' },
+  lossRefunded: { en: 'Loss: refunded after the money was taken (card cost not returned)', ar: 'خسارة: استُرد بعد الخصم (تكلفة البطاقة لا تُسترد)' },
+  lossReleased: { en: 'Loss: release cost of the hold', ar: 'خسارة: تكلفة إلغاء الحجز' },
+  minDeliveryLbl: { en: 'Minimum for delivery', ar: 'الحد الأدنى للتوصيل' },
+} satisfies Record<string, L10n>;

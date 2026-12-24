@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from 'react';
 import { I18nManager } from 'react-native';
-import type { AreaId, L10n, Lang, PayMethod, Role } from '../data/types';
+import type { AreaId, CardType, L10n, Lang, PayMethod, Role } from '../data/types';
 import { money, pct, S, SKey, t as tt, tr as trr } from '../i18n';
 
 export type Route = { key: string; name: string; params?: Record<string, any> };
@@ -35,7 +35,8 @@ export type AppCtx = {
   tab: string;
   setTab: (t: string) => void;
   toast: (text: string, opts?: ToastOpts) => void;
-  pay: (r: PayRequest) => Promise<boolean>;
+  /** TEST payment sheet: resolves to the card used (mada, Visa, Mastercard, foreign) or false if it failed. */
+  pay: (r: PayRequest) => Promise<false | CardType>;
   width: number;
   openLink: (link?: { screen: string; params?: Record<string, string> }) => void;
   /** Opens photos full screen (pinch, double tap, swipe, swipe down to close). */

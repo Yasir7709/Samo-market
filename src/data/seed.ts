@@ -407,6 +407,10 @@ export function makeSeed(now = clockNow()): DB {
  * new food orders are HELD with an answer time, everything else was PAID (refunded ones REFUNDED).
  */
 export function seedPayments(orders: StoreOrder[], ledger: LedgerEntry[], now: number, answerMinutes: number, legacy = false) {
+  const cards = ['mada', 'visa', 'mada', 'foreign', 'mastercard'] as const;
+  orders.forEach((o, i) => {
+    if (o.kind !== 'block' && !o.cardType) o.cardType = cards[i % cards.length];
+  });
   for (const o of orders) {
     if (o.kind === 'block' || o.pay) continue;
     if (o.kind === 'booking' && o.status === 'new') o.status = 'accepted';

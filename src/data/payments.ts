@@ -15,7 +15,8 @@
 import { clockNow } from '../core/clock';
 import { round2 } from '../i18n';
 import { DAY, findStore, notify, notifyAdmins, startMs, uid, updateDue } from './core';
-import type { DB, OrderPay, StoreOrder } from './types';
+import { addSar, cardCost, costKeyOf, fromH, toH } from './fees';
+import type { CardType, DB, OrderPay, StoreOrder } from './types';
 
 // ---------- simulated payment company (demo) ----------
 /** Replace these three calls with the real payment company's API (through a server) later. */
@@ -133,10 +134,12 @@ export type PaymentRow = {
   status: PayStatus;
   refundAmount: number;
   ref?: string;
+  smallFee: number; // small order fee (to the app; 0 if refunded or not taken)
+  cardType: CardType;
+  loss?: 'card_cost' | 'refunded' | 'released'; // the app lost more than SAR 0.05 on this payment
 };
 
 export function paymentRows(d: DB): PaymentRow[] {
-  const pct = d.settings.cardCostPct ?? 1.5;
   return d.orders
     .filter((o) => o.kind !== 'block' && (o.charged > 0 || o.creditUsed > 0))
     .map((o) => {
@@ -149,18 +152,36 @@ export function paymentRows(d: DB): PaymentRow[] {
             : r.status === 'card_pending' || r.status === 'card_done' ? 'refunded_card'
               : r.status === 'requested' ? 'refund_requested' : 'refund_pending';
       const taken = isTaken(o);
-      const storeFee = refunded || !taken ? 0 : round2((o.total * o.feeRate) / 100);
-      const storeReceives = refunded || !taken ? 0 : round2(o.total - storeFee);
+      const cardType: CardType = o.cardType ?? (o.payMethod === 'mada' ? 'mada' : 'visa');
+      const storeFee = refunded || !taken ? 0 : fromH(Math.round((toH(o.total) * o.feeRate) / 100));
+      const storeReceives = refunded || !taken ? 0 : fromH(toH(o.total) - toH(storeFee));
       const saleFee = taken ? o.extraFee : 0;
-      const appEarns = round2(storeFee + saleFee);
-      const cardCost = taken ? round2((o.charged * pct) / 100) : 0;
+      const smallFee = taken && !refunded ? o.smallFee ?? 0 : 0;
+      const appEarns = addSar(storeFee, saleFee, smallFee);
+      // Card cost on the full amount paid by card. Taken then refunded → the cost is a loss. Released hold → the release cost.
+      const cost = ps === 'released' ? d.settings.releaseCost ?? 0 : taken ? cardCost(d.settings, o.charged, cardType) : 0;
+      const appKeeps = fromH(toH(appEarns) - toH(cost));
+      const loss = appKeeps < -0.05 ? (ps === 'released' ? 'released' : refunded ? 'refunded' : 'card_cost') : undefined;
       return {
         orderId: o.id, at: o.at, storeId: o.storeId, buyerId: o.buyerId, kind: o.kind, customerPaid: o.charged, creditUsed: o.creditUsed,
-        storeOrder: o.total, saleFee, saleId: o.extraSaleId, storeFee, storeFeeRate: o.feeRate, storeReceives, appEarns, cardCost,
-        appKeeps: round2(appEarns - cardCost), status, refundAmount: refunded ? r!.amount : 0, ref: o.pay?.ref,
-      };
+        storeOrder: o.total, saleFee, saleId: o.extraSaleId, storeFee, storeFeeRate: o.feeRate, storeReceives, appEarns, cardCost: cost,
+        appKeeps, status, refundAmount: refunded ? r!.amount : 0, ref: o.pay?.ref, smallFee, cardType, loss,
+      } as PaymentRow;
     })
     .sort((a, b) => b.at - a.at);
+}
+
+/** Totals per card type: count, card cost and what the app keeps. */
+export function cardTotals(rows: PaymentRow[]) {
+  const out: Record<string, { n: number; cost: number; keeps: number }> = {};
+  for (const r of rows) {
+    const k = costKeyOf(r.cardType);
+    const t = (out[k] = out[k] ?? { n: 0, cost: 0, keeps: 0 });
+    t.n++;
+    t.cost = addSar(t.cost, r.cardCost);
+    t.keeps = addSar(t.keeps, r.appKeeps);
+  }
+  return out;
 }
 
 /** Totals for a period: 10% store fees and 3% sale fees kept separate. Held or released money is not earned. */
@@ -178,6 +199,7 @@ export function paymentTotals(d: DB, rows: PaymentRow[], since: number) {
     storeReceives: sum((r) => r.storeReceives),
     saleFeesEarned: round2(salesInRange.reduce((a, s) => a + s.fee, 0)), // 3% fees from cash sales in the period
     saleFeesCollected: sum((r) => r.saleFee), // earlier 3% fees taken inside store payments
+    smallFees: sum((r) => r.smallFee), // small order fees (to the app)
     refunds: sum((r) => r.refundAmount),
     cardCost: sum((r) => r.cardCost),
     appKeeps: sum((r) => r.appKeeps),
@@ -196,8 +218,8 @@ export const periodStart = (p: 'today' | 'week' | 'month' | 'all') => {
 export function paymentsCsv(d: DB, rows: PaymentRow[]) {
   const name = (id: string) => d.users.find((u) => u.id === id)?.name ?? id;
   const store = (id: string) => d.stores.find((s) => s.id === id)?.name.en ?? id;
-  const head = ['date', 'order', 'reference', 'store', 'customer', 'customer_paid', 'balance_used', 'store_order', 'unpaid_sale_fee', 'sale_id', 'store_fee_10', 'store_receives', 'app_earns', 'card_cost_est', 'app_keeps', 'status'];
-  const lines = rows.map((r) => [new Date(r.at).toISOString(), r.orderId, r.ref ?? '', store(r.storeId), name(r.buyerId), r.customerPaid, r.creditUsed, r.storeOrder, r.saleFee, r.saleId ?? '', r.storeFee, r.storeReceives, r.appEarns, r.cardCost, r.appKeeps, r.status]
+  const head = ['date', 'order', 'reference', 'store', 'customer', 'card', 'customer_paid', 'balance_used', 'store_order', 'small_order_fee', 'unpaid_sale_fee', 'sale_id', 'store_fee_10', 'store_receives', 'app_earns', 'card_cost_est', 'app_keeps', 'status'];
+  const lines = rows.map((r) => [new Date(r.at).toISOString(), r.orderId, r.ref ?? '', store(r.storeId), name(r.buyerId), r.cardType, r.customerPaid, r.creditUsed, r.storeOrder, r.smallFee, r.saleFee, r.saleId ?? '', r.storeFee, r.storeReceives, r.appEarns, r.cardCost, r.appKeeps, r.status]
     .map((v) => (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v))).join(','));
   return [head.join(','), ...lines].join('\n');
 }

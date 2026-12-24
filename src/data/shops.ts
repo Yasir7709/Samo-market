@@ -6,14 +6,19 @@ import {
   balanceOf, createRefund, lastFeeSaleId, DAY, dateOf, fee, findStore, freeCancelUntil, freeTimes, hhmm, isOpenNow, logAdmin, MIN, nextOpening, notify, notifyAdmins,
   quote, staffFree, startMs, state, storeAccepting, textOf, toMin, uid, update, updateDue,
 } from './core';
-import type { AreaId, DayHours, L10n, OrderLine, PayMethod, Product, Refund, Settings, Staff, Store, StoreOrder } from './types';
+import type { AreaId, CardType, DayHours, L10n, OrderLine, PayMethod, Product, Refund, Settings, Staff, Store, StoreOrder } from './types';
+import { addSar } from './fees';
+
+/** Card behind a payment when none was chosen (demo): mada for mada, Visa otherwise. */
+const defaultCard = (m: PayMethod): CardType => (m === 'mada' ? 'mada' : 'visa');
 
 export const shopRepo = {
   /** Food and product orders: the money is held now and taken when the store accepts. The store must answer in time while open. */
-  placeOrder(storeId: string, buyerId: string, lines: OrderLine[], delivery: 'pickup' | 'delivery', payMethod: PayMethod, useCredit: boolean): string | null {
+  placeOrder(storeId: string, buyerId: string, lines: OrderLine[], delivery: 'pickup' | 'delivery', payMethod: PayMethod, useCredit: boolean, cardType?: CardType): string | null {
     const s = findStore(state.db, storeId);
     if (!s || !storeAccepting(s) || s.ownerId === buyerId || !lines.length) return null;
     const q = quote(buyerId, storeId, lines, delivery, useCredit);
+    if (q.belowMin > 0) return null; // minimum order (SAR 5)
     const id = uid('o');
     update((d) => {
       const st = findStore(d, storeId)!;
@@ -24,7 +29,7 @@ export const shopRepo = {
       const o: StoreOrder = {
         id, storeId, buyerId, kind: 'order', lines, delivery, deliveryFee: q.deliveryFee, subtotal: q.subtotal, discount: q.discount, total: q.total,
         feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, extraSaleId: q.extraFee ? lastFeeSaleId(d, buyerId) : undefined, creditUsed: q.creditUsed,
-        charged: q.charged, status: 'new', payMethod, readyAt: hhmm(Math.min(rm, 24 * 60 - 15)), readyDay: dayKey(ready.getTime()), at: clockNow(), updatedAt: clockNow(),
+        smallFee: q.smallFee, cardType: cardType ?? defaultCard(payMethod), charged: q.charged, status: 'new', payMethod, readyAt: hhmm(Math.min(rm, 24 * 60 - 15)), readyDay: dayKey(ready.getTime()), at: clockNow(), updatedAt: clockNow(),
         answerBy: startAt + d.settings.answerMinutes * MIN, nudged: [],
       };
       d.orders.unshift(o);
@@ -74,7 +79,7 @@ export const shopRepo = {
    * Bookings are confirmed at once (no Accept). The money is held now and taken when free cancellation ends.
    * The time is checked again at the moment of payment: if it was just taken, nothing is held.
    */
-  placeBooking(storeId: string, buyerId: string, serviceId: string, day: string, time: string, staffId: string | 'any', payMethod: PayMethod, useCredit: boolean, lockId?: string): string | null {
+  placeBooking(storeId: string, buyerId: string, serviceId: string, day: string, time: string, staffId: string | 'any', payMethod: PayMethod, useCredit: boolean, lockId?: string, cardType?: CardType): string | null {
     const s = findStore(state.db, storeId);
     const p = s?.products.find((x) => x.id === serviceId);
     if (!s || !p || !storeAccepting(s) || s.ownerId === buyerId) return null;
@@ -85,13 +90,14 @@ export const shopRepo = {
     if (!chosen) return null;
     const line: OrderLine = { productId: p.id, name: p.name, qty: 1, price: p.salePrice ?? p.price };
     const q = quote(buyerId, storeId, [line], 'pickup', useCredit);
+    if (q.belowMin > 0) return null; // minimum booking (SAR 5)
     const id = uid('o');
     update((d) => {
       const st = findStore(d, storeId)!;
       const o: StoreOrder = {
         id, storeId, buyerId, kind: 'booking', lines: [line], delivery: 'pickup', deliveryFee: 0, subtotal: q.subtotal, discount: q.discount, total: q.total,
         feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, extraSaleId: q.extraFee ? lastFeeSaleId(d, buyerId) : undefined, creditUsed: q.creditUsed,
-        charged: q.charged, status: 'accepted', payMethod, booking: { day, time, minutes, staffId: chosen.id, anyStaff: staffId === 'any' }, at: clockNow(), updatedAt: clockNow(),
+        smallFee: q.smallFee, cardType: cardType ?? defaultCard(payMethod), charged: q.charged, status: 'accepted', payMethod, booking: { day, time, minutes, staffId: chosen.id, anyStaff: staffId === 'any' }, at: clockNow(), updatedAt: clockNow(),
       };
       d.orders.unshift(o);
       d.locks = (d.locks ?? []).filter((l) => l.id !== lockId);
@@ -212,7 +218,7 @@ export const shopRepo = {
     update((d) => {
       const o = d.orders.find((x) => x.id === orderId);
       if (!o || o.refundId) return;
-      const r: Refund = { id: uid('rf'), orderId, userId, storeId: o.storeId, amount: o.total, reason: kind, note, status: 'requested', createdAt: clockNow() };
+      const r: Refund = { id: uid('rf'), orderId, userId, storeId: o.storeId, amount: addSar(o.total, o.smallFee ?? 0), reason: kind, note, status: 'requested', createdAt: clockNow() };
       d.refunds.unshift(r);
       o.refundId = r.id;
       d.reports.unshift({ id: uid('r'), kind: 'order', targetId: orderId, by: userId, reason: kind === 'return' ? 'return' : 'problem', note, at: clockNow(), status: 'open' });

@@ -3,7 +3,9 @@ import React, { useMemo, useState } from 'react';
 import { Platform, Pressable, Share, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { repo, useDB } from '../data/repo';
-import { paymentRows, paymentsCsv, paymentTotals, PaymentRow, PayStatus, periodStart } from '../data/payments';
+import { cardTotals, paymentRows, paymentsCsv, paymentTotals, PaymentRow, PayStatus, periodStart } from '../data/payments';
+import type { CostKey } from '../data/fees';
+import type { CardType } from '../data/types';
 import { ago, dateLabel, dayKey, timeLabel, clockOf } from '../i18n';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -53,7 +55,7 @@ export function AdminPayments(_: ScreenProps) {
   const customers = [...new Set(all.map((r) => r.buyerId))];
   const okDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
   const list = all.filter((r) => (!store || r.storeId === store) && (!user || r.buyerId === user) && (!okDate(from) || dayKey(r.at) >= from) && (!okDate(to) || dayKey(r.at) <= to));
-  const pct = db.settings.cardCostPct ?? 1.5;
+  const perCard = cardTotals(list.filter((r) => r.at >= periodStart(period)));
   return (
     <Screen header={<Header title={L.t('paymentsPage')} sub={L.t('admin')} />} footer={<Btn title={L.t('exportFile')} onPress={async () => { await exportCsv(paymentsCsv(db, list)); app.toast(L.t('exported', { n: list.length })); }} />}>
       <Segments items={[{ id: 'today', title: L.t('pToday') }, { id: 'week', title: L.t('pWeek') }, { id: 'month', title: L.t('pMonth') }]} value={period} onChange={(v) => setPeriod(v as any)} />
@@ -64,10 +66,15 @@ export function AdminPayments(_: ScreenProps) {
         { k: L.t('storeFees10'), v: L.m(totals.storeFees) },
         { k: L.t('saleFees3'), v: L.m(totals.saleFeesEarned) },
         { k: L.t('saleFeesCollected'), v: L.m(totals.saleFeesCollected) },
+        { k: L.t('smallFeesTotal'), v: L.m(totals.smallFees) },
         { k: L.t('storeReceives'), v: L.m(totals.storeReceives) },
         { k: L.t('refundsTotal'), v: L.m(totals.refunds) },
-        { k: L.t('cardCostEst', { r: L.pct(pct) }), v: L.m(-totals.cardCost) },
+        { k: L.t('cardCostShort'), v: L.m(-totals.cardCost) },
       ]} />
+      <T size={15} w="s" style={{ marginTop: 14, marginBottom: 6 }}>{L.t('perCardTotals')}</T>
+      <Card>
+        {(['mada', 'saudi', 'foreign'] as const).map((k) => { const t = perCard[k]; return <KV key={k} k={`${cardName(k, L)} · ${t?.n ?? 0}`} v={`−${L.m(t?.cost ?? 0)} → ${L.m(t?.keeps ?? 0)}`} />; })}
+      </Card>
       <T size={15} w="s" style={{ marginTop: 16, marginBottom: 8 }}>{L.t('filters')}</T>
       <ChipRow>
         <Chip title={L.t('allStores')} selected={!store} onPress={() => setStore('')} />
@@ -94,11 +101,13 @@ function PaymentItem({ r }: { r: PaymentRow }) {
   const db = useDB();
   const o = db.orders.find((x) => x.id === r.orderId);
   return (
-    <Pressable onPress={() => app.push('adminPayment', { orderId: r.orderId })} style={{ flexDirection: L.row, alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
+    <Pressable onPress={() => app.push('adminPayment', { orderId: r.orderId })} style={{ flexDirection: L.row, alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: r.loss ? 8 : 0, borderRadius: r.loss ? 10 : 0, backgroundColor: r.loss ? '#F6E7DE' : 'transparent', borderBottomWidth: 1, borderBottomColor: C.border }}>
       <View style={{ flex: 1 }}>
         <T size={15} w="s">{`${L.tr(db.stores.find((s) => s.id === r.storeId)?.name)} · ${repo.user(r.buyerId)?.name ?? ''}`}</T>
         <T size={13} color={C.sub}>{`${o ? orderTitle(o, L) : ''} · ${ago(r.at, L.lang)}`}</T>
-        <T size={13} color={C.sub}>{`${L.t('customerPaid')} ${L.m(r.customerPaid)}${r.saleFee ? ` · ${L.t('unpaidSaleFee')} ${L.m(r.saleFee)}` : ''} · ${L.t('appEarns')} ${L.m(r.appEarns)}`}</T>
+        <T size={13} color={C.sub}>{`${L.t('customerPaid')} ${L.m(r.customerPaid)} · ${cardName(r.cardType, L)}${r.smallFee ? ` · ${L.t('smallFeeLine')} ${L.m(r.smallFee)}` : ''}${r.saleFee ? ` · ${L.t('unpaidSaleFee')} ${L.m(r.saleFee)}` : ''}`}</T>
+        <T size={13} w="s" color={r.loss ? C.brown : C.sub}>{`${L.t('appEarns')} ${L.m(r.appEarns)} · ${L.t('cardCostShort')} −${L.m(r.cardCost)} · ${L.t('appKeeps')} ${L.m(r.appKeeps)}`}</T>
+        {r.loss ? <T size={12} w="s" color={C.brown}>{lossText(r, L)}</T> : null}
         <Pill text={payStatusText(r.status, L)} tone={tone(r.status)} />
       </View>
       <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
@@ -117,7 +126,6 @@ export function AdminPayment({ params }: ScreenProps) {
   const s = db.stores.find((x) => x.id === r.storeId);
   const sale = r.saleId ? db.sales.find((x) => x.id === r.saleId) : undefined;
   const saleItem = sale ? db.items.find((x) => x.id === sale.itemId) : undefined;
-  const pct = db.settings.cardCostPct ?? 1.5;
   return (
     <Screen header={<Header title={L.t('paymentDetail')} sub={`${L.tr(s?.name)} · ${repo.user(r.buyerId)?.name ?? ''}`} />}>
       <T size={14} color={C.sub}>{`${orderTitle(o, L)} · ${dateLabel(r.at, L.lang)} ${timeLabel(clockOf(r.at), L.lang)}`}</T>
@@ -125,9 +133,11 @@ export function AdminPayment({ params }: ScreenProps) {
       {r.ref ? <T size={12} color={C.sub} ltr>{L.t('payRef', { r: r.ref })}</T> : null}
       <Card style={{ marginTop: 14 }}>
         <KV k={L.t('customerPaid')} v={L.m(r.customerPaid)} bold size={18} />
+        <KV k={L.t('cardLbl')} v={cardName(r.cardType, L)} sub />
         {r.creditUsed ? <KV k={L.t('balanceUsedLbl')} v={L.m(r.creditUsed)} sub /> : null}
         <Divider style={{ marginVertical: 8 }} />
         <KV k={L.t('storeOrderLbl')} v={L.m(r.storeOrder)} />
+        {o.smallFee ? <KV k={L.t('smallFeeLine')} v={L.m(o.smallFee)} /> : null}
         <KV k={L.t('unpaidSaleFee')} v={L.m(o.extraFee)} />
         {sale ? (
           <Pressable onPress={() => app.push('sold', { saleId: sale.id })} hitSlop={6}>
@@ -142,11 +152,19 @@ export function AdminPayment({ params }: ScreenProps) {
         <KV k={L.t('appEarns')} v={L.m(r.appEarns)} bold />
         <KV k={L.t('appFee5', { r: L.pct(r.storeFeeRate) })} v={L.m(r.storeFee)} sub />
         <KV k={L.t('unpaidSaleFee')} v={L.m(r.saleFee)} sub />
-        <KV k={L.t('cardCostEst', { r: L.pct(pct) })} v={L.m(-r.cardCost)} sub />
-        <KV k={L.t('appKeeps')} v={L.m(r.appKeeps)} bold size={17} />
+        <KV k={L.t('smallFeeLine')} v={L.m(r.smallFee)} sub />
+        <KV k={`${L.t('cardCostShort')} (${cardName(r.cardType, L)})`} v={L.m(-r.cardCost)} sub />
+        <KV k={L.t('appKeeps')} v={L.m(r.appKeeps)} bold size={17} color={r.loss ? C.brown : C.ink} />
+        {r.loss ? <T size={13} w="s" color={C.brown}>{lossText(r, L)}</T> : null}
       </Card>
       {r.refundAmount ? <T size={13} color={C.sub} style={{ marginTop: 10 }}>{`${L.t('refundsTotal')}: ${L.m(r.refundAmount)} · ${L.t('infoFeeLine')}`}</T> : null}
       <Btn v="outline" style={{ marginTop: 16 }} title={L.t('order')} onPress={() => app.push('orderDetail', { orderId: o.id })} />
     </Screen>
   );
 }
+
+/** Card names for Admin. */
+export function cardName(c: CardType | CostKey, L: ReturnType<typeof useL>) {
+  return c === 'mada' ? L.t('cardMada') : c === 'visa' ? L.t('cardVisa') : c === 'mastercard' ? L.t('cardMaster') : c === 'foreign' ? L.t('cardForeign') : L.t('cardSaudi');
+}
+const lossText = (r: PaymentRow, L: ReturnType<typeof useL>) => (r.loss === 'released' ? L.t('lossReleased') : r.loss === 'refunded' ? L.t('lossRefunded') : L.t('lossCard'));

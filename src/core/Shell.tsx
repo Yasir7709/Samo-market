@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { repo, useDB } from '../data/repo';
-import type { Role } from '../data/types';
+import type { CardType, Role } from '../data/types';
 import { PAY_NAMES, tr } from '../i18n';
 import { SCREENS, tabsFor } from '../screens/registry';
 import { C, PAD } from '../theme';
@@ -82,7 +82,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   const [stack, setStack] = useState<Route[]>([]);
   const [tab, setTab] = useState('home');
   const [toasts, setToasts] = useState<{ id: string; text: string; link?: any; action?: ToastOpts['action']; ms?: number }[]>([]);
-  const [payReq, setPayReq] = useState<(PayRequest & { resolve: (ok: boolean) => void }) | null>(null);
+  const [payReq, setPayReq] = useState<(PayRequest & { resolve: (ok: false | CardType) => void }) | null>(null);
   const [viewer, setViewer] = useState<{ pics: string[]; index: number } | null>(null);
   const db = useDB();
   const insets = useSafeAreaInsets();
@@ -219,7 +219,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     }
   }, [width, height]);
 
-  const pay = useCallback((r: PayRequest) => new Promise<boolean>((resolve) => setPayReq({ ...r, resolve })), []);
+  const pay = useCallback((r: PayRequest) => new Promise<false | CardType>((resolve) => setPayReq({ ...r, resolve })), []);
   const viewPhotos = useCallback((pics: string[], index = 0) => {
     if (pics.length) setViewer({ pics, index });
   }, []);
@@ -297,7 +297,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
             ) : null}
           </Pressable>
         ) : null}
-        {payReq ? <TestPaySheet req={payReq} onDone={(ok) => { payReq.resolve(ok); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}
+        {payReq ? <TestPaySheet req={payReq} onDone={(ok, card) => { payReq.resolve(ok ? card : false); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}
         <DoneBar label={L.t('done')} rtl={L.rtl} />
         {viewer ? <PhotoViewer pics={viewer.pics} start={viewer.index} onClose={() => setViewer(null)} width={width} height={height} /> : null}
       </View>
@@ -392,14 +392,16 @@ function MainTabs() {
   );
 }
 
-function TestPaySheet({ req, onDone }: { req: PayRequest; onDone: (ok: boolean) => void }) {
+function TestPaySheet({ req, onDone }: { req: PayRequest; onDone: (ok: boolean, card: CardType) => void }) {
   const app = useAppSafe();
   const L = makeL(app.session.lang);
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState<null | boolean>(null);
+  // Demo: which card is used (Apple Pay / Google Pay use the card inside them). Same price for every card.
+  const [card, setCard] = useState<CardType>(req.method === 'mada' ? 'mada' : 'mada');
   const finish = (ok: boolean) => {
     setBusy(ok);
-    setTimeout(() => onDone(ok), 650);
+    setTimeout(() => onDone(ok, card), 650);
   };
   return (
     <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 100 }}>
@@ -427,6 +429,14 @@ function TestPaySheet({ req, onDone }: { req: PayRequest; onDone: (ok: boolean) 
         <T size={34} w="b" style={{ marginTop: 10 }} lh={46}>
           {L.m(req.amount)}
         </T>
+        <T size={13} w="s" color={C.sub} style={{ marginTop: 10 }}>{L.t('testCard')}</T>
+        <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+          {(['mada', 'visa', 'mastercard', 'foreign'] as CardType[]).map((c) => (
+            <Pressable key={c} onPress={() => setCard(c)} style={{ paddingHorizontal: 12, minHeight: 40, borderRadius: 10, justifyContent: 'center', borderWidth: card === c ? 2 : 1, borderColor: card === c ? C.primary : C.border, backgroundColor: card === c ? C.selBg : C.card }}>
+              <T size={14} w={card === c ? 'b' : 'r'}>{L.t(c === 'mada' ? 'cardMada' : c === 'visa' ? 'cardVisa' : c === 'mastercard' ? 'cardMaster' : 'cardForeign')}</T>
+            </Pressable>
+          ))}
+        </View>
         <View style={{ backgroundColor: C.notice, borderRadius: 10, padding: 12, marginTop: 12 }}>
           <T size={14}>{L.t('testSheetNote')}</T>
         </View>

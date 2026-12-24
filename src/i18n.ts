@@ -3,6 +3,7 @@ import type { AreaId, Condition, L10n, Lang, OrderStatus, PayMethod } from './da
 import { S2 } from './strings';
 import { S3 } from './strings3';
 import { S4 } from './strings4';
+import { S5 } from './strings5';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -589,7 +590,7 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-const ALL = { ...S, ...S2, ...S3, ...S4 };
+const ALL = { ...S, ...S2, ...S3, ...S4, ...S5 };
 export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {

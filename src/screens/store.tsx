@@ -4,8 +4,9 @@ import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
 import { cart, lineLabel, picksText, priceFrom, soldNow, toOrderLines, unitPriceOf, useCart } from '../data/menu';
+import { feeSettings, fromH, toH } from '../data/fees';
 import { isOpenNow, nextOpening, quote, rating, repo, staffName, startMs, storeAccepting, useDB } from '../data/repo';
-import type { OrderLine, PayMethod, Product } from '../data/types';
+import type { CardType, OrderLine, PayMethod, Product } from '../data/types';
 import { clockOf, dayKey, dayKeyLabel, round2, timeLabel } from '../i18n';
 import { C, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -44,8 +45,7 @@ export function StorePage({ params }: ScreenProps) {
 
   const footer = !items.length || !count ? null : (
     <View style={{ gap: 6 }}>
-      {total < s.minOrder ? <T size={13} color={C.sub} center>{L.t('minOrder', { p: L.m(s.minOrder), d: L.m(s.minOrder - total) })}</T> : null}
-      <Btn title={L.t('viewOrder', { n: count, p: L.m(total) })} disabled={!accepting} onPress={() => app.push('checkout', { storeId: s.id, fromCart: true })} />
+      <Btn title={L.t('viewOrder2', { n: count, p: L.m(total) })} disabled={!accepting} onPress={() => app.push('cart', { storeId: s.id })} />
     </View>
   );
   return (
@@ -167,7 +167,7 @@ export function Checkout({ params }: ScreenProps) {
   }, [b?.day, b?.time, b?.staffId, b?.serviceId]);
   if (!s) return null;
   const service = b ? s.products.find((p) => p.id === b.serviceId) : undefined;
-  const lines: OrderLine[] = b && service ? [{ productId: service.id, name: service.name, qty: 1, price: unitPrice(service) }] : params.fromCart ? toOrderLines(s.products, cartLines) : params.lines ?? [];
+  const lines: OrderLine[] = b && service ? [{ productId: service.id, name: service.name, qty: 1, price: unitPrice(service) }] : params.fromCart ? toOrderLines(s.products, cartLines) : typeof params.lines === 'string' ? previewLines(s.products, params.lines) : params.lines ?? [];
   const q = quote(me, s.id, lines, b ? 'pickup' : how, useCredit);
   const until = b ? startMs(b.day, b.time) - s.cancelHours * 3600 * 1000 : null;
   const untilText = until ? `${dayKeyLabel(dayKey(until), L.lang)} ${timeLabel(clockOf(until), L.lang)}` : undefined;
@@ -191,8 +191,10 @@ export function Checkout({ params }: ScreenProps) {
         return app.toast(L.t('justBooked'));
       }
     }
+    let card: CardType | undefined;
     if (q.charged > 0) {
       const ok = await app.pay({ amount: q.charged, method, label: L.tr(s.name) });
+      if (ok) card = ok;
       if (!ok) {
         // Payment failed: the time opens again for others.
         if (lk) repo.releaseLock(lk.lockId);
@@ -200,7 +202,7 @@ export function Checkout({ params }: ScreenProps) {
         return;
       }
     }
-    const id = b ? repo.placeBooking(s.id, me, b.serviceId, b.day, b.time, lk!.staffId, method, useCredit, lk!.lockId) : repo.placeOrder(s.id, me, lines, how, method, useCredit);
+    const id = b ? repo.placeBooking(s.id, me, b.serviceId, b.day, b.time, lk!.staffId, method, useCredit, lk!.lockId, card) : repo.placeOrder(s.id, me, lines, how, method, useCredit, card);
     if (!id) {
       if (b) setTaken(true);
       return app.toast(b ? L.t('justBooked') : L.t('storeClosedCant'));
@@ -209,15 +211,26 @@ export function Checkout({ params }: ScreenProps) {
     app.toast(b ? L.t('bookingPlaced', { s: L.tr(s.name), d: dayKeyLabel(b.day, L.lang), t: timeLabel(b.time, L.lang) }) : L.t('orderPlaced', { s: L.tr(s.name) }));
     app.resetTo('orders', { name: 'orderDetail', params: { orderId: id } });
   };
+  const many = lines.length > 3;
   return (
     <Screen header={<Header title={L.t('checkout')} sub={L.tr(s.name)} />} footer={
-      <View style={{ gap: 8 }}>
-        {holdNote ? <View style={{ backgroundColor: takeNow ? '#F8EDE6' : C.notice, borderRadius: 10, padding: 10 }}><T size={13} lh={19} w="s" color={takeNow ? C.brown : C.ink}>{holdNote}</T></View> : null}
-        {!holdNote || !b ? <RefundBox until={untilText} /> : null}
+      <View style={{ gap: 6 }}>
+        {/* The full breakdown, always above Pay. The small order fee shows only here (and on the receipt). */}
+        {many ? <InfoLine k={`${lines.reduce((a, l) => a + l.qty, 0)} × ${L.t('yourOrder')}`} v={L.m(q.subtotal)} /> : lines.map((l, i) => (
+          <InfoLine key={i} k={`${l.qty > 1 ? l.qty + ' × ' : ''}${lineLabel(l, L.lang)}`} v={L.m(fromH(toH(l.price) * l.qty))} />
+        ))}
+        {q.discount ? <InfoLine k={L.tr(q.offerTitle ?? { en: L.t('discountLine'), ar: L.t('discountLine') })} v={L.m(-q.discount)} info={L.t('infoDiscountLine')} minus /> : null}
+        {!b && q.deliveryFee ? <InfoLine k={L.t('delivery')} v={L.m(q.deliveryFee)} info={L.t('infoDeliveryLine')} /> : null}
+        {q.smallFee ? <InfoLine k={L.t('smallFeeLine')} v={L.m(q.smallFee)} info={L.t('smallFeeInfo', { p: L.m(feeSettings(db.settings).freeFrom) })} /> : null}
+        {q.extraFee ? <InfoLine k={L.t('earlierSaleFee')} v={L.m(q.extraFee)} info={`${L.tr(q.extraFeeNote ?? { en: L.t('unpaidFeeLine'), ar: L.t('unpaidFeeLine') })}. ${L.t('infoFeeLine')}`} /> : null}
+        {q.creditUsed ? <InfoLine k={L.t('balanceUsed')} v={L.m(-q.creditUsed)} info={L.t('infoCreditLine')} minus /> : null}
+        <InfoLine k={L.t('total')} v={L.m(q.charged)} bold size={18} info={L.t('infoTotalLine')} />
+        {holdNote ? <View style={{ backgroundColor: takeNow ? '#F8EDE6' : C.notice, borderRadius: 10, padding: 8 }}><T size={12} lh={17} w="s" color={takeNow ? C.brown : C.ink}>{holdNote}</T></View> : null}
         <Pressable onPress={() => app.push('terms')} hitSlop={6}>
           <T size={12} color={C.sub} center>{`${L.t('payTermsNote')} `}<T size={12} w="s" color={C.primary}>{L.t('termsAndRefunds')}</T></T>
         </Pressable>
-        <Btn title={L.t('payX', { p: L.m(q.charged) })} onPress={pay} disabled={!lines.length || (!b && q.total < s.minOrder) || (!!b && taken)} />
+        {q.belowMin > 0 ? <T size={13} w="s" color={C.brown} center>{L.t('addMoreToOrder', { p: L.m(q.belowMin) })}</T> : null}
+        <Btn title={L.t('payX', { p: L.m(q.charged) })} onPress={pay} disabled={!lines.length || q.belowMin > 0 || (!!b && taken)} />
       </View>
     }>
       {b && taken ? (
@@ -234,34 +247,8 @@ export function Checkout({ params }: ScreenProps) {
         <Notice title={`${L.tr(service.name)} · ${staffN}`} text={`${dayKeyLabel(b.day, L.lang)} ${Number(b.day.slice(8))}, ${timeLabel(b.time, L.lang)} · ${L.t('minShort', { n: service.minutes ?? 30 })}`} />
       ) : (
         <>
-          {params.fromCart ? (
-            <>
-              <T size={18} w="b" style={{ marginBottom: 6 }}>{L.t('yourOrder')}</T>
-              {cartLines.map((cl) => {
-                const p = s.products.find((x) => x.id === cl.productId);
-                if (!p) return null;
-                const pk = picksText(p, cl.picks);
-                return (
-                  <View key={cl.key} style={{ flexDirection: L.row, alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.border }}>
-                    <Pic pic={p.pics[0]} w={52} h={52} radius={8} />
-                    <View style={{ flex: 1 }}>
-                      <T size={15} w="s">{L.tr(p.name)}</T>
-                      {pk ? <T size={13} color={C.sub}>{L.tr(pk)}</T> : null}
-                      {cl.note ? <T size={13} color={C.sub}>{L.t('noteShown', { n: cl.note })}</T> : null}
-                      <View style={{ flexDirection: L.row, gap: 12, alignItems: 'center' }}>
-                        <T size={14} w="b" color={C.primary}>{L.m(unitPriceOf(p, cl.picks) * cl.qty)}</T>
-                        <T size={13} w="s" color={C.primary} onPress={() => app.push('product', { storeId: s.id, productId: p.id, editKey: cl.key })}>{L.t('editLine')}</T>
-                      </View>
-                    </View>
-                    <Stepper value={cl.qty} onChange={(n) => cart.setQty(s.id, cl.key, n)} min={0} max={p.stock ?? 50} />
-                  </View>
-                );
-              })}
-              {q.total < s.minOrder && lines.length ? <T size={13} color={C.brown} style={{ marginTop: 6 }}>{L.t('minOrder', { p: L.m(s.minOrder), d: L.m(s.minOrder - q.total) })}</T> : null}
-              <Gap h={16} />
-            </>
-          ) : null}
-          <T size={16} w="b" style={{ marginBottom: 10 }}>{L.t('howGet')}</T>
+          {lines.filter((l) => l.note).map((l, i) => <T key={i} size={13} color={C.sub}>{`${lineLabel(l, L.lang)} · ${L.t('noteShown', { n: l.note! })}`}</T>)}
+          <T size={16} w="b" style={{ marginTop: 6, marginBottom: 10 }}>{L.t('howGet')}</T>
           <View style={{ flexDirection: L.row, gap: 10 }}>
             <Chip title={L.t('pickup')} selected={how === 'pickup'} disabled={!s.pickup} onPress={() => setHow('pickup')} style={{ flex: 1 }} />
             <Chip title={L.t('storeDelivery')} selected={how === 'delivery'} disabled={!s.delivery} onPress={() => setHow('delivery')} style={{ flex: 1 }} />
@@ -269,27 +256,65 @@ export function Checkout({ params }: ScreenProps) {
           {nextOpen ? <T size={13} color={C.sub} style={{ marginTop: 8 }}>{`${storeStatusLine(s, L)} · ${L.t('readyAfterOpening')}`}</T> : null}
         </>
       )}
-      <T size={16} w="b" style={{ marginTop: 22, marginBottom: 10 }}>{L.t('payWith')}</T>
+      <T size={16} w="b" style={{ marginTop: 18, marginBottom: 10 }}>{L.t('payWith')}</T>
       <PayMethods value={method} onChange={setMethod} />
-      <Divider style={{ marginVertical: 18 }} />
-      {lines.map((l, i) => (
-        <View key={i}>
-          <KV k={`${l.qty > 1 ? l.qty + ' × ' : ''}${lineLabel(l, L.lang)}`} v={L.m(l.qty * l.price)} />
-          {l.note ? <T size={13} color={C.sub}>{L.t('noteShown', { n: l.note })}</T> : null}
-        </View>
-      ))}
-      {q.discount ? <InfoLine k={L.tr(q.offerTitle ?? { en: L.t('discountLine'), ar: L.t('discountLine') })} v={L.m(-q.discount)} info={L.t('infoDiscountLine')} minus /> : null}
-      {!b ? <InfoLine k={how === 'pickup' ? L.t('pickup') : L.t('delivery')} v={q.deliveryFee ? L.m(q.deliveryFee) : L.t('free')} info={q.deliveryFee ? L.t('infoDeliveryLine') : undefined} /> : null}
-      <InfoLine k={L.tr(s.name)} v={L.m(q.total)} info={L.t('infoStoreLine')} bold />
-      {q.extraFee ? <InfoLine k={L.tr(q.extraFeeNote ?? { en: L.t('unpaidFeeLine'), ar: L.t('unpaidFeeLine') })} v={L.m(q.extraFee)} info={L.t('infoFeeLine')} /> : null}
-      {q.creditAvailable ? (
-        <View style={{ marginTop: 6 }}>
-          <SwitchRow title={L.t('useBalance', { p: L.m(q.creditAvailable) })} on={useCredit} onChange={setUseCredit} />
-          {q.creditUsed ? <InfoLine k={L.t('balanceUsed')} v={L.m(-q.creditUsed)} info={L.t('infoCreditLine')} minus /> : null}
-        </View>
-      ) : null}
-      <InfoLine k={L.t('total')} v={L.m(q.charged)} bold size={18} info={L.t('infoTotalLine')} />
+      {q.creditAvailable ? <View style={{ marginTop: 8 }}><SwitchRow title={L.t('useBalance', { p: L.m(q.creditAvailable) })} on={useCredit} onChange={setUseCredit} /></View> : null}
+      {b ? <View style={{ marginTop: 10 }}><RefundBox until={untilText} /></View> : null}
       <T size={13} color={C.sub} style={{ marginTop: 10 }}>{L.t('storeGets')}</T>
     </Screen>
   );
+}
+
+/** The cart: every line with its choices (edit, change the amount). No fees here — they show only on the payment page. */
+export function Cart({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const s = db.stores.find((x) => x.id === params.storeId);
+  const cartLines = useCart(params.storeId);
+  if (!s) return null;
+  const lines = toOrderLines(s.products, cartLines);
+  const subtotal = fromH(lines.reduce((a, l) => a + l.qty * toH(l.price), 0));
+  const min = feeSettings(db.settings).min;
+  const missing = subtotal < min ? fromH(toH(min) - toH(subtotal)) : 0;
+  const count = cartLines.reduce((a, l) => a + l.qty, 0);
+  return (
+    <Screen header={<Header title={L.t('yourOrder')} sub={L.tr(s.name)} />} footer={
+      <View style={{ gap: 6 }}>
+        {missing > 0 && lines.length ? <T size={14} w="s" color={C.brown} center>{L.t('addMoreToOrder', { p: L.m(missing) })}</T> : null}
+        <Btn title={L.t('continueOrder', { n: count, p: L.m(subtotal) })} disabled={!lines.length || missing > 0 || !storeAccepting(s)} onPress={() => app.push('checkout', { storeId: s.id, fromCart: true })} />
+      </View>
+    }>
+      {cartLines.length ? cartLines.map((cl) => {
+        const p = s.products.find((x) => x.id === cl.productId);
+        if (!p) return null;
+        const pk = picksText(p, cl.picks);
+        return (
+          <View key={cl.key} style={{ flexDirection: L.row, alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.border }}>
+            <Pic pic={p.pics[0]} w={56} h={56} radius={8} />
+            <View style={{ flex: 1 }}>
+              <T size={15} w="s">{L.tr(p.name)}</T>
+              {pk ? <T size={13} color={C.sub}>{L.tr(pk)}</T> : null}
+              {cl.note ? <T size={13} color={C.sub}>{L.t('noteShown', { n: cl.note })}</T> : null}
+              <View style={{ flexDirection: L.row, gap: 12, alignItems: 'center' }}>
+                <T size={14} w="b" color={C.primary}>{L.m(fromH(toH(unitPriceOf(p, cl.picks)) * cl.qty))}</T>
+                <T size={13} w="s" color={C.primary} onPress={() => app.push('product', { storeId: s.id, productId: p.id, editKey: cl.key })}>{L.t('editLine')}</T>
+              </View>
+            </View>
+            <Stepper value={cl.qty} onChange={(n) => cart.setQty(s.id, cl.key, n)} min={0} max={p.stock ?? 50} />
+          </View>
+        );
+      }) : <T color={C.sub}>{L.t('noneHere')}</T>}
+      <KV k={L.t('subtotal')} v={L.m(subtotal)} bold />
+    </Screen>
+  );
+}
+
+/** Web preview only: "productId:qty,productId:qty" → order lines. */
+function previewLines(products: Product[], txt: string): OrderLine[] {
+  return txt.split(',').flatMap((x) => {
+    const [id, n] = x.split(':');
+    const p = products.find((y) => y.id === id);
+    return p ? [{ productId: p.id, name: p.name, qty: Number(n) || 1, price: unitPrice(p) }] : [];
+  });
 }

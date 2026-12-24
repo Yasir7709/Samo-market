@@ -53,6 +53,14 @@ Store tablet: Store mode works on 8–11 inch Android tablets in both orientatio
 
 Checks a–h (automatic, all pass): a) User 1 pays for Ahmed's time → User 2 can't select it but books another barber then · b) both pay for the same time → only one gets it, the other is told and nothing is held · c) cancel before the 2 hours → released, time open again, store earns SAR 0 · d) pay 30 + 3 then cancel → owes SAR 3 again · e) money taken on 30 + 3 → store receives SAR 27, app earns SAR 6 · f) booking inside the cancellation time → money taken now (warning before Pay) · g) store cancels after taking → full refund · h) food order unanswered 10 minutes → cancelled, hold released.
 
+### Small order fee and real profit (Admin)
+- **Fee:** store orders and bookings under SAR 20 pay a *Small order fee* = 6% × (SAR 20 − order total), rounded up to SAR 0.05 (SAR 5 → 0.90, 8 → 0.75, 10 → 0.60, 15 → 0.30, 20 → 0). It uses the store total after discounts (never an old 3% sale fee), goes fully to the app, is the same for every card, and is returned with a full release or refund. The store's 10% is calculated without it, and the store never sees it.
+- **Where:** only on the last page before paying, inside the breakdown above **Pay** (item lines · Small order fee (!) · Earlier sale fee · Total), and on the receipt. The cart and booking pages say **Continue**. Minimum order or booking SAR 5: the cart says *"Add SAR 1 more to order"* and Continue is off. (A store's own minimum now applies to delivery orders.)
+- **Admin → Dashboard:** turn the fee on/off and change 6%, SAR 20 and SAR 5; edit card costs (mada 1% + SAR 1, Saudi Visa/Mastercard 2.5% + SAR 1, foreign 3.75% + SAR 1, all + 15% VAT) and the release cost (SAR 0).
+- **Admin → Payments:** card type, card cost (on the full amount paid by card) and what the app keeps per payment; losses over SAR 0.05 in brown with the reason (card cost too high, refunded after the money was taken, release cost); totals per card type. Customers and stores never see card costs or profit.
+- **Test it:** the TEST payment sheet lets you pick mada, Saudi Visa, Mastercard or a foreign card. Money is calculated in whole halalas (src/data/fees.ts).
+- Checks (automatic, all pass): SAR 8 order → pays 8.75, store receives 7.20, app fees 1.55, app keeps 0.30 (mada) / 0.15 (Saudi Visa) / 0.02 (foreign) · SAR 20 → no fee line, store 18, app 2 · SAR 8 + SAR 3 old fee → 11.75, store sees only 8 / 0.80 / 7.20 · SAR 4 → cannot continue, add SAR 1 · Pay, bank and receipt totals match.
+
 ### Name under the app icon
 The icon shows **Village Market** (English phones) and **سوق القرية** (Arabic phones). Change it in one place: `app-name.json` (e.g. to "Village"); `app.config.js` and `plugins/withShortName.js` apply it on iPhone and Android. The full name inside the app stays **Village Marketplace**; the bundle id, package, app data and the VillageMarketplace.ipa / .apk names do not change.
 
@@ -85,6 +93,6 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - `npx tsc --noEmit` — passes.
 - `npx expo-doctor` — 18/18.
 - `npx expo prebuild --platform ios|android --clean --no-install` — passes; no iOS-only keys in Android strings; empty iOS entitlements.
-- Flow tests: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/core/translate.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm` — 96/96 pass (money checks a–h, failed take/release, offered times, flows, payments, options and cart, booked times, overnight hours, debt block and reminders, translation).
+- Flow tests: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/core/translate.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm` — 115/115 pass (small order fee and card costs, money checks a–h, failed take/release, offered times, flows, payments, options and cart, booked times, overnight hours, debt block and reminders, translation).
 =======
 >>>>>>> a3fae3d51179d056146b7f21f03e81a54e0fcd24

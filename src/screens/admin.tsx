@@ -8,6 +8,8 @@ import { ago, AREAS, areaName, clockOf, dateLabel, dayKey, timeLabel } from '../
 import { C } from '../theme';
 import { Btn, Card, Chip, ChipRow, Empty, Field, Header, KV, MoneyCard, Pic, Screen, SectionTitle, Stepper, SwitchRow, T } from '../ui/kit';
 import { Pill } from './bits';
+import { cardCosts, feeSettings, smallOrderFee } from '../data/fees';
+import { cardName } from './payments';
 import { orderTitle, refundReasonText } from './orders';
 import type { ScreenProps } from './registry';
 import { statusText } from './seller';
@@ -34,6 +36,8 @@ export function AdminHome(_: ScreenProps) {
   const db = useDB();
   const f = feeTotals(db);
   const st = db.settings;
+  const fs0 = feeSettings(st);
+  const costs = cardCosts(st);
   const me = app.session.userId!;
   const lists = adminLists(db);
   const [cat, setCat] = useState('');
@@ -76,6 +80,29 @@ export function AdminHome(_: ScreenProps) {
         <T size={15} w="s" style={{ marginTop: 10, marginBottom: 8 }}>{L.t('holdTime')}</T>
         <ChipRow pad={16}>{HOLD_OPTIONS.map((m) => <Chip key={m} title={holdLabel(m)} selected={st.holdMinutes === m} onPress={() => repo.adminSetSettings(me, { holdMinutes: m })} />)}</ChipRow>
         <SettingRow title={L.t('answerMinutesLbl')} sub={L.t('minShort', { n: st.answerMinutes })} value={st.answerMinutes} min={2} max={60} onChange={(n) => repo.adminSetSettings(me, { answerMinutes: n })} />
+      </Card>
+      <SectionTitle title={L.t('smallFeeSettings')} />
+      <Card>
+        <SwitchRow title={L.t('smallFeeOnLbl')} sub={L.t('smallFeeInfo', { p: L.m(fs0.freeFrom) })} on={fs0.on} onChange={(v) => repo.adminSetSettings(me, { smallFeeOn: v })} />
+        <SettingRow title={L.t('smallFeePctLbl')} sub={L.pct(fs0.pct)} value={fs0.pct} min={0} max={20} onChange={(n) => repo.adminSetSettings(me, { smallFeePct: n })} />
+        <SettingRow title={L.t('smallFeeFreeLbl')} sub={L.m(fs0.freeFrom)} value={fs0.freeFrom} min={1} max={200} onChange={(n) => repo.adminSetSettings(me, { smallFeeFreeFrom: n })} />
+        <SettingRow title={L.t('minOrderAllLbl')} sub={L.m(fs0.min)} value={fs0.min} min={0} max={100} onChange={(n) => repo.adminSetSettings(me, { minOrderAll: n })} />
+        <T size={13} color={C.sub}>{[5, 8, 10, 15, 20].map((v) => `${L.m(v)} → ${L.m(smallOrderFee(st, v))}`).join(' · ')}</T>
+      </Card>
+      <SectionTitle title={L.t('cardCostsLbl')} />
+      <Card>
+        {(['mada', 'saudi', 'foreign'] as const).map((k) => {
+          const c = costs[k];
+          const setC = (p: Partial<{ pct: number; fixed: number }>) => repo.adminSetSettings(me, { cardCosts: { ...costs, [k]: { ...c, ...p } } });
+          return (
+            <View key={k}>
+              <SettingRow title={L.t('cardPctLbl', { c: cardName(k, L) })} sub={`${(c.pct).toFixed(2)}%`} value={Math.round(c.pct * 4)} min={0} max={40} onChange={(n) => setC({ pct: n / 4 })} />
+              <SettingRow title={L.t('cardFixedLbl', { c: cardName(k, L) })} sub={L.m(c.fixed)} value={Math.round(c.fixed * 100)} min={0} max={500} onChange={(n) => setC({ fixed: n / 100 })} />
+            </View>
+          );
+        })}
+        <SettingRow title={L.t('vatLbl')} sub={L.pct(st.cardVatPct ?? 15)} value={st.cardVatPct ?? 15} min={0} max={30} onChange={(n) => repo.adminSetSettings(me, { cardVatPct: n })} />
+        <SettingRow title={L.t('releaseCostLbl')} sub={L.m(st.releaseCost ?? 0)} value={Math.round((st.releaseCost ?? 0) * 100)} min={0} max={500} onChange={(n) => repo.adminSetSettings(me, { releaseCost: n / 100 })} />
       </Card>
       <SectionTitle title={L.t('demoTools')} />
       <Card>

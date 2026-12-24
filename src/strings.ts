@@ -189,7 +189,7 @@ export const S2 = {
   storeDeliveryToo: { en: 'Store delivery', ar: 'توصيل المتجر' },
   deliveryAreas: { en: 'Delivery areas', ar: 'مناطق التوصيل' },
   deliveryFeeLbl: { en: 'Delivery fee', ar: 'رسوم التوصيل' },
-  minOrderLbl: { en: 'Minimum order', ar: 'الحد الأدنى للطلب' },
+  minOrderLbl: { en: 'Minimum for delivery', ar: 'الحد الأدنى للتوصيل' },
   prepTime: { en: 'Preparation time (minutes)', ar: 'وقت التحضير (دقائق)' },
   wLicence: { en: 'Licence', ar: 'الترخيص' },
   licCr: { en: 'Commercial registration', ar: 'سجل تجاري' },

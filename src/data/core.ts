@@ -5,6 +5,7 @@
 import { clockNow } from '../core/clock';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { dayKey, round2 } from '../i18n';
+import { addSar, feeSettings, fromH, smallOrderFee, toH } from './fees';
 import { fixOptions } from './menu';
 import { DEMO_PRODUCTS, demoBookedTimes, makeSeed, PATCH, seedPayments } from './seed';
 import type { DayHours, DB, Item, L10n, Lang, Notice, OrderLine, Range, Refund, RefundReason, Staff, Store, StoreOrder, Text } from './types';
@@ -252,12 +253,15 @@ export function lastFeeSaleId(d: DB, userId: string): string | undefined {
 export type Quote = {
   subtotal: number; discount: number; deliveryFee: number; total: number; extraFee: number; extraFeeNote?: L10n;
   creditAvailable: number; creditUsed: number; charged: number; offerTitle?: L10n;
+  smallFee: number; // small order fee (orders under SAR 20), to the app
+  minOrder: number; // minimum for this order (SAR 5; a store's own minimum applies to delivery)
+  belowMin: number; // how much more to add before continuing (0 = fine)
 };
 /** What the customer pays: the store's total + any unpaid fee − app balance used (if wanted). The store sees only `total`. */
 export function quote(userId: string, storeId: string, lines: OrderLine[], delivery: 'pickup' | 'delivery', useCredit: boolean): Quote {
   const d = state.db;
   const s = findStore(d, storeId)!;
-  const subtotal = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
+  const subtotal = fromH(lines.reduce((a, l) => a + l.qty * toH(l.price), 0));
   const offer = s.offers.find((o) => o.active && (!o.until || o.until >= dayKey(clockNow())));
   const discount = offer ? round2((subtotal * offer.percent) / 100) : 0;
   const deliveryFee = delivery === 'delivery' ? s.deliveryFee : 0;
@@ -265,8 +269,14 @@ export function quote(userId: string, storeId: string, lines: OrderLine[], deliv
   const bal = balanceOf(d, userId);
   const extraFee = bal > 0 ? bal : 0;
   const creditAvailable = bal < 0 ? -bal : 0;
-  const creditUsed = useCredit ? round2(Math.min(creditAvailable, total + extraFee)) : 0;
-  return { subtotal, discount, deliveryFee, total, extraFee, extraFeeNote: extraFee ? unpaidFeeNote(d, userId) : undefined, creditAvailable, creditUsed, charged: round2(total + extraFee - creditUsed), offerTitle: offer?.title };
+  // Small order fee on the store's total after discounts (never on an old unpaid sale fee). Same for every payment method.
+  const smallFee = smallOrderFee(d.settings, total);
+  const fs0 = feeSettings(d.settings);
+  const minOrder = delivery === 'delivery' ? Math.max(fs0.min, s.minOrder || 0) : fs0.min;
+  const belowMin = total > 0 && total < minOrder ? fromH(toH(minOrder) - toH(total)) : 0;
+  const creditUsed = useCredit ? fromH(Math.min(toH(creditAvailable), toH(total) + toH(smallFee) + toH(extraFee))) : 0;
+  const charged = fromH(toH(total) + toH(smallFee) + toH(extraFee) - toH(creditUsed));
+  return { subtotal, discount, deliveryFee, total, extraFee, extraFeeNote: extraFee ? unpaidFeeNote(d, userId) : undefined, creditAvailable, creditUsed, charged, offerTitle: offer?.title, smallFee, minOrder, belowMin };
 }
 export function freeCancelUntil(o: StoreOrder, s: Store): number | null {
   return o.booking ? startMs(o.booking.day, o.booking.time) - s.cancelHours * 3600 * 1000 : null;
@@ -279,12 +289,13 @@ export function settlePayment(d: DB, o: StoreOrder) {
 /** Full refund of the store part only (never an earlier unpaid fee). The customer chooses where it goes; the store's 10% becomes 0. */
 export function createRefund(d: DB, o: StoreOrder, reason: RefundReason) {
   if (o.refundId || o.total <= 0) return;
-  const r: Refund = { id: uid('rf'), orderId: o.id, userId: o.buyerId, storeId: o.storeId, amount: o.total, reason, status: 'choose', createdAt: clockNow() };
+  // A full refund returns the small order fee too (never an earlier unpaid sale fee).
+  const r: Refund = { id: uid('rf'), orderId: o.id, userId: o.buyerId, storeId: o.storeId, amount: addSar(o.total, o.smallFee ?? 0), reason, status: 'choose', createdAt: clockNow() };
   d.refunds.unshift(r);
   o.refundId = r.id;
   o.fee = 0;
   if (o.pay) o.pay.state = 'refunded';
-  notify(d, o.buyerId, { en: `Refund of SAR ${o.total}: choose app balance (instant) or your card.`, ar: `استرداد ${o.total} ريال: اختر رصيد التطبيق (فوري) أو بطاقتك.` }, { screen: 'refund', params: { refundId: r.id } });
+  notify(d, o.buyerId, { en: `Refund of SAR ${r.amount}: choose app balance (instant) or your card.`, ar: `استرداد ${r.amount} ريال: اختر رصيد التطبيق (فوري) أو بطاقتك.` }, { screen: 'refund', params: { refundId: r.id } });
 }
 export function releaseExpiredHolds() {
   const now = clockNow();

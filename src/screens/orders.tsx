@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { freeCancelUntil, repo, staffName, startMs, useDB } from '../data/repo';
 import { isHeld } from '../data/payments';
+import { feeSettings } from '../data/fees';
 import { OfferSheet, PayBox } from './paybits';
 import { lineLabel } from '../data/menu';
 import type { OrderStatus, Refund, StoreOrder } from '../data/types';
@@ -265,7 +266,8 @@ export function OrderDetail({ params }: ScreenProps) {
           ) : (
             <>
               <InfoLine k={L.tr(s.name)} v={L.m(o.total)} info={L.t('infoStoreLine')} />
-              {o.extraFee ? <InfoLine k={L.tr(o.extraFeeNote ?? { en: L.t('unpaidFeeLine'), ar: L.t('unpaidFeeLine') })} v={L.m(o.extraFee)} info={L.t('infoFeeLine')} /> : null}
+              {o.smallFee ? <InfoLine k={L.t('smallFeeLine')} v={L.m(o.smallFee)} info={L.t('smallFeeInfo', { p: L.m(feeSettings(db.settings).freeFrom) })} /> : null}
+              {o.extraFee ? <InfoLine k={L.t('earlierSaleFee')} v={L.m(o.extraFee)} info={L.t('infoFeeLine')} /> : null}
               {o.creditUsed ? <InfoLine k={L.t('balanceUsed')} v={L.m(-o.creditUsed)} info={L.t('infoCreditLine')} minus /> : null}
               <InfoLine k={held ? L.t('heldTotal') : L.t('youPaid')} v={L.m(o.charged)} bold size={18} info={L.t('infoTotalLine')} />
               <KV k={L.t('payWith')} v={tr(PAY_NAMES[o.payMethod], L.lang)} sub />

@@ -72,7 +72,7 @@ export function Booking({ params }: ScreenProps) {
   return (
     <Screen
       header={<Header title={L.tr(s.name)} sub={storeAccepting(s) && !isOpenNow(s) ? storeStatusLine(s, L) : undefined} />}
-      footer={<Btn title={chosen && who ? L.t('bookChoice', { n: whoName, d: whenText(day, chosen.time, L), p: L.m(price) }) : L.t('pickATime')} disabled={!chosen || !storeAccepting(s)} onPress={book} />}
+      footer={<Btn title={chosen && who ? L.t('continueBooking', { n: whoName, d: whenText(day, chosen.time, L), t: '' }).trim() : L.t('pickATime')} disabled={!chosen || !storeAccepting(s)} onPress={book} />}
     >
       <ChipRow>
         {s.products.filter((p) => p.kind === 'service' && p.available).map((p) => (
