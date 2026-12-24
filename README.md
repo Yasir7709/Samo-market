@@ -1,11 +1,57 @@
 # Village Marketplace / سوق القرية
 
-A marketplace for used items between neighbours (buyers pay sellers directly when they meet), with local stores ready to switch on later. Expo SDK 54 (React Native 0.81, TypeScript), Arabic and English. Sample data only, no server.
+A marketplace for used items between neighbours (buyers pay sellers directly when they meet), with local stores ready to switch on later. Expo SDK 54 (React Native 0.81, TypeScript), Arabic and English. **Real accounts and data on Supabase**; a demo mode with sample data is still there for trying the app without the server.
 
-- App name **Village Marketplace** / **سوق القرية**. Bundle id and Android package stay **com.yasir.samoraimarket** (updates the old Samorai app without losing data; never change it).
-- Everything is saved on the phone. All data goes through one layer (`src/data/repo.ts` → `core.ts`, `people.ts`, `market.ts`, `shops.ts`, `api.ts`). A Supabase server can be added later with the settings in `src/config/server.ts` (empty; never put secret keys in the code).
-- Auto-translate runs on the device: `expo-translate-text` **0.2.1** (Apple Translation on iOS 18+, Google ML Kit on Android). Keep it at 0.2.1: newer versions use iOS 26 code that Xcode 16.4 cannot build.
-- Icons are drawn from `src/ui/logo.json` by `node scripts/make-assets.js`.
+- App name **Village Marketplace** / **سوق القرية**. Bundle id and Android package stay **com.yasir.samoraimarket** (never change it). File names stay VillageMarketplace.ipa / .apk.
+- All data goes through one layer: `src/data/repo.ts` (demo data on the phone) and `src/data/server/` (Supabase: `client.ts`, `sync.ts`, `actions.ts`, `auth.ts`, `photos.ts`). Screens never talk to the server directly.
+- Auto-translate stays on the phone: `expo-translate-text` **0.2.1** (keep this version; newer ones need Xcode 26).
+
+## Real server (Supabase)
+
+**One setting** in `src/config/server.ts`: `DATA_MODE = 'server'` (real accounts) or `'demo'` (sample data on the phone). The same file holds the Project URL and the **publishable** key; both are meant to be public. The secret key, service_role key and database password are **never** in the app or this project, and the app never needs them. Server mode has no test accounts, no 123456 code, no sample posts and no "move time forward" button; demo data is never uploaded.
+
+### 1) What you do in Supabase (once)
+1. Open supabase.com → your project → **SQL Editor** (left menu) → **New query**.
+2. Open `supabase/setup.sql` from this folder (on GitHub: the file → **Raw** → select all → copy). Paste it into the query box → **Run** (bottom right). It should end with "Success. No rows returned". Running it again later is safe: it never deletes or changes your data. (The same file is also in `supabase/migrations/` for the Supabase command-line tool.)
+3. **Authentication → Sign In / Providers → Email**: keep it on; set **Minimum password length** to **8**. Leave **Confirm email** OFF while testing.
+4. **Authentication → URL Configuration → Redirect URLs → Add URL**: `villagemarket://auth` → Save. (Confirm-email and reset-password links open the app with it.)
+5. Install the new app and **create your account** in it (email, password, first name, area, language).
+6. Make yourself Admin: open `supabase/make_admin.sql`, put your email in place of `YOUR-EMAIL@example.com`, paste it in **SQL Editor → New query → Run**. Close and open the app: the Admin pages appear.
+7. Safety check (recommended): paste `supabase/tests/security_check.sql` into **SQL Editor → New query → Run**. It plays User A, User B, User C, a blocked user, a logged-out visitor and an Admin, tries to break every rule, then undoes everything. It **always ends in a red box on purpose**: "ALL 90 SECURITY CHECKS PASSED. Nothing was saved" = good. Anything else: send me the message.
+
+Your project settings already match: automatic RLS ON and automatic API access OFF. The setup gives each table exactly the rights it needs (logged-out visitors get nothing).
+
+### What is stored, and who can see it
+Tables: profiles (public: first name, area, rating, member since, items sold), private profiles (email, phone, warnings, suspension: only that person and Admin), areas, categories, posts, post photos, saved items, saved searches, chats, messages, offers, holds, sales (no price), **sale prices (its own table: only that seller and Admin)**, ratings, blocks, reports, notifications, store interest list, admins, admin actions, settings.
+- Row Level Security is on for **every** table; the server decides. Hiding a button is never the protection.
+- Everyone logged in reads active posts and public profiles. Only the owner changes their own profile and posts (and only the allowed columns: nobody can change ratings, counts, holds, status or another person's data from the app).
+- Phone and email are private. If a seller allows WhatsApp on a post, the server function `get_whatsapp` gives the number only to a logged-in person who is not blocked (and the app opens WhatsApp without showing it).
+- Chats, offers and chat photos: only the two people. Admin can read a chat only if it was reported, through `admin_read_chat`, and every time is recorded in admin actions.
+- Who holds an item and the accepted offer price are not on the public post (only buyer, seller and Admin see them).
+- Blocked people cannot message each other or send offers; suspended people cannot post, hold or message.
+- Server functions check who is calling and use a fixed search_path; text length, prices and allowed values are checked on the server; very fast posting (15 an hour), messaging (20 a minute), offers, reports and saved searches are limited.
+
+### Done
+- **Accounts:** email + password (8+ characters), stay logged in (session in the phone's secure storage: Keychain / Keystore). Pages ready for **Check your email**, **Forgot password** and **New password**, which work when you turn email confirmation on. Apple and Google sign-in are prepared but hidden (`SOCIAL_LOGIN_ENABLED`); no Apple entitlements were added (SideStore installs keep working). Profile: first name, area, language; phone optional and only for WhatsApp. **Delete account** really deletes the account, posts, photo files, saved data, ratings given and private data; in old chats the other person sees "Deleted user".
+- **One-step server actions:** hold for 2 hours (two people at once → only one gets it; an expired hold is free at once), accept an offer (hold + price), remove as sold (buyer, sold price, seller's total and the right to rate each other together), correct the price, rate once, "Is it still available?" after 14 days and hidden after 21 (`run_post_checks`, called by the app; no timed job needed).
+- **Photos:** made smaller (about 1600 px) with a small copy for lists, saved as new JPEGs (the hidden location data is dropped). Post photos in the `post-photos` bucket, chat photos in the private `chat-photos` bucket with temporary links. Each person uploads only to their own folder; JPEG/PNG/WebP up to 5 MB. Upload progress and **Try again**; a post is published only when every photo is up (one server step).
+- **Live:** new messages, offers, holds, item status and alerts appear at once (Supabase Realtime); unread counts come from the server on both phones; a message is never saved twice (the phone makes its id). Home loads 20 posts at a time, pull to refresh, search and filters on the server in Arabic and English with the same spelling rules (checked to match exactly).
+- **Bad connection:** loading, empty, error and offline messages in both languages (never a white page). Posts already loaded stay visible offline; messages wait with **Not sent · Try again** and are sent again when the connection returns.
+- **Admin** pages appear only for accounts in the Admin list on the server; Dashboard, Users, Posts, Reports, Total sold and Store interest use server data.
+- **Checks run here:** the whole database setup was run twice on a local Postgres (PGlite) with stand-ins for Supabase's login, storage and live parts: `node scripts/db-test.mjs <folder with @electric-sql/pglite>` → RLS on every table, fixed search_path everywhere, no access for logged-out visitors, and **all 90 security checks pass** (reading someone's sold price, phone, email or chat, editing someone's post, becoming Admin, changing counts or holds, messaging when blocked or suspended… all fail as they should). The test was also checked to catch mistakes (weakening a rule makes it fail).
+- **Secret search:** `node scripts/secret-scan.js` checked every project file and all 387 saved versions in the git history: **no secret key, service_role key, database password or private key**. The only key is the publishable one, which is meant to be public.
+
+### Not tested yet (needs your Supabase project with setup.sql run, and phones)
+- Nothing was run against your live project's database yet (the setup had not been run there). Please do steps 1–7, then test with two phones: sign up on both, post with photos, search in both languages, chat with photos, offer → accept, hold at the same time from both phones, remove as sold, rate, block, report, delete account.
+- Confirm-email and reset-password links (they need step 4 and real email), the offline cache on a phone, Realtime over mobile data.
+- Apple / Google sign-in (hidden) and push notifications (need the paid Apple account; alerts work inside the app).
+
+### Must change before real users
+1. **Turn email confirmation ON** (Authentication → Sign In / Providers → Email → Confirm email) and set up a real email sender (Authentication → Emails → SMTP), because Supabase's built-in email is only for testing and sends very few emails per hour.
+2. Turn on **Leaked password protection** (Authentication → Sign In / Providers → Email) if your plan has it, and check the **Rate limits** page.
+3. Look at **Advisors → Security Advisor** in Supabase and fix anything it lists.
+4. Add Apple and Google sign-in (and push notifications) after you have the paid Apple account; publish real Terms and a Privacy page; consider a daily database backup plan.
+5. Remove or move away the demo mode before the store version if you don't want sample data in the app (`DATA_MODE` stays `'server'`).
 
 ## Marketplace first, stores later
 All store code is kept but **locked**. The switches are in one file, `src/config/features.ts`:
@@ -18,7 +64,7 @@ All store code is kept but **locked**. The switches are in one file, `src/config
 
 While locked: store timers, sounds and alerts don't run, old store links open **Coming soon**, and Admin sees the store interest list. **Admin → Settings → Demo: stores open** turns stores on in the demo only, so you can test both sides.
 
-### How to test (demo mode, sign-in code always 123456)
+### How to test in demo mode (`DATA_MODE = 'demo'`, sign-in code always 123456)
 Demo accounts on the first screen or **Me → Demo accounts**: **User 1** (has sold items), **User 2**, **User 3**, **New user**, **Admin**. All share the same data on one phone. **Me → Reset demo data** puts everything back.
 
 1. **Post:** tap **+**: photos, title (a category is suggested), price, one of 6 conditions ("Needs repair" and "Not working / for parts" ask *What is wrong with it?* and show it on the card), area, optional description, *Leaving soon*, *Allow WhatsApp contact* (off by default). Leave half-way and it is saved as a draft. After posting you can **Share to WhatsApp**.
@@ -40,7 +86,7 @@ Sign-in code 123456; sample data; the store side (when turned on in the demo) us
 ### Not finished
 - No store work was left half-done; it is all locked and returns as it was (without the 3% sale fee).
 - The GitHub build run and tests on a real phone (WhatsApp sharing with a photo, translation, keyboard, photos) still need to be done by you.
-- A real server, real payments and a website for shared links are for later.
+- Real payments and a website for shared links are for later. (The real server is done: see above.)
 
 
 ## Put it on GitHub
@@ -149,7 +195,9 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 ## Checks
 - `npx tsc --noEmit`: passes.
 - `npx expo-doctor`: 18/18.
-- `npx expo prebuild --clean --no-install` (iOS and Android): passes; bundle id and package com.yasir.samoraimarket; Android text files hold only the app name (no iPhone permission texts); iOS InfoPlist.strings valid.
-- Flow tests: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/i18n.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 178/178 pass. Marketplace checks: post, search in both languages and letter forms, typos, every filter, sort, saved-search alert, offer accept with 2-hour hold, sold at a changed price, total sold, correction, didn't sell, rating both ways, report, block, price-drop alert, 14/21-day checks, User 2 can't see User 1's amounts (Admin can), an old account that owed money can post, old fees cleared while posts, sales and chats are kept. Store checks still pass with stores turned on.
-- `node scripts/check-locked.js /tmp/vm`: every text on the marketplace pages (Arabic and English) has no store, order, booking, balance, payment, fee or "free" words, except the Coming soon parts.
-- `node scripts/check-strings.js /tmp/vm`: no unfilled {...} text anywhere.
+- `npx expo prebuild --clean --no-install` (iOS and Android): passes; bundle id and package com.yasir.samoraimarket; the link address villagemarket:// is added; no Face ID or other new permission text; iOS entitlements still empty; Android text files hold only the app name.
+- Database: `node scripts/db-test.mjs <folder with @electric-sql/pglite>` (install it in any empty folder with `npm install @electric-sql/pglite`): setup runs twice without losing data, every rule checked, **90/90 security checks**, server spelling rules = app spelling rules.
+- Secret search: `node scripts/secret-scan.js`: no secret keys in the files or the git history.
+- Demo flows: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/i18n.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 178/178.
+- `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).
+- Web preview: `npm run build`. The three-phone preview and links with a demo account (`?as=u_user1`) or `?data=demo` use demo data; `?single&as=none` shows the real login.

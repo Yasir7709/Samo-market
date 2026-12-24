@@ -4,6 +4,10 @@ import { catOf, condOf, firstName, NOT_ALLOWED, similar } from '../data/market';
 import { sharePost } from './mpost';
 import { Grid } from './mhome';
 import { trActions } from '../core/translate';
+import { isServer } from '../data/mode';
+import { whatsappNumber } from '../data/server/actions';
+import { ensurePost, ensureUser } from '../data/server/sync';
+import { ActivityIndicator } from 'react-native';
 import { Linking, NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
@@ -24,7 +28,7 @@ export function ItemSummary({ it, sub }: { it: Item; sub?: string }) {
   return (
     <View style={{ flexDirection: L.row, gap: 14, alignItems: 'center' }}>
       <Pressable onPress={() => app.viewPhotos(it.photos)}>
-        <Pic pic={it.photos[0]} w={92} h={92} radius={10} />
+        <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={92} h={92} radius={10} />
       </Pressable>
       <View style={{ flex: 1 }}>
         <T size={20} w="b" color={C.primary}>
@@ -53,11 +57,17 @@ export function ItemPage({ params }: ScreenProps) {
   const [page, setPage] = useState(0);
   // Opening a post tries any failed translation again.
   useEffect(() => trActions.retry(), [params.itemId]);
+  // Server: a post opened from an alert or a link is loaded first.
+  const [looked, setLooked] = useState(!isServer());
+  useEffect(() => {
+    if (!isServer()) return;
+    ensurePost(params.itemId).finally(() => setLooked(true));
+  }, [params.itemId]);
   const [w, setW] = useState(app.width);
   const [reportOpen, setReportOpen] = useState(false);
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
-  if (!it) return <Screen header={<Header />}><T>{L.t('itemRemoved')}</T></Screen>;
+  if (!it) return <Screen header={<Header />}>{looked ? <T>{L.t('itemRemoved')}</T> : <View style={{ alignItems: 'center', paddingVertical: 40 }}><ActivityIndicator color={C.primary} /></View>}</Screen>;
   const me = app.session.userId!;
   const mine = it.sellerId === me;
   const seller = repo.user(it.sellerId);
@@ -123,7 +133,7 @@ export function ItemPage({ params }: ScreenProps) {
         {it.issue ? <T size={14} color={C.brown} style={{ marginTop: 6 }}>{`${L.t('mWhatWrong')} ${it.issue}`}</T> : null}
         <View style={{ flexDirection: L.row, gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
           <Btn small v="outline" icon="send" title={L.t('mShareWhatsApp')} onPress={() => sharePost(it, L)} />
-          {!mine && it.whatsapp && seller?.phone && (it.status === 'active' || heldForMe) ? <Btn small v="soft" title={L.t('mWhatsApp')} onPress={() => Linking.openURL(`https://wa.me/${seller.phone.replace(/\D/g, '')}?text=${encodeURIComponent((it.title[L.lang] ?? it.title.en ?? it.title.ar ?? '') + ' · ' + L.m(it.price))}`).catch(() => {})} /> : null}
+          {!mine && it.whatsapp && (isServer() || seller?.phone) && (it.status === 'active' || heldForMe) ? <Btn small v="soft" title={L.t('mWhatsApp')} onPress={async () => { const n = isServer() ? await whatsappNumber(it.id) : (seller?.phone ?? '').replace(/\D/g, ''); if (!n) return app.toast(L.t('sWaNotAvailable')); Linking.openURL(`https://wa.me/${n}?text=${encodeURIComponent((it.title[L.lang] ?? it.title.en ?? it.title.ar ?? '') + ' · ' + L.m(it.price))}`).catch(() => {}); }} /> : null}
         </View>
         {mine ? <Notice style={{ marginTop: 16 }} text={L.t('ownItem')} /> : null}
         {it.leavingSoon && it.status === 'active' ? (
@@ -187,18 +197,26 @@ export function HoldAsk({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  const [busy, setBusy] = useState(false);
   const it = db.items.find((x) => x.id === params.itemId);
   if (!it) return null;
   const me = app.session.userId!;
   const mins = db.settings.holdMinutes;
   const holdLen = mins % 60 === 0 ? L.t('hours', { n: mins / 60 }) : L.t('mins', { n: mins });
   const mine = it.sellerId === me;
-  const hold = () => {
+  const hold = async () => {
+    if (isServer()) {
+      setBusy(true);
+      const ok = await (repo as any).placeHoldAsync(it.id, me);
+      setBusy(false);
+      if (ok) app.replace('hold', { itemId: it.id });
+      return;
+    }
     if (!repo.placeHold(it.id, me)) return app.toast(mine ? L.t('ownItem') : L.t('heldForOther'));
     app.replace('hold', { itemId: it.id });
   };
   return (
-    <Screen header={<Header title={L.t('buyCashTitle')} />} footer={<Btn title={L.t('holdForMe')} disabled={mine} onPress={hold} />}>
+    <Screen header={<Header title={L.t('buyCashTitle')} />} footer={<Btn title={L.t('holdForMe')} disabled={mine} busy={busy} onPress={hold} />}>
       <Gap h={8} />
       <ItemSummary it={it} />
       <Notice style={{ marginTop: 22 }} title={L.t('buyCashNote')} text={L.t('holdForMeSub', { t: holdLen })} />

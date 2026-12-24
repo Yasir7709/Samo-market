@@ -6,6 +6,7 @@ import { S4 } from './strings4';
 import { S5 } from './strings5';
 import { S6 } from './strings6';
 import { S7 } from './strings7';
+import { S8 } from './strings8';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -592,7 +593,7 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6, ...S7 };
+const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6, ...S7, ...S8 };
 export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {

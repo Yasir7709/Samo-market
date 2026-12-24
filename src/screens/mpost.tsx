@@ -10,6 +10,8 @@ import { picUri } from '../core/pics';
 import { WEB_LINK_BASE } from '../config/features';
 import { catList, catOf, condOf, CONDITIONS2, marketRepo, suggestCategory } from '../data/market';
 import { repo, useDB } from '../data/repo';
+import { isServer } from '../data/mode';
+import { publishPost, savePostEdit } from '../data/server/actions';
 import type { AreaId, Condition, Item } from '../data/types';
 import { areaName, cleanPriceInput, parsePrice } from '../i18n';
 import { C } from '../theme';
@@ -57,6 +59,9 @@ export function PostEdit2({ params }: ScreenProps) {
   const [photoOpen, setPhotoOpen] = useState(false);
   const [areaOpen, setAreaOpen] = useState(false);
   const [tried, setTried] = useState(false);
+  // Server: photos upload first (with progress); the post is published only when every photo is up.
+  const [prog, setProg] = useState<{ d: number; n: number } | null>(null);
+  const [failed, setFailed] = useState(false);
   const posted = useRef(false);
   // Suggest a category from the title (the user can change it).
   const suggested = suggestCategory(title);
@@ -88,12 +93,35 @@ export function PostEdit2({ params }: ScreenProps) {
     if (!ok) return app.toast(Object.values(errs).find(Boolean)!);
     const f = { title: title.trim(), price: p, condition: cond as Condition, category: cat, description: desc.trim(), area, leavingSoon: leaving, photos, issue: needsIssue ? issue.trim() : undefined, whatsapp: wa };
     posted.current = true;
-    if (editing) {
-      repo.editItem(editing.id, f);
-      app.toast(L.t('savedChanges'));
-      return app.pop();
+    let id: string | null = null;
+    if (isServer()) {
+      if (wa && !repo.user(me)?.phone) {
+        posted.current = false;
+        return app.toast(L.t('sNeedPhoneForWa'));
+      }
+      setFailed(false);
+      setProg({ d: 0, n: photos.length });
+      const onProgress = (d: number, n: number) => setProg({ d, n });
+      const r = editing ? await savePostEdit(editing.id, f, onProgress) : await publishPost(me, f, onProgress);
+      setProg(null);
+      if (!r.ok) {
+        posted.current = false;
+        setFailed(true);
+        return;
+      }
+      if (editing) {
+        app.toast(L.t('savedChanges'));
+        return app.pop();
+      }
+      id = (r as { id: string }).id;
+    } else {
+      if (editing) {
+        repo.editItem(editing.id, f);
+        app.toast(L.t('savedChanges'));
+        return app.pop();
+      }
+      id = repo.postItem(me, f);
     }
-    const id = repo.postItem(me, f);
     marketRepo.clearDraft(me);
     if (!id) return;
     app.resetTo('home', { name: 'myPost', params: { itemId: id } });
@@ -102,7 +130,15 @@ export function PostEdit2({ params }: ScreenProps) {
   };
   const err = (k: keyof typeof errs) => (tried && errs[k] ? <T size={13} w="s" color={C.brown} style={{ marginTop: 4 }}>{errs[k]}</T> : null);
   return (
-    <Screen header={<Header title={editing ? L.t('editItem') : L.t('mPostTitle')} right={!editing ? <Btn small v="ghost" title={L.t('mSaveDraft')} onPress={() => { marketRepo.saveDraft(me, snapshot()); app.toast(L.t('mDraftSaved')); }} /> : undefined} />} footer={<Btn title={editing ? L.t('saveChanges') : L.t('mPost')} onPress={submit} />}>
+    <Screen header={<Header title={editing ? L.t('editItem') : L.t('mPostTitle')} right={!editing ? <Btn small v="ghost" title={L.t('mSaveDraft')} onPress={() => { marketRepo.saveDraft(me, snapshot()); app.toast(L.t('mDraftSaved')); }} /> : undefined} />} footer={prog ? (
+      <View style={{ gap: 8 }}>
+        <T size={14} w="s" center>{prog.n && prog.d < prog.n ? L.t('sUploading', { d: Math.min(prog.d + 1, prog.n), n: prog.n }) : L.t('sPublishing')}</T>
+        <View style={{ height: 8, borderRadius: 4, backgroundColor: C.tab, overflow: 'hidden' }}>
+          <View style={{ height: 8, width: `${prog.n ? Math.round(((prog.d + 0.5) / (prog.n + 1)) * 100) : 90}%`, backgroundColor: C.primary }} />
+        </View>
+      </View>
+    ) : <Btn title={failed ? L.t('sTryAgain') : editing ? L.t('saveChanges') : L.t('mPost')} onPress={submit} />}>
+      {failed ? <View style={{ backgroundColor: '#F3E3DA', borderRadius: 10, padding: 12, marginBottom: 12 }}><T size={14} w="s" color={C.brown}>{L.t('sUploadFailed')}</T></View> : null}
       {draft ? (
         <Notice style={{ marginBottom: 12 }} text={L.t('mDraftKept')}>
           <Pressable onPress={() => { marketRepo.clearDraft(me); setPhotos([]); setTitle(''); setPrice(''); setCat(''); setCond(''); setIssue(''); setDesc(''); setLeaving(false); setWa(false); }} hitSlop={8}>

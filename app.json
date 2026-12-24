@@ -81,8 +81,16 @@
           "isAndroidBackgroundLocationEnabled": false
         }
       ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false,
+          "configureAndroidBackup": true
+        }
+      ],
       "expo-font",
       "./plugins/withGradleMemory"
-    ]
+    ],
+    "scheme": "villagemarket"
   }
 }

@@ -5,11 +5,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
 import { detectLang, useTranslated } from '../core/translate';
 import { isArabic, repo, useDB } from '../data/repo';
-import type { Message } from '../data/types';
+import type { Chat, Message } from '../data/types';
+import { isServer } from '../data/mode';
+import { adminReadChat, refreshChat, reportError } from '../data/server/sync';
 import { ago, clockOf, countdown, timeLabel } from '../i18n';
 import { C, F, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { closeOnTap, dismissThen, useKbInset } from '../ui/keyboard';
+import { ActivityIndicator } from 'react-native';
 import { Btn, Choice, Chip, ChipRow, Empty, Header, IconBtn, Pic, Screen, Sheet, T, useInterval } from '../ui/kit';
 import { marketRepo, quickQuestions } from '../data/market';
 import { TrLink, useTitle } from './bits';
@@ -29,10 +32,10 @@ function ChatRow({ c }: { c: any }) {
   const preview = last ? (last.text.length > 70 ? last.text.slice(0, 68).trimEnd() + '…' : last.text || L.t('photo')) : '';
   return (
     <Pressable onPress={() => app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
-      <Pic pic={it?.photos[0]} w={60} h={60} radius={10} />
+      <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={60} h={60} radius={10} />
       <View style={{ flex: 1 }}>
         <T size={16} w={unread ? 'b' : 's'}>
-          {other?.name}
+          {other?.name || L.t('sDeletedUser')}
         </T>
         <T size={13} color={C.sub}>
           {title}
@@ -73,7 +76,7 @@ export function Chats(_: ScreenProps) {
 }
 
 /** One message. Other people's messages follow Auto translate; your own messages never show "Translate". */
-function Bubble({ m, mine }: { m: Message; mine: boolean }) {
+function Bubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string }) {
   const app = useApp();
   const L = useL();
   const lang = detectLang(m.text || ' ');
@@ -104,6 +107,13 @@ function Bubble({ m, mine }: { m: Message; mine: boolean }) {
         </T>
       </View>
       {!mine ? <TrLink link={tr.link} onPress={tr.toggle} align={side === 'flex-end' ? 'right' : 'left'} /> : null}
+      {m.state === 'sending' ? <T size={12} color={C.sub} align={L.rtl ? 'left' : 'right'}>{L.t('sSending')}</T> : null}
+      {m.state === 'failed' ? (
+        <Pressable onPress={() => (repo as any).retryMessage?.(chatId, m.id)} hitSlop={8} style={{ flexDirection: L.row, alignItems: 'center', gap: 6, alignSelf: side, marginTop: 2 }}>
+          <Icon name="info" size={14} color={C.brown} />
+          <T size={13} w="b" color={C.brown}>{`${L.t('sNotSent')} · ${L.t('sTryAgain')}`}</T>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -124,7 +134,14 @@ export function ChatThread({ params }: ScreenProps) {
   const sv = useRef<ScrollView>(null);
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
-  const c = db.chats.find((x) => x.id === params.chatId);
+  const [adminChat, setAdminChat] = useState<Chat | null>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (!isServer()) return;
+    if (readOnly) adminReadChat(params.chatId).then((x) => { setAdminChat(x); if (!x) setMissing(true); }, (e) => { reportError(e); setMissing(true); });
+    else if (!db.chats.some((x) => x.id === params.chatId)) refreshChat(params.chatId).then(() => setMissing(true));
+  }, [params.chatId]);
+  const c = (readOnly && isServer() ? adminChat : null) ?? db.chats.find((x) => x.id === params.chatId);
   const me = app.session.userId!;
   useEffect(() => {
     if (c && !readOnly) repo.markRead(c.id, me);
@@ -135,7 +152,13 @@ export function ChatThread({ params }: ScreenProps) {
   }, [kb.shown]);
   const it = c ? db.items.find((x) => x.id === c.itemId) : undefined;
   const itemTitle = useTitle(it?.title);
-  if (!c) return null;
+  if (!c) {
+    return (
+      <Screen header={<Header title="" />}>
+        {missing ? <Empty text={L.t('sNotAvailable')} icon="chat" /> : <View style={{ alignItems: 'center', paddingVertical: 40 }}><ActivityIndicator color={C.primary} /></View>}
+      </Screen>
+    );
+  }
   const otherId = c.buyerId === me ? c.sellerId : c.buyerId;
   const other = repo.user(otherId);
   const iBlocked = !!db.users.find((u) => u.id === me)?.blocked.includes(otherId);
@@ -155,10 +178,10 @@ export function ChatThread({ params }: ScreenProps) {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} {...closeOnTap}>
       <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
-        <Header title={other?.name} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
+        <Header title={other?.name || L.t('sDeletedUser')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (
           <Pressable onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', marginHorizontal: PAD, padding: 10, backgroundColor: C.card, borderRadius: 12 }}>
-            <Pic pic={it.photos[0]} w={48} h={48} radius={8} />
+            <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={48} h={48} radius={8} />
             <View style={{ flex: 1 }}>
               <T size={15} w="s">{itemTitle}</T>
               <T size={14} w="b" color={C.primary}>{L.m(it.price)}</T>
@@ -173,7 +196,7 @@ export function ChatThread({ params }: ScreenProps) {
           </View>
         ) : null}
         <ScrollView ref={sv} style={{ flex: 1 }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
-          {c.messages.map((m) => (m.offer ? <OfferBubble key={m.id} m={m} mine={m.from === me} chatId={c.id} /> : <Bubble key={m.id} m={m} mine={m.from === me} />))}
+          {c.messages.map((m) => (m.offer ? <OfferBubble key={m.id} m={m} mine={m.from === me} chatId={c.id} /> : <Bubble key={m.id} m={m} mine={m.from === me} chatId={c.id} />))}
         </ScrollView>
         {readOnly ? <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 14) }}><T size={14} w="s" color={C.sub} center>{L.t('mReadOnly')}</T></View> : null}
         {readOnly ? null : (

@@ -30,6 +30,11 @@ export interface User {
   acceptedTermsAt?: number;
   deleted?: boolean;
   warnings?: { at: number; note: string; by: string }[];
+  lang?: Lang;
+  /** Server mode: public numbers kept by the server (other people's sales are never downloaded). */
+  soldCount?: number;
+  ratingAvg?: number;
+  ratingN?: number;
 }
 
 export interface Hold {
@@ -50,6 +55,7 @@ export interface Item {
   leavingSoon: boolean;
   leaveBy?: number;
   photos: Pic[];
+  thumbs?: Pic[]; // small copies for lists (server mode)
   status: 'active' | 'hold' | 'sold' | 'removed';
   removedAt?: number;
   hold?: Hold;
@@ -75,6 +81,8 @@ export interface Message {
   photo?: Pic;
   photos?: Pic[]; // several photos in one message
   offer?: { amount: number; status: 'pending' | 'accepted' | 'declined' | 'countered' }; // "Make an offer"
+  offerId?: string; // server mode
+  state?: 'sending' | 'failed'; // server mode: waiting to send, or "Not sent" (Try again)
 }
 
 export interface Chat {

@@ -3,13 +3,18 @@
  * my purchases, alerts, language and auto translate, help, terms, privacy, log out, delete account.
  * Store rows appear only when stores are open. Also: seller profile, saved searches, purchases, help and privacy.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
 import { storesOn } from '../config/features';
 import { catOf, condOf, firstName, marketRepo, NOT_ALLOWED, totalSold } from '../data/market';
-import { rating, repo, useDB } from '../data/repo';
+import { itemsSold, rating, repo, useDB } from '../data/repo';
+import { isServer } from '../data/mode';
+import { deleteAccount } from '../data/server/actions';
+import { signOut } from '../data/server/auth';
+import { ensureUser, loadAll, useNet } from '../data/server/sync';
+import { ActivityIndicator } from 'react-native';
 import { areaName, dateLabel } from '../i18n';
 import { REFUND_RULES } from '../strings';
 import { MARKET_TERMS } from '../strings7';
@@ -57,19 +62,52 @@ export function Me2(_: ScreenProps) {
   const L = useL();
   const db = useDB();
   const [areaOpen, setAreaOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const s = app.session;
   const u = repo.user(s.userId);
-  if (!u) return null;
+  // Server: the language is saved in the profile too.
+  useEffect(() => {
+    if (isServer() && u && u.lang !== s.lang) repo.updateProfile(u.id, { lang: s.lang });
+  }, [s.lang, u?.id]);
+  const net = useNet();
+  if (!u) {
+    if (!isServer()) return null;
+    // Server: the profile is still loading, or could not load (never a blank page).
+    return (
+      <Screen header={<Header title={L.t('profile')} />}>
+        <View style={{ alignItems: 'center', paddingVertical: 30, gap: 12 }}>
+          {net.phase === 'loading' ? <ActivityIndicator color={C.primary} /> : null}
+          <T size={15} color={C.sub} center>{L.t(net.phase === 'loading' ? 'sLoading' : net.error === 'offline' ? 'sOffline' : net.error === 'missing_setup' ? 'sMissingSetup' : 'sError')}</T>
+          {net.phase !== 'loading' ? <Btn v="outline" title={L.t('sTryAgain')} onPress={() => loadAll()} /> : null}
+        </View>
+        <Btn v="ghost" title={L.t('logOut')} onPress={() => signOut()} />
+      </Screen>
+    );
+  }
+  const server = isServer();
   const open = storesOn(db.settings);
   const store = u.storeId ? db.stores.find((x) => x.id === u.storeId) : undefined;
   const r = rating(db, 'user', u.id);
   const logout = () => {
+    if (server) {
+      signOut();
+      return;
+    }
     app.setSession({ userId: null, role: 'user' });
     app.resetTo();
     app.replace('welcome');
   };
   const del = async () => {
     if (!(await app.confirm({ title: L.t('mDeleteAccountQ'), text: L.t('mDeleteAccountText'), yes: L.t('mYesDelete'), danger: true }))) return;
+    if (server) {
+      // Really deletes: photos, posts, saved data and private data. Old chats show "Deleted user".
+      setDeleting(true);
+      app.toast(L.t('sDeleting'));
+      const r = await deleteAccount();
+      setDeleting(false);
+      app.toast(L.t(r.ok ? 'sDeleted' : r.kind === 'offline' ? 'sOffline' : 'sError'));
+      return;
+    }
     repo.deleteAccount(u.id);
     logout();
   };
@@ -81,7 +119,8 @@ export function Me2(_: ScreenProps) {
             <Avatar name={u.name} size={56} />
             <View style={{ flex: 1 }}>
               <T size={18} w="b">{u.name}</T>
-              <T ltr size={14} color={C.sub}>{'‎' + u.phone + '‎'}</T>
+              {u.phone ? <T ltr size={14} color={C.sub}>{'‎' + u.phone + '‎'}</T> : null}
+              {server && u.email ? <T ltr size={14} color={C.sub}>{u.email}</T> : null}
               <T size={13} color={C.sub}>{r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')}</T>
             </View>
             <Icon name="edit" size={20} color={C.sub} />
@@ -113,16 +152,16 @@ export function Me2(_: ScreenProps) {
       <View style={{ marginTop: 16 }}><SelectField label={L.t('myArea')} value={areaName(s.area, L.lang)} onPress={() => setAreaOpen(true)} /></View>
       <Card style={{ marginTop: 16 }}>
         <SwitchRow title={L.t('sound')} on={s.sound} onChange={(v) => app.setSession({ sound: v })} />
-        <SwitchRow title={L.t('demoMode')} sub={L.t('demoModeSub')} on={s.demo} onChange={(v) => app.setSession({ demo: v })} />
+        {!server ? <SwitchRow title={L.t('demoMode')} sub={L.t('demoModeSub')} on={s.demo} onChange={(v) => app.setSession({ demo: v })} /> : null}
       </Card>
-      {s.demo ? (
+      {s.demo && !server ? (
         <View style={{ marginTop: 16, gap: 10 }}>
           <DemoAccounts />
           <Btn v="outline" title={L.t('resetDemo')} onPress={() => { repo.reset(); app.setSession({ seen: repo.get().notices.map((n) => n.id) }); app.toast(L.t('resetDone')); }} />
         </View>
       ) : null}
       <Btn v="ghost" title={L.t('logOut')} style={{ marginTop: 12 }} onPress={logout} />
-      <Btn v="ghost" title={L.t('deleteAccount')} onPress={del} />
+      <Btn v="ghost" title={L.t('deleteAccount')} busy={deleting} onPress={del} />
       <T size={12} color={C.sub} center>{L.t('version')}</T>
       <AreaSheet visible={areaOpen} value={s.area} onPick={(a) => { app.setSession({ area: a }); repo.updateProfile(u.id, { area: a }); }} onClose={() => setAreaOpen(false)} />
     </Screen>
@@ -134,10 +173,13 @@ export function SellerProfile({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  useEffect(() => {
+    if (isServer()) ensureUser(params.userId);
+  }, [params.userId]);
   const u = repo.user(params.userId);
   if (!u) return null;
   const r = rating(db, 'user', u.id);
-  const t = totalSold(db, u.id);
+  const soldN = itemsSold(db, u.id);
   const mine = app.session.userId === u.id || app.session.role === 'admin';
   const items = db.items.filter((x) => x.sellerId === u.id && (x.status === 'active' || x.status === 'hold') && !x.hidden && x.id !== params.exceptId);
   const reviews = db.reviews.filter((x) => x.target === 'user' && x.targetId === u.id).slice(0, 5);
@@ -149,7 +191,7 @@ export function SellerProfile({ params }: ScreenProps) {
           <View style={{ flex: 1 }}>
             <T size={20} w="b">{firstName(u.name)}</T>
             <T size={13} color={C.sub}>{L.t('mMemberSince', { d: dateLabel(u.createdAt, L.lang) + ' ' + new Date(u.createdAt).getFullYear() })}</T>
-            <T size={13} color={C.sub}>{`${r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')} · ${L.t('mItemsSoldN', { n: t.count })}`}</T>
+            <T size={13} color={C.sub}>{`${r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')} · ${L.t('mItemsSoldN', { n: soldN })}`}</T>
           </View>
         </View>
         <T size={12} color={C.sub} style={{ marginTop: 8 }}>{L.t('mNoPhone')}</T>
@@ -197,7 +239,7 @@ export function Purchases2(_: ScreenProps) {
         const seller = repo.user(s.sellerId);
         return (
           <View key={s.id}>
-            <ItemRow pic={it?.photos[0] ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? ''} onPress={() => it && app.push('item', { itemId: it.id })} line={`${seller?.name ?? ''} · ${dateLabel(s.at, L.lang)}`} />
+            <ItemRow pic={it?.thumbs?.[0] ?? it?.photos[0] ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? ''} onPress={() => it && app.push('item', { itemId: it.id })} line={`${seller?.name ?? ''} · ${dateLabel(s.at, L.lang)}`} />
             {seller && repo.canReview(me, s.id) ? <RateBox targetId={seller.id} name={seller.name} refId={s.id} /> : null}
           </View>
         );

@@ -38,7 +38,7 @@ export function MyPosts2(_: ScreenProps) {
         {shown.length ? shown.map((it) => {
           const sale = it.saleId ? db.sales.find((s) => s.id === it.saleId) : undefined;
           return (
-            <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('myPost', { itemId: it.id })}
+            <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('myPost', { itemId: it.id })}
               line={<T size={15} w="b" color={C.primary}>{sale ? L.m(sale.price) : L.m(it.price)}</T>}
               line2={it.hidden ? (it.hiddenBy === 'admin' ? L.t('mHiddenAdmin') : L.t('mHiddenStale')) : sale ? dateLabel(sale.at, L.lang) : ago(it.createdAt, L.lang)}
               tag={it.askedAt && !it.hidden ? L.t('mStillQ') : statusLabel(it, L)} />

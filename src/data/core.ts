@@ -8,6 +8,7 @@ import { dayKey, round2 } from '../i18n';
 import { addSar, feeSettings, fromH, smallOrderFee, toH } from './fees';
 import { fixOptions } from './menu';
 import { clearSaleFees } from './nofees';
+import { isServer } from './mode';
 import { expiredRequired } from './papers';
 import { DEMO_PRODUCTS, demoBookedTimes, demoPapers, makeSeed, PATCH, seedPayments } from './seed';
 import type { DayHours, DB, Item, L10n, Lang, Notice, OrderLine, Range, Refund, RefundReason, Staff, Store, StoreOrder, Text } from './types';
@@ -34,10 +35,12 @@ export function subscribe(l: () => void) {
     listeners.delete(l);
   };
 }
+/** Where the data is saved on the phone: demo data, or (server mode) the copy of what was loaded, per account, for offline use. */
+export const storage: { key: string | null } = { key: KEY };
 export function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    AsyncStorage.setItem(KEY, JSON.stringify(state.db)).catch(() => {});
+    if (storage.key) AsyncStorage.setItem(storage.key, JSON.stringify(state.db)).catch(() => {});
   }, 250);
 }
 export function update(fn: (d: DB) => void) {
@@ -49,7 +52,9 @@ export function update(fn: (d: DB) => void) {
 }
 
 let idn = 0;
-export const uid = (p: string) => `${p}_${Date.now().toString(36)}${(++idn).toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
+/** Server mode: ids are made on the phone as UUIDs, so the same id is used on the server (and a message is never saved twice). */
+export const uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16); });
+export const uid = (p: string) => (isServer() ? uuid() : `${p}_${Date.now().toString(36)}${(++idn).toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`);
 export const fee = (amount: number, rate: number) => round2((amount * rate) / 100);
 export const isArabic = (s: string) => /[؀-ۿ]/.test(s);
 export const textOf = (s: string): Text => (isArabic(s) ? { orig: 'ar', ar: s } : { orig: 'en', en: s });
@@ -57,6 +62,7 @@ export const itemName = (x: Item, lang: Lang) => x.title[lang] ?? x.title.en ?? 
 export const findStore = (d: DB, id: string) => d.stores.find((x) => x.id === id);
 
 export function notify(d: DB, userId: string, text: L10n, link?: Notice['link']) {
+  if (isServer()) return; // the server writes the real alerts
   d.notices.push({ id: uid('n'), userId, text, at: clockNow(), link });
   if (d.notices.length > 300) d.notices = d.notices.slice(-300);
 }

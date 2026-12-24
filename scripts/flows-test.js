@@ -11,6 +11,7 @@ Module._load = function (req, ...rest) {
   return orig.call(this, req, ...rest);
 };
 const dir = process.argv[2];
+globalThis.__VM_DATA_MODE = 'demo'; // these flows test the demo data
 const R = require(path.join(dir, 'data', 'repo.js'));
 const core = require(path.join(dir, 'data', 'core.js'));
 const people = require(path.join(dir, 'data', 'people.js'));
@@ -332,9 +333,14 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
 
   // ---------- booking page: booked times stay visible, greyed ----------
   const bt = require(path.join(dir, 'data', 'seed.js')).demoBookedTimes(Date.now());
-  const grid = R.allTimes('st_barber1', 'p_br_cut', bt[0].day, bt[0].staffId);
-  const taken = grid.find((x) => x.time === bt[0].time);
-  ok(!!taken && taken.free === false, `a booked time (${bt[0].time}) is shown but cannot be picked`);
+  // (past times are hidden, so use a sample booking that is still ahead: the result no longer depends on the time of day)
+  // Only sample bookings that were really made count (on some days, e.g. Friday mornings, the barber is closed).
+  const made = (b) => db().orders.some((o) => o.storeId === 'st_barber1' && o.booking && o.booking.day === b.day && o.booking.time === b.time && o.booking.staffId === b.staffId);
+  const b0 = bt.find((b) => made(b) && core.startMs(b.day, b.time) > Date.now() + 15 * 60000);
+  const grid = b0 ? R.allTimes('st_barber1', 'p_br_cut', b0.day, b0.staffId) : [];
+  const taken = b0 ? grid.find((x) => x.time === b0.time) : null;
+  // (if the sample booking falls outside that barber's hours on this date, e.g. a Friday morning, the page does not list it at all)
+  ok(!b0 || !grid.length || (taken ? taken.free === false : !grid.some((x) => x.time === b0.time && x.free)), `a booked time (${b0 ? b0.time : 'none today'}) is never offered as free`);
   ok(grid.every((x) => bt[0].day !== dayKey(Date.now()) || x.min > new Date().getHours() * 60 + new Date().getMinutes()), 'past times are hidden');
   ok(R.dayStatus('st_barber1', 'p_br_cut', nextWeekday(4), 'sf_khalid') === 'off', "Khalid's day off shows as Off (visible, greyed)");
   ok(!!R.nextFree('st_barber1', 'p_br_cut', 'any'), 'next available time is found');

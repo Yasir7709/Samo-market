@@ -1,0 +1,1275 @@
+-- =====================================================================================
+-- Village Marketplace / سوق القرية: the whole database for the marketplace.
+-- Paste this into Supabase > SQL Editor > New query > Run.
+-- Safe to run more than once. It never deletes or changes your data:
+-- it only creates what is missing and refreshes the rules and server functions.
+-- Stores are NOT part of this (they stay locked in the app).
+-- =====================================================================================
+
+create extension if not exists pg_trgm with schema extensions;
+grant usage on schema public to authenticated;
+
+-- ---------------------------------------------------------------- text helper
+-- Same spelling rules as the app: أ إ آ → ا, ة → ه, ى → ي, no tashkeel, Arabic digits → 0-9, lower case.
+create or replace function public.norm_text(t text) returns text
+language sql immutable set search_path = '' as $$
+  select btrim(regexp_replace(regexp_replace(regexp_replace(
+    translate(lower(coalesce(t, '')), 'أإآةى٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', 'اااهي01234567890123456789'),
+    '[ً-ْـ]', '', 'g'),
+    '[[:punct:]،؛؟«»]+', ' ', 'g'),
+    '\s+', ' ', 'g'))
+$$;
+
+-- ---------------------------------------------------------------- lists
+create table if not exists public.areas (
+  id text primary key,
+  name_en text not null,
+  name_ar text not null,
+  sort int not null default 0
+);
+insert into public.areas (id, name_en, name_ar, sort) values
+  ('umluj', 'Umluj', 'أملج', 1),
+  ('rsi', 'Red Sea International Airport area', 'منطقة مطار البحر الأحمر الدولي', 2),
+  ('wajh', 'Al Wajh area', 'منطقة الوجه', 3),
+  ('amaala', 'AMAALA area', 'منطقة أمالا', 4)
+on conflict (id) do nothing;
+
+create table if not exists public.categories (
+  id text primary key check (id ~ '^[a-z0-9_]{1,40}$'),
+  name_en text not null check (char_length(name_en) between 1 and 40),
+  name_ar text not null check (char_length(name_ar) between 1 and 40),
+  emoji text not null default '🏷️' check (char_length(emoji) <= 8),
+  hidden boolean not null default false,
+  sort int not null default 0
+);
+insert into public.categories (id, name_en, name_ar, emoji, sort) values
+  ('electronics', 'Electronics', 'إلكترونيات', '💻', 1),
+  ('phones', 'Phones', 'جوالات', '📱', 2),
+  ('furniture', 'Furniture', 'أثاث', '🛋️', 3),
+  ('home', 'Home and kitchen', 'المنزل والمطبخ', '🍳', 4),
+  ('appliances', 'Appliances', 'أجهزة منزلية', '🧺', 5),
+  ('clothes', 'Clothes and shoes', 'ملابس وأحذية', '👕', 6),
+  ('sports', 'Sports and bikes', 'رياضة ودراجات', '🚲', 7),
+  ('cars', 'Cars and parts', 'سيارات وقطع', '🚗', 8),
+  ('games', 'Games and hobbies', 'ألعاب وهوايات', '🎮', 9),
+  ('books', 'Books', 'كتب', '📚', 10),
+  ('kids', 'Baby and kids', 'أطفال ومواليد', '🧸', 11),
+  ('tools', 'Tools', 'عدد وأدوات', '🔧', 12),
+  ('beauty', 'Beauty', 'تجميل', '💄', 13),
+  ('other', 'Other', 'أخرى', '📦', 99)
+on conflict (id) do nothing;
+
+create table if not exists public.settings (
+  key text primary key check (key ~ '^[a-z_]{1,40}$'),
+  value jsonb not null,
+  updated_at timestamptz not null default now(),
+  updated_by uuid references auth.users(id) on delete set null
+);
+insert into public.settings (key, value) values
+  ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('last_checks', '0')
+on conflict (key) do nothing;
+
+-- ---------------------------------------------------------------- people
+create table if not exists public.admins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- Public profile: what every logged-in person may see.
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  first_name text not null default '' check (char_length(first_name) <= 40),
+  area text references public.areas(id) on delete set null,
+  lang text not null default 'ar' check (lang in ('ar', 'en')),
+  created_at timestamptz not null default now(),
+  sold_count int not null default 0,
+  rating_sum int not null default 0,
+  rating_count int not null default 0
+);
+
+-- Private profile: only the person and Admin.
+create table if not exists public.private_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  phone text check (phone is null or phone ~ '^\+?[0-9 ]{8,20}$'),
+  email text,
+  suspended_at timestamptz,
+  suspend_note text check (char_length(suspend_note) <= 500),
+  warnings jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.blocks (
+  blocker_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  blocked_id uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker_id, blocked_id),
+  check (blocker_id <> blocked_id)
+);
+
+-- ---------------------------------------------------------------- posts
+create table if not exists public.posts (
+  id uuid primary key default gen_random_uuid(),
+  seller_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  title text not null check (char_length(btrim(title)) between 2 and 80),
+  description text not null default '' check (char_length(description) <= 2000),
+  price numeric(10, 2) not null check (price >= 0 and price <= 1000000),
+  condition text not null check (condition in ('new', 'like_new', 'good', 'fair', 'repair', 'parts')),
+  issue text check (issue is null or char_length(issue) <= 300),
+  category text not null default 'other' references public.categories(id),
+  area text not null references public.areas(id),
+  leaving_soon boolean not null default false,
+  leave_by timestamptz,
+  whatsapp boolean not null default false,
+  status text not null default 'active' check (status in ('active', 'hold', 'sold', 'removed')),
+  hold_until timestamptz,
+  hold_started timestamptz,
+  prev_price numeric(10, 2),
+  asked_at timestamptz,
+  confirmed_at timestamptz,
+  hidden boolean not null default false,
+  hidden_by text check (hidden_by in ('stale', 'admin')),
+  removed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  search_text text not null default '',
+  constraint posts_issue_needed check (condition not in ('repair', 'parts') or char_length(btrim(coalesce(issue, ''))) >= 2)
+);
+create index if not exists posts_list on public.posts (status, hidden, created_at desc);
+create index if not exists posts_seller on public.posts (seller_id, created_at desc);
+create index if not exists posts_search on public.posts using gin (search_text extensions.gin_trgm_ops);
+
+create table if not exists public.post_photos (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts(id) on delete cascade,
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  path text not null check (path ~ '^[0-9a-f-]{36}/[A-Za-z0-9._-]{1,120}$'),
+  thumb_path text check (thumb_path is null or thumb_path ~ '^[0-9a-f-]{36}/[A-Za-z0-9._-]{1,120}$'),
+  sort int not null default 0 check (sort between 0 and 9),
+  created_at timestamptz not null default now()
+);
+create index if not exists post_photos_post on public.post_photos (post_id, sort);
+
+create table if not exists public.saved_items (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  post_id uuid not null references public.posts(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, post_id)
+);
+
+create table if not exists public.saved_searches (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  q text not null default '' check (char_length(q) <= 100),
+  q_groups jsonb not null default '[]'::jsonb check (jsonb_typeof(q_groups) = 'array' and pg_column_size(q_groups) <= 4000),
+  cat text check (char_length(cat) <= 40),
+  min_price numeric(10, 2),
+  max_price numeric(10, 2),
+  cond text check (cond is null or cond in ('new', 'like_new', 'good', 'fair', 'repair', 'parts')),
+  area text check (char_length(area) <= 20),
+  created_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------- chats
+create table if not exists public.chats (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid references public.posts(id) on delete set null,
+  buyer_id uuid references auth.users(id) on delete set null,
+  seller_id uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  last_at timestamptz not null default now(),
+  buyer_read_at timestamptz,
+  seller_read_at timestamptz,
+  unique (post_id, buyer_id)
+);
+
+create table if not exists public.offers (
+  id uuid primary key,
+  chat_id uuid not null references public.chats(id) on delete cascade,
+  post_id uuid references public.posts(id) on delete set null,
+  from_id uuid references auth.users(id) on delete set null,
+  amount numeric(10, 2) not null check (amount > 0 and amount <= 1000000),
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'declined', 'countered')),
+  created_at timestamptz not null default now(),
+  answered_at timestamptz
+);
+
+-- The id is made on the phone, so a message is never saved twice after a bad connection.
+create table if not exists public.messages (
+  id uuid primary key,
+  chat_id uuid not null references public.chats(id) on delete cascade,
+  sender_id uuid default auth.uid() references auth.users(id) on delete set null,
+  body text not null default '' check (char_length(body) <= 2000),
+  photos text[] not null default '{}' check (cardinality(photos) <= 6),
+  offer_id uuid references public.offers(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists messages_chat on public.messages (chat_id, created_at);
+create index if not exists messages_sender on public.messages (sender_id, created_at desc);
+
+-- ---------------------------------------------------------------- holds, sales, ratings
+create table if not exists public.holds (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts(id) on delete cascade,
+  buyer_id uuid references auth.users(id) on delete set null,
+  seller_id uuid references auth.users(id) on delete set null,
+  started_at timestamptz not null default now(),
+  until timestamptz not null,
+  ended_at timestamptz,
+  end_reason text check (end_reason in ('expired', 'cancelled', 'sold', 'removed')),
+  via_offer boolean not null default false
+);
+create index if not exists holds_post on public.holds (post_id, started_at desc);
+
+-- Who bought what (no price). Seller, buyer and Admin can see it.
+create table if not exists public.sales (
+  id uuid primary key,
+  post_id uuid unique references public.posts(id) on delete cascade,
+  seller_id uuid not null references auth.users(id) on delete cascade,
+  buyer_id uuid references auth.users(id) on delete set null,
+  buyer_kind text not null default 'app' check (buyer_kind in ('app', 'other')),
+  created_at timestamptz not null default now()
+);
+-- The sold price, in its own table: only that seller and Admin can read it.
+create table if not exists public.sale_prices (
+  sale_id uuid primary key references public.sales(id) on delete cascade,
+  seller_id uuid not null references auth.users(id) on delete cascade,
+  price numeric(10, 2) not null check (price > 0 and price <= 1000000),
+  history jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.ratings (
+  id uuid primary key default gen_random_uuid(),
+  sale_id uuid not null references public.sales(id) on delete cascade,
+  from_id uuid references auth.users(id) on delete set null,
+  to_id uuid not null references auth.users(id) on delete cascade,
+  stars int not null check (stars between 1 and 5),
+  body text not null default '' check (char_length(body) <= 300),
+  created_at timestamptz not null default now(),
+  unique (sale_id, from_id)
+);
+
+-- ---------------------------------------------------------------- reports, alerts, admin
+create table if not exists public.reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid default auth.uid() references auth.users(id) on delete set null,
+  kind text not null check (kind in ('item', 'user')),
+  target_id uuid not null,
+  chat_id uuid references public.chats(id) on delete set null,
+  reason text not null check (char_length(reason) between 1 and 200),
+  note text check (char_length(note) <= 1000),
+  status text not null default 'open' check (status in ('open', 'closed', 'removed')),
+  closed_note text check (char_length(closed_note) <= 1000),
+  closed_by uuid references auth.users(id) on delete set null,
+  closed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  text_en text not null,
+  text_ar text not null,
+  link jsonb,
+  created_at timestamptz not null default now(),
+  read_at timestamptz
+);
+create index if not exists notifications_user on public.notifications (user_id, created_at desc);
+
+create table if not exists public.store_interest (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  kind text not null check (kind in ('waitlist', 'owner')),
+  store_name text check (char_length(store_name) <= 80),
+  store_type text check (char_length(store_type) <= 40),
+  area text check (char_length(area) <= 60),
+  phone text check (phone is null or phone ~ '^\+?[0-9 ]{8,20}$'),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists store_interest_waitlist_once on public.store_interest (user_id) where kind = 'waitlist';
+
+create table if not exists public.admin_actions (
+  id uuid primary key default gen_random_uuid(),
+  admin_id uuid references auth.users(id) on delete set null,
+  action text not null,
+  target_id uuid,
+  detail text,
+  created_at timestamptz not null default now()
+);
+
+-- =====================================================================================
+-- Small checks used by the rules (they only ever answer about the person asking)
+-- =====================================================================================
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and exists (select 1 from public.admins a where a.user_id = auth.uid())
+$$;
+
+-- Logged in and not suspended.
+create or replace function public.can_act() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null
+    and not exists (select 1 from public.private_profiles p where p.user_id = auth.uid() and p.suspended_at is not null)
+$$;
+
+-- Did I block them, or did they block me?
+create or replace function public.blocked_with(other uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.blocks b
+    where (b.blocker_id = auth.uid() and b.blocked_id = other) or (b.blocker_id = other and b.blocked_id = auth.uid()))
+$$;
+
+create or replace function public.is_chat_member(c uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.chats x where x.id = c and auth.uid() is not null and (x.buyer_id = auth.uid() or x.seller_id = auth.uid()))
+$$;
+
+-- Admin may open a chat only when it was reported.
+create or replace function public.chat_reported(c uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.reports r where r.chat_id = c)
+$$;
+
+-- Storage paths look like "<user id>/<...>". Returns the n-th part as a uuid, or null.
+create or replace function public.path_uuid(p text, n int) returns uuid
+language plpgsql immutable set search_path = '' as $$
+declare part text := split_part(p, '/', n);
+begin
+  if part ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then return part::uuid; end if;
+  return null;
+end $$;
+
+-- Internal: write an alert for someone (not callable from the app).
+create or replace function public.notify_user(p_user uuid, p_en text, p_ar text, p_link jsonb default null) returns void
+language sql security definer set search_path = '' as $$
+  insert into public.notifications (user_id, text_en, text_ar, link)
+  select p_user, left(p_en, 300), left(p_ar, 300), p_link where p_user is not null
+$$;
+
+create or replace function public.setting_int(k text, fallback int) returns int
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select (s.value #>> '{}')::int from public.settings s where s.key = k), fallback)
+$$;
+
+-- =====================================================================================
+-- Triggers
+-- =====================================================================================
+-- New account: create the public and private profile (first name, area and language from sign-up).
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.profiles (id, first_name, area, lang)
+  values (
+    new.id,
+    left(btrim(coalesce(new.raw_user_meta_data ->> 'first_name', '')), 40),
+    (select a.id from public.areas a where a.id = new.raw_user_meta_data ->> 'area'),
+    case when new.raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'ar' end
+  ) on conflict (id) do nothing;
+  insert into public.private_profiles (user_id, email) values (new.id, new.email) on conflict (user_id) do nothing;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user();
+
+create or replace function public.handle_user_email() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.private_profiles set email = new.email where user_id = new.id;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_email on auth.users;
+create trigger on_auth_user_email after update of email on auth.users for each row execute function public.handle_user_email();
+
+-- Accounts made before this setup was run get their profiles now (nothing existing is changed).
+insert into public.profiles (id, first_name, area, lang)
+select u.id, left(btrim(coalesce(u.raw_user_meta_data ->> 'first_name', '')), 40),
+  (select a.id from public.areas a where a.id = u.raw_user_meta_data ->> 'area'),
+  case when u.raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'ar' end
+from auth.users u
+on conflict (id) do nothing;
+insert into public.private_profiles (user_id, email) select u.id, u.email from auth.users u on conflict (user_id) do nothing;
+
+-- Posts: search text, price drops, "leaving soon" date, and limits on very fast posting.
+create or replace function public.posts_before() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare c record;
+begin
+  if tg_op = 'INSERT' then
+    if (select count(*) from public.posts p where p.seller_id = new.seller_id and p.created_at > now() - interval '1 hour') >= 15 then
+      raise exception 'too_fast' using hint = 'Too many posts in one hour';
+    end if;
+    if new.leaving_soon then new.leave_by := now() + interval '10 days'; end if;
+  else
+    if new.price < old.price then new.prev_price := old.price;
+    elsif new.price > old.price then new.prev_price := null; end if;
+    if new.leaving_soon and not old.leaving_soon then new.leave_by := now() + interval '10 days'; end if;
+    if not new.leaving_soon then new.leave_by := null; end if;
+  end if;
+  if new.condition not in ('repair', 'parts') then new.issue := null; end if;
+  select name_en, name_ar into c from public.categories where id = new.category;
+  new.search_text := public.norm_text(concat_ws(' ', new.title, new.description, c.name_en, c.name_ar));
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists posts_before on public.posts;
+create trigger posts_before before insert or update on public.posts for each row execute function public.posts_before();
+
+-- Does a post match a search? (the app sends each word with its meaning in the other language)
+create or replace function public.groups_match(groups jsonb, hay text) returns boolean
+language plpgsql immutable set search_path = '' as $$
+declare g jsonb; w text; hit boolean;
+begin
+  if groups is null or jsonb_typeof(groups) <> 'array' or jsonb_array_length(groups) = 0 then return true; end if;
+  for g in select * from jsonb_array_elements(groups) loop
+    hit := false;
+    if jsonb_typeof(g) = 'array' then
+      for w in select public.norm_text(x) from jsonb_array_elements_text(g) x loop
+        if w <> '' and (position(w in hay) > 0 or (char_length(w) >= 4 and extensions.word_similarity(w, hay) >= 0.6)) then hit := true; exit; end if;
+      end loop;
+    end if;
+    if not hit then return false; end if;
+  end loop;
+  return true;
+end $$;
+
+create or replace function public.posts_after() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare s record; u record;
+begin
+  if tg_op = 'INSERT' then
+    for s in select * from public.saved_searches ss where ss.user_id <> new.seller_id
+      and (ss.cat is null or ss.cat = new.category) and (ss.min_price is null or new.price >= ss.min_price)
+      and (ss.max_price is null or new.price <= ss.max_price) and (ss.cond is null or ss.cond = new.condition)
+      and (ss.area is null or ss.area = new.area) and public.groups_match(ss.q_groups, new.search_text)
+      and not exists (select 1 from public.blocks b where (b.blocker_id = ss.user_id and b.blocked_id = new.seller_id) or (b.blocker_id = new.seller_id and b.blocked_id = ss.user_id))
+    loop
+      perform public.notify_user(s.user_id,
+        format('New post for your saved search "%s": %s, SAR %s', coalesce(nullif(s.q, ''), 'all'), new.title, new.price),
+        format('إعلان جديد لبحثك المحفوظ "%s": %s، %s ريال', coalesce(nullif(s.q, ''), 'الكل'), new.title, new.price),
+        jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', new.id)));
+    end loop;
+  elsif new.price < old.price and new.status in ('active', 'hold') then
+    for u in select si.user_id from public.saved_items si where si.post_id = new.id and si.user_id <> new.seller_id loop
+      perform public.notify_user(u.user_id,
+        format('Price dropped: %s now SAR %s (was %s)', new.title, new.price, old.price),
+        format('انخفض السعر: %s الآن %s ريال (كان %s)', new.title, new.price, old.price),
+        jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', new.id)));
+    end loop;
+  end if;
+  return null;
+end $$;
+drop trigger if exists posts_after on public.posts;
+create trigger posts_after after insert or update of price on public.posts for each row execute function public.posts_after();
+
+create or replace function public.photos_before() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if (select count(*) from public.post_photos p where p.post_id = new.post_id) >= 6 then
+    raise exception 'too_many_photos';
+  end if;
+  return new;
+end $$;
+drop trigger if exists photos_before on public.post_photos;
+create trigger photos_before before insert on public.post_photos for each row execute function public.photos_before();
+
+-- Messages: limits on very fast messaging; update the chat and alert the other person.
+create or replace function public.messages_before() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if (select count(*) from public.messages m where m.sender_id = new.sender_id and m.created_at > now() - interval '1 minute') >= 20 then
+    raise exception 'too_fast' using hint = 'Too many messages in one minute';
+  end if;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists messages_before on public.messages;
+create trigger messages_before before insert on public.messages for each row execute function public.messages_before();
+
+create or replace function public.messages_after() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare c record; other uuid; sender text; short text;
+begin
+  select * into c from public.chats where id = new.chat_id;
+  update public.chats set last_at = new.created_at,
+    buyer_read_at = case when new.sender_id = c.buyer_id then new.created_at else buyer_read_at end,
+    seller_read_at = case when new.sender_id = c.seller_id then new.created_at else seller_read_at end
+  where id = new.chat_id;
+  other := case when new.sender_id = c.buyer_id then c.seller_id else c.buyer_id end;
+  if other is null or exists (select 1 from public.blocks b where b.blocker_id = other and b.blocked_id = new.sender_id) then return null; end if;
+  if new.offer_id is not null then return null; end if; -- offers write their own alert
+  select first_name into sender from public.profiles where id = new.sender_id;
+  short := case when new.body = '' then 'Photo' when char_length(new.body) > 60 then left(new.body, 57) || '…' else new.body end;
+  perform public.notify_user(other, coalesce(sender, '') || ': ' || short, coalesce(sender, '') || ': ' || case when new.body = '' then 'صورة' else short end,
+    jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', new.chat_id)));
+  return null;
+end $$;
+drop trigger if exists messages_after on public.messages;
+create trigger messages_after after insert on public.messages for each row execute function public.messages_after();
+
+-- Limits on reports, saved searches and the store list.
+create or replace function public.limit_rows() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare n int;
+begin
+  if tg_table_name = 'reports' then
+    select count(*) into n from public.reports r where r.reporter_id = new.reporter_id and r.created_at > now() - interval '1 hour';
+    if n >= 10 then raise exception 'too_fast'; end if;
+  elsif tg_table_name = 'saved_searches' then
+    select count(*) into n from public.saved_searches s where s.user_id = new.user_id;
+    if n >= 20 then raise exception 'too_many'; end if;
+  elsif tg_table_name = 'store_interest' then
+    select count(*) into n from public.store_interest s where s.user_id = new.user_id and s.created_at > now() - interval '1 day';
+    if n >= 5 then raise exception 'too_fast'; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists reports_limit on public.reports;
+create trigger reports_limit before insert on public.reports for each row execute function public.limit_rows();
+drop trigger if exists saved_searches_limit on public.saved_searches;
+create trigger saved_searches_limit before insert on public.saved_searches for each row execute function public.limit_rows();
+drop trigger if exists store_interest_limit on public.store_interest;
+create trigger store_interest_limit before insert on public.store_interest for each row execute function public.limit_rows();
+
+create or replace function public.reports_after() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare a record;
+begin
+  for a in select user_id from public.admins loop
+    perform public.notify_user(a.user_id, 'New report to check.', 'بلاغ جديد للمراجعة.', jsonb_build_object('screen', 'adminReports'));
+  end loop;
+  return null;
+end $$;
+drop trigger if exists reports_after on public.reports;
+create trigger reports_after after insert on public.reports for each row execute function public.reports_after();
+
+-- =====================================================================================
+-- Rules (Row Level Security): the server decides what each person can see and change.
+-- =====================================================================================
+alter table public.areas enable row level security;
+alter table public.categories enable row level security;
+alter table public.settings enable row level security;
+alter table public.admins enable row level security;
+alter table public.profiles enable row level security;
+alter table public.private_profiles enable row level security;
+alter table public.blocks enable row level security;
+alter table public.posts enable row level security;
+alter table public.post_photos enable row level security;
+alter table public.saved_items enable row level security;
+alter table public.saved_searches enable row level security;
+alter table public.chats enable row level security;
+alter table public.offers enable row level security;
+alter table public.messages enable row level security;
+alter table public.holds enable row level security;
+alter table public.sales enable row level security;
+alter table public.sale_prices enable row level security;
+alter table public.ratings enable row level security;
+alter table public.reports enable row level security;
+alter table public.notifications enable row level security;
+alter table public.store_interest enable row level security;
+alter table public.admin_actions enable row level security;
+
+drop policy if exists areas_read on public.areas;
+create policy areas_read on public.areas for select to authenticated using (true);
+
+drop policy if exists categories_read on public.categories;
+create policy categories_read on public.categories for select to authenticated using (true);
+drop policy if exists categories_admin_add on public.categories;
+create policy categories_admin_add on public.categories for insert to authenticated with check (public.is_admin());
+drop policy if exists categories_admin_edit on public.categories;
+create policy categories_admin_edit on public.categories for update to authenticated using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists settings_read on public.settings;
+create policy settings_read on public.settings for select to authenticated using (true);
+drop policy if exists settings_admin_edit on public.settings;
+create policy settings_admin_edit on public.settings for update to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- admins: no access from the app at all (the app asks is_admin()).
+
+drop policy if exists profiles_read on public.profiles;
+create policy profiles_read on public.profiles for select to authenticated using (true);
+drop policy if exists profiles_edit_own on public.profiles;
+create policy profiles_edit_own on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+
+drop policy if exists private_read on public.private_profiles;
+create policy private_read on public.private_profiles for select to authenticated using (user_id = auth.uid() or public.is_admin());
+drop policy if exists private_edit_own on public.private_profiles;
+create policy private_edit_own on public.private_profiles for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists blocks_own_read on public.blocks;
+create policy blocks_own_read on public.blocks for select to authenticated using (blocker_id = auth.uid());
+drop policy if exists blocks_own_add on public.blocks;
+create policy blocks_own_add on public.blocks for insert to authenticated with check (blocker_id = auth.uid());
+drop policy if exists blocks_own_remove on public.blocks;
+create policy blocks_own_remove on public.blocks for delete to authenticated using (blocker_id = auth.uid());
+
+-- Posts: everyone logged in sees active posts; sellers see all of theirs; buyers and savers still see
+-- the posts they chatted about or saved (to see "sold"); Admin sees all.
+drop policy if exists posts_read on public.posts;
+create policy posts_read on public.posts for select to authenticated using (
+  seller_id = auth.uid()
+  or (status in ('active', 'hold') and not hidden)
+  or public.is_admin()
+  or exists (select 1 from public.saved_items s where s.post_id = posts.id and s.user_id = auth.uid())
+  or exists (select 1 from public.chats c where c.post_id = posts.id and c.buyer_id = auth.uid())
+);
+drop policy if exists posts_add_own on public.posts;
+create policy posts_add_own on public.posts for insert to authenticated with check (seller_id = auth.uid() and status = 'active' and public.can_act());
+drop policy if exists posts_edit_own on public.posts;
+create policy posts_edit_own on public.posts for update to authenticated using (seller_id = auth.uid()) with check (seller_id = auth.uid() and public.can_act());
+
+drop policy if exists photos_read on public.post_photos;
+create policy photos_read on public.post_photos for select to authenticated using (exists (select 1 from public.posts p where p.id = post_photos.post_id));
+drop policy if exists photos_add_own on public.post_photos;
+create policy photos_add_own on public.post_photos for insert to authenticated with check (
+  owner_id = auth.uid() and public.can_act()
+  and exists (select 1 from public.posts p where p.id = post_photos.post_id and p.seller_id = auth.uid())
+  and split_part(path, '/', 1) = auth.uid()::text
+  and (thumb_path is null or split_part(thumb_path, '/', 1) = auth.uid()::text)
+);
+drop policy if exists photos_remove_own on public.post_photos;
+create policy photos_remove_own on public.post_photos for delete to authenticated using (owner_id = auth.uid());
+
+drop policy if exists saved_own_read on public.saved_items;
+create policy saved_own_read on public.saved_items for select to authenticated using (user_id = auth.uid());
+drop policy if exists saved_own_add on public.saved_items;
+create policy saved_own_add on public.saved_items for insert to authenticated with check (user_id = auth.uid() and exists (select 1 from public.posts p where p.id = saved_items.post_id));
+drop policy if exists saved_own_remove on public.saved_items;
+create policy saved_own_remove on public.saved_items for delete to authenticated using (user_id = auth.uid());
+
+drop policy if exists searches_own_read on public.saved_searches;
+create policy searches_own_read on public.saved_searches for select to authenticated using (user_id = auth.uid());
+drop policy if exists searches_own_add on public.saved_searches;
+create policy searches_own_add on public.saved_searches for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists searches_own_remove on public.saved_searches;
+create policy searches_own_remove on public.saved_searches for delete to authenticated using (user_id = auth.uid());
+
+-- Chats, offers and messages: only the two people. (Admin reads a reported chat through admin_read_chat, which is recorded.)
+drop policy if exists chats_members on public.chats;
+create policy chats_members on public.chats for select to authenticated using (buyer_id = auth.uid() or seller_id = auth.uid());
+
+drop policy if exists offers_members on public.offers;
+create policy offers_members on public.offers for select to authenticated using (public.is_chat_member(chat_id));
+
+drop policy if exists messages_members on public.messages;
+create policy messages_members on public.messages for select to authenticated using (public.is_chat_member(chat_id));
+drop policy if exists messages_send on public.messages;
+create policy messages_send on public.messages for insert to authenticated with check (
+  sender_id = auth.uid() and offer_id is null and public.can_act() and public.is_chat_member(chat_id)
+  and not exists (select 1 from public.chats c where c.id = messages.chat_id
+    and (c.buyer_id is null or c.seller_id is null or public.blocked_with(case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end)))
+  and not exists (select 1 from unnest(photos) p where split_part(p, '/', 1) <> auth.uid()::text or split_part(p, '/', 2) <> chat_id::text)
+);
+
+drop policy if exists holds_people on public.holds;
+create policy holds_people on public.holds for select to authenticated using (buyer_id = auth.uid() or seller_id = auth.uid() or public.is_admin());
+
+drop policy if exists sales_people on public.sales;
+create policy sales_people on public.sales for select to authenticated using (seller_id = auth.uid() or buyer_id = auth.uid() or public.is_admin());
+drop policy if exists sale_prices_seller on public.sale_prices;
+create policy sale_prices_seller on public.sale_prices for select to authenticated using (seller_id = auth.uid() or public.is_admin());
+
+drop policy if exists ratings_read on public.ratings;
+create policy ratings_read on public.ratings for select to authenticated using (true);
+
+drop policy if exists reports_read on public.reports;
+create policy reports_read on public.reports for select to authenticated using (reporter_id = auth.uid() or public.is_admin());
+drop policy if exists reports_add on public.reports;
+create policy reports_add on public.reports for insert to authenticated with check (
+  reporter_id = auth.uid() and status = 'open' and (chat_id is null or public.is_chat_member(chat_id))
+);
+
+drop policy if exists notes_own_read on public.notifications;
+create policy notes_own_read on public.notifications for select to authenticated using (user_id = auth.uid());
+drop policy if exists notes_own_mark on public.notifications;
+create policy notes_own_mark on public.notifications for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists interest_read on public.store_interest;
+create policy interest_read on public.store_interest for select to authenticated using (user_id = auth.uid() or public.is_admin());
+drop policy if exists interest_add on public.store_interest;
+create policy interest_add on public.store_interest for insert to authenticated with check (user_id = auth.uid());
+
+drop policy if exists admin_actions_read on public.admin_actions;
+create policy admin_actions_read on public.admin_actions for select to authenticated using (public.is_admin());
+
+-- =====================================================================================
+-- Exactly what the app may do with each table (automatic API access is off).
+-- Logged-out visitors (anon) get nothing. Columns not listed can't be changed from the app.
+-- =====================================================================================
+revoke all on public.areas, public.categories, public.settings, public.admins, public.profiles, public.private_profiles,
+  public.blocks, public.posts, public.post_photos, public.saved_items, public.saved_searches, public.chats, public.offers,
+  public.messages, public.holds, public.sales, public.sale_prices, public.ratings, public.reports, public.notifications,
+  public.store_interest, public.admin_actions from anon, authenticated;
+
+grant select on public.areas to authenticated;
+grant select on public.categories to authenticated;
+grant insert (id, name_en, name_ar, emoji, hidden, sort), update (name_en, name_ar, emoji, hidden, sort) on public.categories to authenticated;
+grant select on public.settings to authenticated;
+grant update (value) on public.settings to authenticated;
+grant select on public.profiles to authenticated;
+grant update (first_name, area, lang) on public.profiles to authenticated;
+grant select on public.private_profiles to authenticated;
+grant update (phone) on public.private_profiles to authenticated;
+grant select, delete on public.blocks to authenticated;
+grant insert (blocked_id) on public.blocks to authenticated;
+grant select on public.posts to authenticated;
+grant insert (id, title, description, price, condition, issue, category, area, leaving_soon, whatsapp) on public.posts to authenticated;
+grant update (title, description, price, condition, issue, category, area, leaving_soon, whatsapp) on public.posts to authenticated;
+grant select, delete on public.post_photos to authenticated;
+grant insert (id, post_id, path, thumb_path, sort) on public.post_photos to authenticated;
+grant select, delete on public.saved_items to authenticated;
+grant insert (post_id) on public.saved_items to authenticated;
+grant select, delete on public.saved_searches to authenticated;
+grant insert (id, q, q_groups, cat, min_price, max_price, cond, area) on public.saved_searches to authenticated;
+grant select on public.chats to authenticated;
+grant select on public.offers to authenticated;
+grant select on public.messages to authenticated;
+grant insert (id, chat_id, body, photos) on public.messages to authenticated;
+grant select on public.holds to authenticated;
+grant select on public.sales to authenticated;
+grant select on public.sale_prices to authenticated;
+grant select on public.ratings to authenticated;
+grant select on public.reports to authenticated;
+grant insert (kind, target_id, chat_id, reason, note) on public.reports to authenticated;
+grant select on public.notifications to authenticated;
+grant update (read_at) on public.notifications to authenticated;
+grant select on public.store_interest to authenticated;
+grant insert (kind, store_name, store_type, area, phone) on public.store_interest to authenticated;
+grant select on public.admin_actions to authenticated;
+
+-- =====================================================================================
+-- Server actions (each one is a single step: it all happens, or nothing does)
+-- =====================================================================================
+
+-- Publish a post with all its photos at once (never half of the photos). Runs with the person's own rights.
+create or replace function public.publish_post(p_id uuid, p_title text, p_description text, p_price numeric, p_condition text,
+  p_issue text, p_category text, p_area text, p_leaving_soon boolean, p_whatsapp boolean, p_photos jsonb)
+returns uuid language plpgsql security invoker set search_path = '' as $$
+declare ph jsonb; i int := 0;
+begin
+  if p_photos is null or jsonb_typeof(p_photos) <> 'array' or jsonb_array_length(p_photos) > 6 then raise exception 'bad_photos'; end if;
+  insert into public.posts (id, title, description, price, condition, issue, category, area, leaving_soon, whatsapp)
+  values (p_id, btrim(p_title), coalesce(p_description, ''), p_price, p_condition, nullif(btrim(coalesce(p_issue, '')), ''),
+    coalesce(p_category, 'other'), p_area, coalesce(p_leaving_soon, false), coalesce(p_whatsapp, false));
+  for ph in select * from jsonb_array_elements(p_photos) loop
+    insert into public.post_photos (post_id, path, thumb_path, sort) values (p_id, ph ->> 'path', ph ->> 'thumb', i);
+    i := i + 1;
+  end loop;
+  return p_id;
+end $$;
+
+-- Replace a post's photo list after editing (in one step). Runs with the person's own rights.
+create or replace function public.set_post_photos(p_post uuid, p_photos jsonb) returns void
+language plpgsql security invoker set search_path = '' as $$
+declare ph jsonb; i int := 0;
+begin
+  if p_photos is null or jsonb_typeof(p_photos) <> 'array' or jsonb_array_length(p_photos) > 6 then raise exception 'bad_photos'; end if;
+  if not exists (select 1 from public.posts p where p.id = p_post and p.seller_id = auth.uid()) then raise exception 'not_yours'; end if;
+  delete from public.post_photos where post_id = p_post;
+  for ph in select * from jsonb_array_elements(p_photos) loop
+    insert into public.post_photos (post_id, path, thumb_path, sort) values (p_post, ph ->> 'path', ph ->> 'thumb', i);
+    i := i + 1;
+  end loop;
+end $$;
+
+-- Search on the server: both languages (the app sends each word with its meaning in the other language),
+-- the same spelling rules, small spelling mistakes, every filter, 20 at a time. Runs with the person's own rights.
+create or replace function public.search_posts(p_groups jsonb default '[]', p_cat text default null, p_min numeric default null,
+  p_max numeric default null, p_cond text default null, p_area text default null, p_days int default null,
+  p_leaving boolean default false, p_photos boolean default false, p_sort text default 'new', p_limit int default 20, p_offset int default 0)
+returns setof public.posts language sql stable security invoker set search_path = '' as $$
+  select p.* from public.posts p
+  where p.status in ('active', 'hold') and not p.hidden
+    and not exists (select 1 from public.blocks b where b.blocker_id = auth.uid() and b.blocked_id = p.seller_id)
+    and not public.blocked_with(p.seller_id)
+    and (p_cat is null or p.category = p_cat)
+    and (p_min is null or p.price >= p_min) and (p_max is null or p.price <= p_max)
+    and (p_cond is null or p.condition = p_cond) and (p_area is null or p.area = p_area)
+    and (p_days is null or p.created_at >= now() - make_interval(days => p_days))
+    and (not coalesce(p_leaving, false) or p.leaving_soon)
+    and (not coalesce(p_photos, false) or exists (select 1 from public.post_photos f where f.post_id = p.id))
+    and public.groups_match(p_groups, p.search_text)
+  order by case when p_sort = 'low' then p.price end asc nulls last,
+           case when p_sort = 'high' then p.price end desc nulls last,
+           p.created_at desc, p.id
+  limit least(greatest(coalesce(p_limit, 20), 1), 50) offset greatest(coalesce(p_offset, 0), 0)
+$$;
+
+-- Internal: who holds this post (the newest hold that has not ended). Not callable from the app.
+create or replace function public.hold_buyer_of(p_post uuid) returns uuid
+language sql stable security definer set search_path = '' as $$
+  select h.buyer_id from public.holds h where h.post_id = p_post and h.ended_at is null order by h.started_at desc limit 1
+$$;
+
+-- Internal: end the current hold of a post.
+create or replace function public.end_hold(p_post uuid, p_reason text) returns void
+language sql security definer set search_path = '' as $$
+  update public.holds set ended_at = now(), end_reason = p_reason where post_id = p_post and ended_at is null;
+$$;
+
+-- Hold an item for 2 hours. If two people try at the same moment, only one gets it.
+-- An expired hold counts as free straight away.
+create or replace function public.place_hold(p_post uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare p record; me uuid := auth.uid(); mins int := public.setting_int('hold_minutes', 120); u record; buyer text; hb uuid;
+begin
+  if me is null then return 'login'; end if;
+  if not public.can_act() then return 'suspended'; end if;
+  select * into p from public.posts where id = p_post for update;
+  if not found or p.hidden then return 'not_found'; end if;
+  if p.seller_id = me then return 'own'; end if;
+  if public.blocked_with(p.seller_id) then return 'blocked'; end if;
+  hb := public.hold_buyer_of(p_post);
+  if p.status = 'hold' and hb = me and p.hold_until > now() then return 'ok'; end if;
+  if not (p.status = 'active' or (p.status = 'hold' and p.hold_until <= now())) then return 'taken'; end if;
+  if (select count(*) from public.holds h where h.buyer_id = me and h.ended_at is null and h.until > now()) >= 3 then return 'too_many'; end if;
+  perform public.end_hold(p_post, 'expired');
+  update public.posts set status = 'hold', hold_started = now(), hold_until = now() + make_interval(mins => mins) where id = p_post;
+  insert into public.holds (post_id, buyer_id, seller_id, until) values (p_post, me, p.seller_id, now() + make_interval(mins => mins));
+  insert into public.chats (post_id, buyer_id, seller_id) values (p_post, me, p.seller_id) on conflict (post_id, buyer_id) do nothing;
+  select first_name into buyer from public.profiles where id = me;
+  perform public.notify_user(p.seller_id,
+    format('%s put your %s on hold and will pay when you meet.', coalesce(buyer, ''), p.title),
+    format('حجز %s %s وسيدفع عند اللقاء.', coalesce(buyer, ''), p.title),
+    jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p_post)));
+  for u in select user_id from public.saved_items where post_id = p_post and user_id not in (me, p.seller_id) loop
+    perform public.notify_user(u.user_id, format('%s is now on hold.', p.title), format('%s محجوز الآن.', p.title),
+      jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p_post)));
+  end loop;
+  return 'ok';
+end $$;
+
+create or replace function public.cancel_hold(p_post uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare p record; me uuid := auth.uid(); other uuid; hb uuid;
+begin
+  select * into p from public.posts where id = p_post for update;
+  hb := public.hold_buyer_of(p_post);
+  if not found or p.status <> 'hold' or me is null or me not in (p.seller_id, hb) then return 'not_allowed'; end if;
+  other := case when me = p.seller_id then hb else p.seller_id end;
+  perform public.end_hold(p_post, 'cancelled');
+  update public.posts set status = 'active', hold_until = null, hold_started = null where id = p_post;
+  perform public.notify_user(other, format('The hold on %s was cancelled.', p.title), format('أُلغي حجز %s.', p.title),
+    jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p_post)));
+  return 'ok';
+end $$;
+
+-- Open (or find) the chat about a post.
+create or replace function public.open_chat(p_post uuid, p_id uuid default null) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare p record; me uuid := auth.uid(); cid uuid;
+begin
+  if me is null or not public.can_act() then raise exception 'not_allowed'; end if;
+  select * into p from public.posts where id = p_post;
+  if not found or p.seller_id = me then raise exception 'not_allowed'; end if;
+  select id into cid from public.chats where post_id = p_post and buyer_id = me;
+  if cid is not null then return cid; end if;
+  if p.status not in ('active', 'hold') or p.hidden then raise exception 'not_available'; end if;
+  if public.blocked_with(p.seller_id) then raise exception 'blocked'; end if;
+  insert into public.chats (id, post_id, buyer_id, seller_id) values (coalesce(p_id, gen_random_uuid()), p_post, me, p.seller_id)
+  on conflict (post_id, buyer_id) do nothing returning id into cid;
+  if cid is null then select id into cid from public.chats where post_id = p_post and buyer_id = me; end if;
+  return cid;
+end $$;
+
+create or replace function public.mark_chat_read(p_chat uuid) returns void
+language sql security definer set search_path = '' as $$
+  update public.chats set
+    buyer_read_at = case when buyer_id = auth.uid() then now() else buyer_read_at end,
+    seller_read_at = case when seller_id = auth.uid() then now() else seller_read_at end
+  where id = p_chat and auth.uid() in (buyer_id, seller_id);
+$$;
+
+-- Make an offer in a chat.
+create or replace function public.make_offer(p_chat uuid, p_offer uuid, p_message uuid, p_amount numeric) returns text
+language plpgsql security definer set search_path = '' as $$
+declare c record; p record; me uuid := auth.uid(); other uuid;
+begin
+  if me is null or not public.can_act() then return 'not_allowed'; end if;
+  if p_amount is null or p_amount <= 0 or p_amount > 1000000 then return 'bad_amount'; end if;
+  select * into c from public.chats where id = p_chat;
+  if not found or me not in (c.buyer_id, c.seller_id) then return 'not_allowed'; end if;
+  other := case when me = c.buyer_id then c.seller_id else c.buyer_id end;
+  if other is null or public.blocked_with(other) then return 'blocked'; end if;
+  select * into p from public.posts where id = c.post_id;
+  if not found or p.status not in ('active', 'hold') then return 'not_available'; end if;
+  if (select count(*) from public.offers o where o.from_id = me and o.created_at > now() - interval '1 minute') >= 5 then return 'too_fast'; end if;
+  insert into public.offers (id, chat_id, post_id, from_id, amount) values (p_offer, p_chat, c.post_id, me, round(p_amount, 2));
+  insert into public.messages (id, chat_id, sender_id, body, offer_id) values (p_message, p_chat, me, '', p_offer);
+  perform public.notify_user(other, format('Offer: SAR %s for %s', round(p_amount, 2), p.title), format('عرض: %s ريال على %s', round(p_amount, 2), p.title),
+    jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', p_chat)));
+  return 'ok';
+end $$;
+
+-- Answer an offer: accept (holds the item for the buyer for 2 hours and saves the price), decline, or another price.
+create or replace function public.answer_offer(p_offer uuid, p_answer text, p_new_offer uuid default null, p_new_message uuid default null, p_counter numeric default null)
+returns text language plpgsql security definer set search_path = '' as $$
+declare o record; c record; p record; me uuid := auth.uid(); mins int := 120;
+begin
+  if me is null or not public.can_act() then return 'not_allowed'; end if;
+  if p_answer not in ('accepted', 'declined', 'countered') then return 'bad_answer'; end if;
+  select * into o from public.offers where id = p_offer for update;
+  if not found or o.status <> 'pending' or o.from_id is not distinct from me then return 'not_allowed'; end if;
+  select * into c from public.chats where id = o.chat_id;
+  if me not in (c.buyer_id, c.seller_id) then return 'not_allowed'; end if;
+  if o.from_id is null or public.blocked_with(o.from_id) then return 'blocked'; end if;
+  select * into p from public.posts where id = c.post_id for update;
+  if p_answer = 'accepted' then
+    if not found or not (p.status = 'active' or (p.status = 'hold' and (p.hold_until <= now() or public.hold_buyer_of(p.id) = c.buyer_id))) then return 'not_available'; end if;
+    update public.offers set status = 'accepted', answered_at = now() where id = p_offer;
+    perform public.end_hold(p.id, 'expired');
+    update public.posts set status = 'hold', hold_started = now(), hold_until = now() + make_interval(mins => mins) where id = p.id;
+    insert into public.holds (post_id, buyer_id, seller_id, until, via_offer) values (p.id, c.buyer_id, c.seller_id, now() + make_interval(mins => mins), true);
+    if p_new_offer is not null and p_new_message is not null then
+      insert into public.offers (id, chat_id, post_id, from_id, amount, status, answered_at) values (p_new_offer, c.id, p.id, me, o.amount, 'accepted', now());
+      insert into public.messages (id, chat_id, sender_id, body, offer_id) values (p_new_message, c.id, me, '', p_new_offer);
+    end if;
+    perform public.notify_user(c.buyer_id, format('Offer accepted: SAR %s. It is held for you for 2 hours.', o.amount), format('قُبل العرض: %s ريال. محجوز لك لمدة ساعتين.', o.amount),
+      jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', c.id)));
+  elsif p_answer = 'countered' then
+    if p_counter is null or p_counter <= 0 or p_counter > 1000000 or p_new_offer is null or p_new_message is null then return 'bad_amount'; end if;
+    update public.offers set status = 'countered', answered_at = now() where id = p_offer;
+    insert into public.offers (id, chat_id, post_id, from_id, amount) values (p_new_offer, c.id, c.post_id, me, round(p_counter, 2));
+    insert into public.messages (id, chat_id, sender_id, body, offer_id) values (p_new_message, c.id, me, '', p_new_offer);
+    perform public.notify_user(o.from_id, format('Another price: SAR %s', round(p_counter, 2)), format('سعر آخر: %s ريال', round(p_counter, 2)),
+      jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', c.id)));
+  else
+    update public.offers set status = 'declined', answered_at = now() where id = p_offer;
+    perform public.notify_user(o.from_id, 'Your offer was declined.', 'رُفض عرضك.', jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', c.id)));
+  end if;
+  return 'ok';
+end $$;
+
+-- Remove a post (didn't sell).
+create or replace function public.remove_post(p_post uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare p record;
+begin
+  select * into p from public.posts where id = p_post for update;
+  if not found or p.seller_id is distinct from auth.uid() then return 'not_allowed'; end if;
+  if p.status = 'sold' then return 'sold'; end if;
+  if p.status = 'hold' and p.hold_until > now() then
+    perform public.notify_user(public.hold_buyer_of(p_post), format('%s was removed by the seller.', p.title), format('حذف البائع %s.', p.title));
+  end if;
+  perform public.end_hold(p_post, 'removed');
+  update public.posts set status = 'removed', removed_at = now(), hold_until = null, hold_started = null where id = p_post;
+  return 'ok';
+end $$;
+
+-- Put a removed post back, or copy a sold one as a new post.
+create or replace function public.repost(p_post uuid, p_new uuid) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare p record; nid uuid;
+begin
+  if not public.can_act() then raise exception 'not_allowed'; end if;
+  select * into p from public.posts where id = p_post for update;
+  if not found or p.seller_id is distinct from auth.uid() then raise exception 'not_allowed'; end if;
+  if p.status = 'removed' then
+    update public.posts set status = 'active', removed_at = null, hidden = (hidden_by is not distinct from 'admin'),
+      hidden_by = case when hidden_by = 'admin' then 'admin' end, asked_at = null, confirmed_at = null, created_at = now() where id = p_post;
+    return p_post;
+  elsif p.status = 'sold' then
+    insert into public.posts (id, seller_id, title, description, price, condition, issue, category, area, leaving_soon, whatsapp)
+    values (p_new, p.seller_id, p.title, p.description, p.price, p.condition, p.issue, p.category, p.area, p.leaving_soon, p.whatsapp) returning id into nid;
+    insert into public.post_photos (post_id, owner_id, path, thumb_path, sort) select nid, owner_id, path, thumb_path, sort from public.post_photos where post_id = p_post;
+    return nid;
+  end if;
+  return p_post;
+end $$;
+
+-- Remove a post as sold, in one step: buyer, sold price, seller's total sold and the right to rate each other.
+create or replace function public.mark_sold(p_post uuid, p_sale uuid, p_buyer uuid, p_price numeric) returns text
+language plpgsql security definer set search_path = '' as $$
+declare p record; me uuid := auth.uid(); u record;
+begin
+  if p_price is null or p_price <= 0 or p_price > 1000000 then return 'bad_price'; end if;
+  select * into p from public.posts where id = p_post for update;
+  if not found or p.seller_id is distinct from me then return 'not_allowed'; end if;
+  if p.status not in ('active', 'hold') then return 'not_available'; end if;
+  if p_buyer is not null and (p_buyer = me or not (
+       exists (select 1 from public.chats c where c.post_id = p_post and c.buyer_id = p_buyer)
+       or exists (select 1 from public.holds h where h.post_id = p_post and h.buyer_id = p_buyer))) then
+    return 'bad_buyer';
+  end if;
+  insert into public.sales (id, post_id, seller_id, buyer_id, buyer_kind) values (p_sale, p_post, me, p_buyer, case when p_buyer is null then 'other' else 'app' end);
+  insert into public.sale_prices (sale_id, seller_id, price) values (p_sale, me, round(p_price, 2));
+  if p.status = 'hold' and p.hold_until > now() and public.hold_buyer_of(p_post) is distinct from p_buyer then
+    perform public.notify_user(public.hold_buyer_of(p_post), format('%s was sold to someone else.', p.title), format('بيع %s لشخص آخر.', p.title));
+  end if;
+  perform public.end_hold(p_post, 'sold');
+  update public.posts set status = 'sold', hold_until = null, hold_started = null where id = p_post;
+  update public.profiles set sold_count = sold_count + 1 where id = me;
+  if p_buyer is not null then
+    perform public.notify_user(p_buyer, format('You bought %s. You can rate the seller in My purchases.', p.title), format('اشتريت %s. يمكنك تقييم البائع في مشترياتي.', p.title),
+      jsonb_build_object('screen', 'purchases'));
+  end if;
+  for u in select user_id from public.saved_items where post_id = p_post and user_id <> me and user_id is distinct from p_buyer loop
+    perform public.notify_user(u.user_id, format('%s was sold.', p.title), format('بيع %s.', p.title), jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p_post)));
+  end loop;
+  return 'ok';
+end $$;
+
+-- The seller corrects the sold price (no buyer approval).
+create or replace function public.correct_sale_price(p_sale uuid, p_price numeric) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s record;
+begin
+  if p_price is null or p_price <= 0 or p_price > 1000000 then return 'bad_price'; end if;
+  select * into s from public.sale_prices where sale_id = p_sale for update;
+  if not found or s.seller_id is distinct from auth.uid() then return 'not_allowed'; end if;
+  update public.sale_prices set history = history || jsonb_build_array(jsonb_build_object('at', now(), 'from', s.price, 'to', round(p_price, 2))),
+    price = round(p_price, 2), updated_at = now() where sale_id = p_sale;
+  return 'ok';
+end $$;
+
+-- Seller and buyer rate each other once per sale (only when the buyer used the app).
+create or replace function public.rate_sale(p_sale uuid, p_stars int, p_body text default '') returns text
+language plpgsql security definer set search_path = '' as $$
+declare s record; me uuid := auth.uid(); other uuid; rid uuid;
+begin
+  if p_stars is null or p_stars < 1 or p_stars > 5 then return 'bad_stars'; end if;
+  select * into s from public.sales where id = p_sale;
+  if not found or s.buyer_id is null or me is null or me not in (s.seller_id, s.buyer_id) then return 'not_allowed'; end if;
+  other := case when me = s.seller_id then s.buyer_id else s.seller_id end;
+  insert into public.ratings (sale_id, from_id, to_id, stars, body) values (p_sale, me, other, p_stars, left(coalesce(p_body, ''), 300))
+  on conflict (sale_id, from_id) do nothing returning id into rid;
+  if rid is null then return 'already'; end if;
+  update public.profiles set rating_sum = rating_sum + p_stars, rating_count = rating_count + 1 where id = other;
+  return 'ok';
+end $$;
+
+-- "Is it still available?": yes (stays up) or remove.
+create or replace function public.answer_still(p_post uuid, p_answer text) returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if p_answer = 'yes' then
+    update public.posts set confirmed_at = now(), asked_at = null,
+      hidden = case when hidden_by = 'admin' then hidden else false end,
+      hidden_by = case when hidden_by = 'admin' then 'admin' end
+    where id = p_post and seller_id = auth.uid();
+    if not found then return 'not_allowed'; end if;
+    return 'ok';
+  elsif p_answer = 'remove' then
+    return public.remove_post(p_post);
+  end if;
+  return 'bad_answer';
+end $$;
+
+-- Housekeeping, safe for anyone to call (the app calls it when it opens, and every few minutes): ends expired holds,
+-- asks "Is it still available?" after 14 days and hides posts after 21 days with no answer. Runs at most once every 5 minutes.
+create or replace function public.run_post_checks() returns void
+language plpgsql security definer set search_path = '' as $$
+declare p record; last bigint; hb uuid; ask int := public.setting_int('ask_days', 14); hide int := public.setting_int('hide_days', 21);
+begin
+  if auth.uid() is null then return; end if;
+  select (value #>> '{}')::bigint into last from public.settings where key = 'last_checks' for update;
+  if coalesce(last, 0) > extract(epoch from now())::bigint - 300 then return; end if;
+  update public.settings set value = to_jsonb(extract(epoch from now())::bigint), updated_at = now() where key = 'last_checks';
+  for p in select * from public.posts where status = 'hold' and hold_until <= now() for update skip locked loop
+    hb := public.hold_buyer_of(p.id);
+    perform public.end_hold(p.id, 'expired');
+    update public.posts set status = 'active', hold_until = null, hold_started = null where id = p.id;
+    perform public.notify_user(hb, format('Your hold on %s ended.', p.title), format('انتهى حجزك على %s.', p.title), jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p.id)));
+    perform public.notify_user(p.seller_id, format('The hold on %s ended. It is back on sale.', p.title), format('انتهى الحجز على %s. عاد للبيع.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+  end loop;
+  for p in select * from public.posts where status = 'active' and not hidden and asked_at is null
+      and coalesce(confirmed_at, created_at) <= now() - make_interval(days => ask) for update skip locked loop
+    update public.posts set asked_at = now() where id = p.id;
+    perform public.notify_user(p.seller_id, format('Is %s still available? Tap to answer: Yes, Sold or Remove.', p.title),
+      format('هل %s ما زال متوفرًا؟ اضغط للرد: نعم أو بيع أو إزالة.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+  end loop;
+  update public.posts set hidden = true, hidden_by = 'stale'
+  where status = 'active' and not hidden and asked_at is not null and asked_at <= now() - make_interval(days => hide - ask);
+end $$;
+
+-- WhatsApp: the number is never shown in the app. If the seller allowed WhatsApp for this post,
+-- a logged-in person who is not blocked gets it, only to open WhatsApp.
+create or replace function public.get_whatsapp(p_post uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare p record; ph text;
+begin
+  if auth.uid() is null or not public.can_act() then return null; end if;
+  select * into p from public.posts where id = p_post;
+  if not found or not p.whatsapp or p.hidden or p.status not in ('active', 'hold') or p.seller_id = auth.uid() then return null; end if;
+  if public.blocked_with(p.seller_id) then return null; end if;
+  select phone into ph from public.private_profiles where user_id = p.seller_id;
+  return nullif(regexp_replace(coalesce(ph, ''), '\D', '', 'g'), '');
+end $$;
+
+-- Delete my account: the account, posts, photo list, saved data, ratings given and private data.
+-- In old chats the other person sees "Deleted user". (The app deletes the photo files first.)
+create or replace function public.delete_my_account() returns void
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid();
+begin
+  if me is null then raise exception 'not_allowed'; end if;
+  update public.profiles pr set rating_sum = pr.rating_sum - x.s, rating_count = pr.rating_count - x.n
+  from (select to_id, sum(stars)::int as s, count(*)::int as n from public.ratings where from_id = me group by to_id) x where pr.id = x.to_id;
+  delete from public.ratings where from_id = me;
+  delete from public.posts where seller_id = me;
+  delete from auth.users where id = me;
+end $$;
+
+-- ---------------------------------------------------------------- Admin (each action is recorded)
+create or replace function public.admin_log(p_action text, p_target uuid, p_detail text) returns void
+language sql security definer set search_path = '' as $$
+  insert into public.admin_actions (admin_id, action, target_id, detail) values (auth.uid(), p_action, p_target, left(p_detail, 500));
+$$;
+
+create or replace function public.admin_hide_post(p_post uuid, p_hide boolean) returns text
+language plpgsql security definer set search_path = '' as $$
+declare p record;
+begin
+  if not public.is_admin() then return 'not_allowed'; end if;
+  update public.posts set hidden = p_hide, hidden_by = case when p_hide then 'admin' end where id = p_post returning * into p;
+  if not found then return 'not_found'; end if;
+  if p_hide then perform public.notify_user(p.seller_id, format('%s was hidden by Village Marketplace.', p.title), format('أخفى سوق القرية %s.', p.title)); end if;
+  perform public.admin_log(case when p_hide then 'hide_post' else 'show_post' end, p_post, p.title);
+  return 'ok';
+end $$;
+
+create or replace function public.admin_warn(p_user uuid, p_note text) returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() or char_length(btrim(coalesce(p_note, ''))) < 2 then return 'not_allowed'; end if;
+  update public.private_profiles set warnings = jsonb_build_array(jsonb_build_object('at', now(), 'note', left(p_note, 500), 'by', auth.uid())) || warnings where user_id = p_user;
+  perform public.notify_user(p_user, 'A warning from Village Marketplace: ' || left(p_note, 200), 'تنبيه من سوق القرية: ' || left(p_note, 200));
+  perform public.admin_log('warn_user', p_user, p_note);
+  return 'ok';
+end $$;
+
+-- Suspend (with a note) or unsuspend (note null).
+create or replace function public.admin_suspend(p_user uuid, p_note text) returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() or p_user = auth.uid() then return 'not_allowed'; end if;
+  update public.private_profiles set suspended_at = case when p_note is null then null else now() end, suspend_note = left(p_note, 500) where user_id = p_user;
+  perform public.admin_log(case when p_note is null then 'unsuspend_user' else 'suspend_user' end, p_user, coalesce(p_note, ''));
+  return 'ok';
+end $$;
+
+create or replace function public.admin_close_report(p_report uuid, p_note text) returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then return 'not_allowed'; end if;
+  update public.reports set status = 'closed', closed_note = left(p_note, 1000), closed_by = auth.uid(), closed_at = now() where id = p_report;
+  perform public.admin_log('close_report', p_report, p_note);
+  return 'ok';
+end $$;
+
+-- Admin reads a chat only if it was reported; every time is recorded.
+create or replace function public.admin_read_chat(p_chat uuid)
+returns table (id uuid, sender_id uuid, body text, photos text[], offer_amount numeric, offer_status text, created_at timestamptz, post_id uuid, buyer_id uuid, seller_id uuid)
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() or not public.chat_reported(p_chat) then raise exception 'not_allowed'; end if;
+  perform public.admin_log('read_chat', p_chat, 'reported chat opened');
+  return query select m.id, m.sender_id, m.body, m.photos, o.amount, o.status, m.created_at, c.post_id, c.buyer_id, c.seller_id
+    from public.chats c left join public.messages m on m.chat_id = c.id left join public.offers o on o.id = m.offer_id
+    where c.id = p_chat order by m.created_at;
+end $$;
+
+-- Dashboard numbers for today / week / month / all (p_days null = all).
+create or replace function public.admin_stats(p_days int) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare since timestamptz := case when p_days is null then '-infinity'::timestamptz else now() - make_interval(days => p_days) end; r jsonb;
+begin
+  if not public.is_admin() then raise exception 'not_allowed'; end if;
+  select jsonb_build_object(
+    'new_users', (select count(*) from public.profiles where created_at >= since),
+    'users', (select count(*) from public.profiles),
+    'active_posts', (select count(*) from public.posts where status in ('active', 'hold') and not hidden),
+    'new_posts', (select count(*) from public.posts where created_at >= since),
+    'sold', (select count(*) from public.sales where created_at >= since),
+    'sold_total', (select coalesce(sum(sp.price), 0) from public.sale_prices sp join public.sales s on s.id = sp.sale_id where s.created_at >= since),
+    'chats', (select count(*) from public.chats where created_at >= since),
+    'open_reports', (select count(*) from public.reports where status = 'open'),
+    'store_interest', (select count(*) from public.store_interest),
+    'top_categories', (select coalesce(jsonb_agg(x), '[]'::jsonb) from (select category, count(*) as n from public.posts where created_at >= since group by category order by n desc limit 5) x)
+  ) into r;
+  return r;
+end $$;
+
+-- =====================================================================================
+-- Who may call which function. Helpers used inside the rules answer only about the person asking.
+-- =====================================================================================
+do $$
+declare f text;
+begin
+  foreach f in array array[
+    'norm_text(text)', 'is_admin()', 'can_act()', 'blocked_with(uuid)', 'is_chat_member(uuid)', 'chat_reported(uuid)', 'path_uuid(text, int)',
+    'notify_user(uuid, text, text, jsonb)', 'setting_int(text, int)', 'handle_new_user()', 'handle_user_email()', 'posts_before()', 'groups_match(jsonb, text)',
+    'posts_after()', 'photos_before()', 'messages_before()', 'messages_after()', 'limit_rows()', 'reports_after()', 'end_hold(uuid, text)', 'hold_buyer_of(uuid)', 'admin_log(text, uuid, text)',
+    'publish_post(uuid, text, text, numeric, text, text, text, text, boolean, boolean, jsonb)', 'set_post_photos(uuid, jsonb)',
+    'search_posts(jsonb, text, numeric, numeric, text, text, int, boolean, boolean, text, int, int)', 'place_hold(uuid)', 'cancel_hold(uuid)',
+    'open_chat(uuid, uuid)', 'mark_chat_read(uuid)', 'make_offer(uuid, uuid, uuid, numeric)', 'answer_offer(uuid, text, uuid, uuid, numeric)',
+    'remove_post(uuid)', 'repost(uuid, uuid)', 'mark_sold(uuid, uuid, uuid, numeric)', 'correct_sale_price(uuid, numeric)', 'rate_sale(uuid, int, text)',
+    'answer_still(uuid, text)', 'run_post_checks()', 'get_whatsapp(uuid)', 'delete_my_account()', 'admin_hide_post(uuid, boolean)', 'admin_warn(uuid, text)',
+    'admin_suspend(uuid, text)', 'admin_close_report(uuid, text)', 'admin_read_chat(uuid)', 'admin_stats(int)'
+  ] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+  end loop;
+  -- Used inside the rules (each answers only about the person asking) and by search and photo storage.
+  foreach f in array array['norm_text(text)', 'is_admin()', 'can_act()', 'blocked_with(uuid)', 'is_chat_member(uuid)', 'chat_reported(uuid)',
+    'path_uuid(text, int)', 'groups_match(jsonb, text)'] loop
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+  -- Actions the app may call (each one checks who is calling).
+  foreach f in array array[
+    'publish_post(uuid, text, text, numeric, text, text, text, text, boolean, boolean, jsonb)', 'set_post_photos(uuid, jsonb)',
+    'search_posts(jsonb, text, numeric, numeric, text, text, int, boolean, boolean, text, int, int)', 'place_hold(uuid)', 'cancel_hold(uuid)',
+    'open_chat(uuid, uuid)', 'mark_chat_read(uuid)', 'make_offer(uuid, uuid, uuid, numeric)', 'answer_offer(uuid, text, uuid, uuid, numeric)',
+    'remove_post(uuid)', 'repost(uuid, uuid)', 'mark_sold(uuid, uuid, uuid, numeric)', 'correct_sale_price(uuid, numeric)', 'rate_sale(uuid, int, text)',
+    'answer_still(uuid, text)', 'run_post_checks()', 'get_whatsapp(uuid)', 'delete_my_account()', 'admin_hide_post(uuid, boolean)', 'admin_warn(uuid, text)',
+    'admin_suspend(uuid, text)', 'admin_close_report(uuid, text)', 'admin_read_chat(uuid)', 'admin_stats(int)'
+  ] loop
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
+
+-- =====================================================================================
+-- Photos: post photos in one bucket (viewable by link), chat photos in a private bucket (temporary links,
+-- only the two people). Images only (JPEG, PNG, WebP), up to 5 MB. Each person uploads only to their own folder.
+-- =====================================================================================
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
+  ('post-photos', 'post-photos', true, 5242880, array['image/jpeg', 'image/png', 'image/webp']),
+  ('chat-photos', 'chat-photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- Post photo path: "<my user id>/<file>"
+drop policy if exists "post photos: upload to own folder" on storage.objects;
+create policy "post photos: upload to own folder" on storage.objects for insert to authenticated
+  with check (bucket_id = 'post-photos' and public.path_uuid(name, 1) = auth.uid() and public.can_act());
+drop policy if exists "post photos: see own folder" on storage.objects;
+create policy "post photos: see own folder" on storage.objects for select to authenticated
+  using (bucket_id = 'post-photos' and public.path_uuid(name, 1) = auth.uid());
+drop policy if exists "post photos: delete own" on storage.objects;
+create policy "post photos: delete own" on storage.objects for delete to authenticated
+  using (bucket_id = 'post-photos' and public.path_uuid(name, 1) = auth.uid());
+
+-- Chat photo path: "<my user id>/<chat id>/<file>"
+drop policy if exists "chat photos: upload to own folder" on storage.objects;
+create policy "chat photos: upload to own folder" on storage.objects for insert to authenticated
+  with check (bucket_id = 'chat-photos' and public.path_uuid(name, 1) = auth.uid() and public.is_chat_member(public.path_uuid(name, 2)) and public.can_act());
+drop policy if exists "chat photos: only the two people" on storage.objects;
+create policy "chat photos: only the two people" on storage.objects for select to authenticated
+  using (bucket_id = 'chat-photos' and (public.is_chat_member(public.path_uuid(name, 2))
+    or (public.is_admin() and public.chat_reported(public.path_uuid(name, 2)))));
+drop policy if exists "chat photos: delete own" on storage.objects;
+create policy "chat photos: delete own" on storage.objects for delete to authenticated
+  using (bucket_id = 'chat-photos' and public.path_uuid(name, 1) = auth.uid());
+
+-- =====================================================================================
+-- Live updates (messages, offers, holds, item status, alerts). Each person only receives rows
+-- the rules above let them read.
+-- =====================================================================================
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['posts', 'chats', 'messages', 'offers', 'notifications', 'holds', 'post_photos'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;

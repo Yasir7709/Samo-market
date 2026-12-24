@@ -29,3 +29,6 @@ export function picStored(uri: string): string {
   if (docDir && uri.startsWith(docDir)) return 'doc:' + uri.slice(docDir.length);
   return uri;
 }
+
+/** Private photos (chat photos on the server) are opened with a temporary link. Server mode fills this in. */
+export const picResolvers: { chat?: (path: string) => Promise<string> } = {};

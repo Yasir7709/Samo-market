@@ -14,9 +14,9 @@ function loadTable(dir) {
     return orig.call(this, req, ...rest);
   };
   const out = {};
-  for (const f of ['i18n.js', 'strings.js', 'strings3.js', 'strings4.js', 'strings5.js', 'strings6.js', 'strings7.js']) {
+  for (const f of ['i18n.js', 'strings.js', 'strings3.js', 'strings4.js', 'strings5.js', 'strings6.js', 'strings7.js', 'strings8.js']) {
     const m = require(path.join(dir, f));
-    for (const k of ['S', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7']) if (m[k]) Object.assign(out, m[k]);
+    for (const k of ['S', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8']) if (m[k]) Object.assign(out, m[k]);
   }
   return out;
 }

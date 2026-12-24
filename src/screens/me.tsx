@@ -230,7 +230,7 @@ export function Saved(_: ScreenProps) {
   return (
     <Screen header={<Header title={L.t('savedItems')} />}>
       {list.length ? list.map((it) => (
-        <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })} line={<T size={15} w="b" color={C.primary}>{L.m(it.price)}</T>} />
+        <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })} line={<T size={15} w="b" color={C.primary}>{L.m(it.price)}</T>} />
       )) : <Empty text={L.t('noneHere')} icon="heart" />}
     </Screen>
   );
@@ -247,7 +247,7 @@ export function Purchases(_: ScreenProps) {
     <Screen header={<Header title={L.t('myPurchases')} />}>
       {sales.map((s) => {
         const it = db.items.find((x) => x.id === s.itemId);
-        return <ItemRow key={s.id} pic={it?.photos[0] ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? ''} onPress={() => app.push('confirmSale', { saleId: s.id })} line={<T size={15} w="b" color={C.primary}>{L.m(s.price)}</T>} line2={`${L.t('paidCash')} · ${ago(s.at, L.lang)}`} tag={s.buyerStatus === 'pending' ? L.t('pleaseConfirm') : null} />;
+        return <ItemRow key={s.id} pic={it?.thumbs?.[0] ?? it?.photos[0] ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? ''} onPress={() => app.push('confirmSale', { saleId: s.id })} line={<T size={15} w="b" color={C.primary}>{L.m(s.price)}</T>} line2={`${L.t('paidCash')} · ${ago(s.at, L.lang)}`} tag={s.buyerStatus === 'pending' ? L.t('pleaseConfirm') : null} />;
       })}
       {orders.map((o) => <ItemRow key={o.id} pic={orderPic(o)} title={orderTitle(o, L)} line={orderLine(o, L)} onPress={() => app.push('orderDetail', { orderId: o.id })} />)}
       {!sales.length && !orders.length ? <Empty text={L.t('noneHere')} /> : null}

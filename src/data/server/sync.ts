@@ -1,0 +1,521 @@
+/**
+ * Server mode: keeps the app's copy of the data (state.db) filled from Supabase.
+ * Screens keep reading the same data as in demo mode; this file loads it, keeps it live
+ * (Supabase Realtime: messages, offers, holds, item status, alerts) and saves a copy on the phone
+ * so posts already loaded can be seen offline. The server rules decide what each person receives.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { useSyncExternalStore } from 'react';
+import { emit, scheduleSave, state, storage, textOf } from '../core';
+import { makeSeed } from '../seed';
+import type { AreaId, Chat, Condition, DB, Item, Message, Notice, Report, Review, Sale, SavedSearch, User } from '../types';
+import { errorKind, sb } from './client';
+import { publicUrl } from './photos';
+
+// ---------------------------------------------------------------- status (loading, error, offline)
+export type ErrKind = ReturnType<typeof errorKind>;
+export type NetStatus = {
+  phase: 'starting' | 'signedOut' | 'loading' | 'ready' | 'error';
+  me: string | null;
+  admin: boolean;
+  offline: boolean;
+  error?: ErrKind;
+  recovery?: boolean; // opened from a "reset password" email
+  confirmed?: boolean; // opened from a "confirm email" link
+};
+let status: NetStatus = { phase: 'starting', me: null, admin: false, offline: false };
+const statusListeners = new Set<() => void>();
+export function setNet(p: Partial<NetStatus>) {
+  status = { ...status, ...p };
+  statusListeners.forEach((l) => l());
+}
+export const net = () => status;
+export function useNet(): NetStatus {
+  return useSyncExternalStore((l) => { statusListeners.add(l); return () => { statusListeners.delete(l); }; }, () => status, () => status);
+}
+/** Server actions report problems here (the app shows a short message). */
+export const netHooks: { onError?: (kind: ErrKind | 'taken' | 'not_available' | 'blocked' | 'suspended') => void } = {};
+export function reportError(e: any) {
+  const k = errorKind(e);
+  if (k === 'offline') setNet({ offline: true });
+  netHooks.onError?.(k);
+  return k;
+}
+
+// ---------------------------------------------------------------- helpers
+const ms = (t?: string | null) => (t ? Date.parse(t) : 0);
+const num = (x: any) => (x == null ? undefined : Number(x));
+async function rows<T = any>(p: PromiseLike<{ data: any; error: any }>): Promise<T[]> {
+  const { data, error } = await p;
+  if (error) throw error;
+  return (data ?? []) as T[];
+}
+const chunks = <T,>(xs: T[], n = 100) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+const uniq = <T,>(xs: (T | null | undefined)[]) => [...new Set(xs.filter((x): x is T => x != null))];
+
+/** Server-only details used to build the app's items and messages. */
+const side = {
+  photos: new Map<string, { path: string; thumb: string | null }[]>(),
+  holds: new Map<string, { buyerId: string; until: number }>(),
+  offers: new Map<string, { amount: number; status: 'pending' | 'accepted' | 'declined' | 'countered'; postId: string | null; chatId: string; from: string | null; at: number }>(),
+  saved: new Set<string>(),
+  posts: new Map<string, any>(),
+};
+
+/** An empty data copy: no sample posts, people or stores (demo data is never used or uploaded in server mode). */
+export function emptyDb(keep?: Partial<DB>): DB {
+  const s = makeSeed();
+  return {
+    ...s,
+    users: [], items: [], chats: [], sales: [], stores: [], orders: [], refunds: [], reviews: [], reports: [], notices: [], ledger: [],
+    dueSince: {}, reminded: {}, adminLog: [], announcements: [], savedSearches: [], storeInterest: [], storeWaitlist: [], locks: [],
+    drafts: keep?.drafts ?? {}, recentSearches: keep?.recentSearches ?? {}, translations: keep?.translations ?? {}, catList: keep?.catList,
+    settings: { ...s.settings, demoStoresOpen: false }, clockOffset: 0,
+  };
+}
+
+// ---------------------------------------------------------------- row → app shapes
+export function toUser(p: any, priv?: any, prev?: User): User {
+  const me = status.me;
+  return {
+    id: p.id, name: p.first_name || '', phone: priv?.phone ?? (p.id === me ? prev?.phone ?? '' : ''), email: priv?.email ?? (p.id === me ? prev?.email : undefined),
+    area: (p.area ?? 'rsi') as AreaId, lang: p.lang, blocked: p.id === me ? prev?.blocked ?? [] : [], createdAt: ms(p.created_at),
+    admin: p.id === me ? status.admin : undefined,
+    suspended: priv?.suspended_at ? { reason: priv.suspend_note ?? '', at: ms(priv.suspended_at) } : p.id === me ? prev?.suspended : undefined,
+    warnings: Array.isArray(priv?.warnings) ? priv.warnings.map((w: any) => ({ at: ms(w.at), note: String(w.note ?? ''), by: String(w.by ?? '') })) : prev?.warnings,
+    soldCount: p.sold_count ?? 0, ratingN: p.rating_count ?? 0, ratingAvg: p.rating_count ? Math.round((p.rating_sum / p.rating_count) * 10) / 10 : 0,
+  };
+}
+function acceptedOffer(postId: string): Item['offer'] {
+  let best: { buyerId: string; price: number; at: number } | undefined;
+  side.offers.forEach((o) => {
+    if (o.postId !== postId || o.status !== 'accepted') return;
+    const chat = state.db.chats.find((c) => c.id === o.chatId);
+    if (chat && (!best || o.at > best.at)) best = { buyerId: chat.buyerId, price: o.amount, at: o.at };
+  });
+  return best ? { buyerId: best.buyerId, price: best.price } : undefined;
+}
+export function toItem(p: any, d: DB = state.db): Item {
+  const photos = side.photos.get(p.id) ?? [];
+  const until = ms(p.hold_until);
+  const holding = p.status === 'hold' && until > Date.now();
+  const h = side.holds.get(p.id);
+  const sale = d.sales.find((s) => s.itemId === p.id);
+  return {
+    id: p.id, sellerId: p.seller_id, title: textOf(p.title ?? ''), description: textOf(p.description || ' '), price: Number(p.price),
+    condition: p.condition as Condition, category: p.category, area: p.area as AreaId, leavingSoon: !!p.leaving_soon, leaveBy: ms(p.leave_by) || undefined,
+    photos: photos.map((x) => publicUrl(x.path)), thumbs: photos.map((x) => publicUrl(x.thumb ?? x.path)),
+    status: p.status === 'hold' && !holding ? 'active' : p.status, hold: holding ? { buyerId: h && h.until > Date.now() ? h.buyerId : '', until, startedAt: ms(p.hold_started) } : undefined,
+    createdAt: ms(p.created_at), savedBy: side.saved.has(p.id) && status.me ? [status.me] : [], saleId: sale?.id, issue: p.issue ?? undefined, whatsapp: !!p.whatsapp,
+    prevPrice: num(p.prev_price), askedAt: ms(p.asked_at) || undefined, confirmedAt: ms(p.confirmed_at) || undefined, hidden: !!p.hidden, hiddenBy: p.hidden_by ?? undefined,
+    removedAt: ms(p.removed_at) || undefined, offer: acceptedOffer(p.id),
+  };
+}
+function toMessage(m: any): Message {
+  const o = m.offer_id ? side.offers.get(m.offer_id) : undefined;
+  const photos: string[] = (m.photos ?? []).map((x: string) => 'chat:' + x);
+  return {
+    id: m.id, from: m.sender_id ?? 'deleted', text: m.body ?? '', at: ms(m.created_at), photo: photos[0], photos: photos.length > 1 ? photos : undefined,
+    offer: o ? { amount: o.amount, status: o.status } : undefined, offerId: m.offer_id ?? undefined,
+  };
+}
+function toChat(c: any, messages: Message[]): Chat {
+  const readBy: Record<string, number> = {};
+  if (c.buyer_id) readBy[c.buyer_id] = ms(c.buyer_read_at);
+  if (c.seller_id) readBy[c.seller_id] = ms(c.seller_read_at);
+  return { id: c.id, itemId: c.post_id ?? '', buyerId: c.buyer_id ?? 'deleted', sellerId: c.seller_id ?? 'deleted', messages, readBy };
+}
+function toSale(s: any, price?: any): Sale {
+  return {
+    id: s.id, itemId: s.post_id ?? '', sellerId: s.seller_id, buyerId: s.buyer_id ?? null, price: price ? Number(price.price) : 0, feeRate: 0, fee: 0, at: ms(s.created_at),
+    history: Array.isArray(price?.history) ? price.history.map((h: any) => ({ at: ms(h.at), by: 'seller' as const, from: Number(h.from), to: Number(h.to), feeFrom: 0, feeTo: 0 })) : [],
+    buyerStatus: 'none',
+  };
+}
+const toReview = (r: any): Review => ({ id: r.id, target: 'user', targetId: r.to_id, byUserId: r.from_id ?? 'deleted', ref: r.sale_id, stars: r.stars, text: textOf(r.body || ' '), at: ms(r.created_at) });
+const toNotice = (n: any): Notice => ({ id: n.id, userId: n.user_id, text: { en: n.text_en, ar: n.text_ar }, at: ms(n.created_at), link: n.link ?? undefined });
+const toReport = (r: any): Report => ({ id: r.id, kind: r.kind, targetId: r.target_id, by: r.reporter_id ?? 'deleted', reason: r.reason, note: r.note ?? undefined, at: ms(r.created_at), status: r.status, chatId: r.chat_id ?? undefined, closedNote: r.closed_note ?? undefined });
+const toSearch = (s: any): SavedSearch => ({ id: s.id, userId: s.user_id, q: s.q ?? '', cat: s.cat ?? undefined, min: num(s.min_price), max: num(s.max_price), cond: s.cond ?? undefined, area: s.area ?? undefined, at: ms(s.created_at) });
+
+/** Put items into the copy (keeps the order of the list; new ones go first). */
+export function putItems(d: DB, list: Item[]) {
+  for (const it of list) {
+    const i = d.items.findIndex((x) => x.id === it.id);
+    if (i >= 0) d.items[i] = it;
+    else d.items.unshift(it);
+  }
+}
+function putUsers(d: DB, list: User[]) {
+  for (const u of list) {
+    const i = d.users.findIndex((x) => x.id === u.id);
+    if (i >= 0) d.users[i] = { ...u, blocked: d.users[i].blocked.length ? d.users[i].blocked : u.blocked };
+    else d.users.push(u);
+  }
+}
+/** Change the copy and tell the screens (no deep copy: server updates replace whole rows). */
+export function apply(fn: (d: DB) => void) {
+  const d: DB = { ...state.db, items: [...state.db.items], users: [...state.db.users], chats: [...state.db.chats], notices: [...state.db.notices], sales: [...state.db.sales], reviews: [...state.db.reviews], reports: [...state.db.reports] };
+  fn(d);
+  state.db = d;
+  scheduleSave();
+  emit();
+}
+
+// ---------------------------------------------------------------- loading
+export async function fetchPhotos(ids: string[]) {
+  for (const part of chunks(ids)) {
+    const list = await rows(sb().from('post_photos').select('post_id, path, thumb_path, sort').in('post_id', part).order('sort'));
+    part.forEach((id) => side.photos.set(id, []));
+    list.forEach((r) => side.photos.get(r.post_id)!.push({ path: r.path, thumb: r.thumb_path }));
+  }
+}
+export async function fetchProfiles(ids: string[]): Promise<User[]> {
+  const out: User[] = [];
+  for (const part of chunks(ids.filter((x) => x && x !== 'deleted'))) {
+    const list = await rows(sb().from('profiles').select('*').in('id', part));
+    out.push(...list.map((p) => toUser(p, undefined, state.db.users.find((u) => u.id === p.id))));
+  }
+  return out;
+}
+/** Load posts by id (with photos and sellers) into the copy. */
+export async function fetchPosts(ids: string[], into?: DB): Promise<Item[]> {
+  const want = uniq(ids);
+  if (!want.length) return [];
+  const found: any[] = [];
+  for (const part of chunks(want)) found.push(...(await rows(sb().from('posts').select('*').in('id', part))));
+  return withPostRows(found, into);
+}
+export async function withPostRows(found: any[], into?: DB): Promise<Item[]> {
+  found.forEach((p) => side.posts.set(p.id, p));
+  await fetchPhotos(found.map((p) => p.id).filter((id) => !side.photos.has(id)));
+  const d = into ?? state.db;
+  const sellers = uniq(found.map((p) => p.seller_id)).filter((id) => !d.users.some((u) => u.id === id));
+  const users = sellers.length ? await fetchProfiles(sellers) : [];
+  const items = found.map((p) => toItem(p, d));
+  if (into) {
+    putUsers(into, users);
+    putItems(into, items);
+  } else {
+    apply((x) => {
+      putUsers(x, users);
+      putItems(x, items);
+    });
+  }
+  return items;
+}
+
+let loading: Promise<void> | null = null;
+/** Load everything this person may see (and, for Admin, the Admin lists). */
+export function loadAll(): Promise<void> {
+  if (loading) return loading;
+  loading = (async () => {
+    const me = status.me;
+    if (!me) return;
+    if (status.phase !== 'ready') setNet({ phase: 'loading' });
+    try {
+      const c = sb();
+      const [isAdmin, cats, settings, myProf, myPriv, blocks, chatsRows, myPosts, saved, salesRows, priceRows, ratings, notes, searches, interest, holds] = await Promise.all([
+        c.rpc('is_admin').then((r) => !!r.data),
+        rows(c.from('categories').select('*').order('sort')),
+        rows(c.from('settings').select('key, value')),
+        rows(c.from('profiles').select('*').eq('id', me)),
+        rows(c.from('private_profiles').select('*').eq('user_id', me)),
+        rows(c.from('blocks').select('blocked_id').eq('blocker_id', me)),
+        rows(c.from('chats').select('*').or(`buyer_id.eq.${me},seller_id.eq.${me}`).order('last_at', { ascending: false }).limit(300)),
+        rows(c.from('posts').select('*').eq('seller_id', me).order('created_at', { ascending: false }).limit(500)),
+        rows(c.from('saved_items').select('post_id').eq('user_id', me)),
+        rows(c.from('sales').select('*').order('created_at', { ascending: false }).limit(1000)),
+        rows(c.from('sale_prices').select('*').limit(1000)),
+        rows(c.from('ratings').select('*').or(`from_id.eq.${me},to_id.eq.${me}`).limit(500)),
+        rows(c.from('notifications').select('*').eq('user_id', me).order('created_at', { ascending: false }).limit(100)),
+        rows(c.from('saved_searches').select('*').eq('user_id', me)),
+        rows(c.from('store_interest').select('*').order('created_at', { ascending: false }).limit(500)),
+        rows(c.from('holds').select('*').is('ended_at', null)),
+      ]);
+      setNet({ admin: isAdmin });
+      const chatIds = chatsRows.map((x) => x.id);
+      const msgs: any[] = [];
+      const offers: any[] = [];
+      for (const part of chunks(chatIds, 50)) {
+        msgs.push(...(await rows(c.from('messages').select('*').in('chat_id', part).order('created_at').limit(3000))));
+        offers.push(...(await rows(c.from('offers').select('*').in('chat_id', part))));
+      }
+      side.saved = new Set(saved.map((x) => x.post_id));
+      side.holds = new Map(holds.map((h) => [h.post_id, { buyerId: h.buyer_id, until: ms(h.until) }]));
+      side.offers = new Map(offers.map((o) => [o.id, { amount: Number(o.amount), status: o.status, postId: o.post_id, chatId: o.chat_id, from: o.from_id, at: ms(o.answered_at ?? o.created_at) }]));
+
+      const prev = state.db;
+      const d = emptyDb(prev);
+      // Keep posts already seen on Home (they are refreshed by the Home list).
+      d.items = prev.items.filter((x) => side.posts.has(x.id));
+      d.catList = cats.map((x) => ({ id: x.id, name: { en: x.name_en, ar: x.name_ar }, emoji: x.emoji, hidden: x.hidden }));
+      const set = Object.fromEntries(settings.map((s) => [s.key, s.value]));
+      d.settings.holdMinutes = Number(set.hold_minutes ?? 120);
+      const prices = new Map(priceRows.map((p) => [p.sale_id, p]));
+      d.sales = salesRows.map((s) => toSale(s, prices.get(s.id)));
+      d.reviews = ratings.map(toReview);
+      d.notices = notes.map(toNotice).reverse();
+      d.savedSearches = searches.map(toSearch);
+      d.storeWaitlist = interest.filter((x) => x.kind === 'waitlist').map((x) => x.user_id);
+      d.storeInterest = interest.filter((x) => x.kind === 'owner').map((x) => ({ id: x.id, userId: x.user_id, name: x.store_name ?? '', type: x.store_type ?? '', area: x.area ?? '', phone: x.phone ?? '', at: ms(x.created_at) }));
+      const byChat = new Map<string, Message[]>();
+      msgs.forEach((m) => { if (!byChat.has(m.chat_id)) byChat.set(m.chat_id, []); byChat.get(m.chat_id)!.push(toMessage(m)); });
+      // Messages still waiting to be sent stay in their chat.
+      const waiting = new Map<string, Message[]>();
+      prev.chats.forEach((ch) => { const w = ch.messages.filter((m) => m.state); if (w.length) waiting.set(ch.id, w); });
+      d.chats = chatsRows.map((ch) => toChat(ch, [...(byChat.get(ch.id) ?? []), ...(waiting.get(ch.id) ?? []).filter((w) => !(byChat.get(ch.id) ?? []).some((m) => m.id === w.id))]));
+
+      // Me
+      const meUser = myProf[0] ? toUser(myProf[0], myPriv[0], prev.users.find((u) => u.id === me)) : undefined;
+      if (meUser) {
+        meUser.blocked = blocks.map((b) => b.blocked_id);
+        meUser.admin = isAdmin;
+        d.users.push(meUser);
+      }
+
+      // Posts: mine, saved, in my chats, bought.
+      const postIds = uniq([...saved.map((x) => x.post_id), ...chatsRows.map((x) => x.post_id), ...salesRows.map((x) => x.post_id)]).filter((id) => !myPosts.some((p) => p.id === id));
+      await withPostRows(myPosts, d);
+      const other: any[] = [];
+      for (const part of chunks(postIds)) other.push(...(await rows(c.from('posts').select('*').in('id', part))));
+      await withPostRows(other, d);
+      // People: chat partners, buyers, raters.
+      const people = uniq([
+        ...chatsRows.flatMap((x) => [x.buyer_id, x.seller_id]), ...salesRows.flatMap((x) => [x.buyer_id, x.seller_id]), ...ratings.flatMap((x) => [x.from_id, x.to_id]),
+        ...Array.from(side.posts.values()).map((p) => p.seller_id),
+      ]).filter((id) => !d.users.some((u) => u.id === id));
+      putUsers(d, await fetchProfiles(people));
+
+      if (isAdmin) await loadAdmin(d);
+      // Items again, now that sales and chats are known (sold links, accepted offers).
+      d.items = d.items.map((it) => (side.posts.has(it.id) ? toItem(side.posts.get(it.id), d) : it));
+      state.db = d;
+      scheduleSave();
+      emit();
+      setNet({ phase: 'ready', error: undefined, offline: false });
+      sb().rpc('run_post_checks').then(() => {}, () => {});
+    } catch (e) {
+      const k = errorKind(e);
+      setNet({ phase: state.db.items.length || state.db.chats.length ? 'ready' : 'error', error: k, offline: k === 'offline' });
+    }
+  })().finally(() => {
+    loading = null;
+  });
+  return loading;
+}
+
+/** Admin lists: all people (with private details), all reports, recent posts and Admin actions. */
+async function loadAdmin(d: DB) {
+  const c = sb();
+  const [profiles, privs, reports, actions, posts] = await Promise.all([
+    rows(c.from('profiles').select('*').order('created_at', { ascending: false }).limit(1000)),
+    rows(c.from('private_profiles').select('*').limit(1000)),
+    rows(c.from('reports').select('*').order('created_at', { ascending: false }).limit(300)),
+    rows(c.from('admin_actions').select('*').order('created_at', { ascending: false }).limit(100)),
+    rows(c.from('posts').select('*').order('created_at', { ascending: false }).limit(500)),
+  ]);
+  const priv = new Map(privs.map((p) => [p.user_id, p]));
+  putUsers(d, profiles.map((p) => toUser(p, priv.get(p.id), d.users.find((u) => u.id === p.id))));
+  d.reports = reports.map(toReport);
+  d.adminLog = actions.map((a) => ({ id: a.id, at: ms(a.created_at), adminId: a.admin_id ?? '', action: a.action, detail: a.detail ?? '' }));
+  await withPostRows(posts, d);
+}
+
+/** Admin dashboard numbers from the server. */
+export async function adminStats(days: number | null) {
+  const { data, error } = await sb().rpc('admin_stats', { p_days: days });
+  if (error) throw error;
+  return data as { new_users: number; users: number; active_posts: number; new_posts: number; sold: number; sold_total: number; chats: number; open_reports: number; store_interest: number; top_categories: { category: string; n: number }[] };
+}
+
+/** Admin opens a reported chat (the server checks it was reported and records each time). Not kept on the phone. */
+export async function adminReadChat(chatId: string): Promise<Chat | null> {
+  const { data, error } = await sb().rpc('admin_read_chat', { p_chat: chatId });
+  if (error) throw error;
+  const list = (data ?? []) as any[];
+  if (!list.length) return null;
+  const r0 = list[0];
+  if (r0.post_id && !state.db.items.some((x) => x.id === r0.post_id)) await fetchPosts([r0.post_id]).catch(() => {});
+  const people = await fetchProfiles([r0.buyer_id, r0.seller_id].filter((x) => x && !state.db.users.some((u) => u.id === x)));
+  if (people.length) apply((d) => putUsers(d, people));
+  const messages: Message[] = list.filter((r) => r.id).map((r) => {
+    const photos: string[] = (r.photos ?? []).map((x: string) => 'chat:' + x);
+    return { id: r.id, from: r.sender_id ?? 'deleted', text: r.body ?? '', at: ms(r.created_at), photo: photos[0], photos: photos.length > 1 ? photos : undefined, offer: r.offer_amount != null ? { amount: Number(r.offer_amount), status: r.offer_status } : undefined };
+  });
+  return { id: chatId, itemId: r0.post_id ?? '', buyerId: r0.buyer_id ?? 'deleted', sellerId: r0.seller_id ?? 'deleted', messages, readBy: {} };
+}
+
+/** Make sure a post (and its seller) is in the copy, e.g. when opened from an alert. */
+export async function ensurePost(id: string) {
+  if (!id || state.db.items.some((x) => x.id === id)) return;
+  try { await fetchPosts([id]); } catch (e) { reportError(e); }
+}
+export async function ensureUser(id: string) {
+  if (!id || id === 'deleted') return;
+  try {
+    const [users, ratings, posts] = await Promise.all([
+      fetchProfiles([id]),
+      rows(sb().from('ratings').select('*').eq('to_id', id).order('created_at', { ascending: false }).limit(50)),
+      rows(sb().from('posts').select('*').eq('seller_id', id).in('status', ['active', 'hold']).eq('hidden', false).order('created_at', { ascending: false }).limit(40)),
+    ]);
+    await withPostRows(posts);
+    apply((d) => {
+      putUsers(d, users);
+      ratings.map(toReview).forEach((r) => { if (!d.reviews.some((x) => x.id === r.id)) d.reviews.push(r); });
+    });
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+// ---------------------------------------------------------------- live updates
+let channel: RealtimeChannel | null = null;
+function upsertChatMessage(m: any) {
+  const msg = toMessage(m);
+  const has = state.db.chats.some((c) => c.id === m.chat_id);
+  if (!has) {
+    refreshChat(m.chat_id);
+    return;
+  }
+  apply((d) => {
+    d.chats = d.chats.map((c) => {
+      if (c.id !== m.chat_id) return c;
+      const i = c.messages.findIndex((x) => x.id === msg.id);
+      const messages = [...c.messages];
+      if (i >= 0) messages[i] = msg;
+      else messages.push(msg);
+      messages.sort((a, b) => (a.state && !b.state ? 1 : !a.state && b.state ? -1 : a.at - b.at));
+      return { ...c, messages };
+    });
+  });
+}
+export async function refreshChat(id: string) {
+  try {
+    const [ch] = await rows(sb().from('chats').select('*').eq('id', id));
+    if (!ch) return;
+    const msgs = await rows(sb().from('messages').select('*').eq('chat_id', id).order('created_at'));
+    const offers = await rows(sb().from('offers').select('*').eq('chat_id', id));
+    offers.forEach((o) => side.offers.set(o.id, { amount: Number(o.amount), status: o.status, postId: o.post_id, chatId: o.chat_id, from: o.from_id, at: ms(o.answered_at ?? o.created_at) }));
+    const people = await fetchProfiles([ch.buyer_id, ch.seller_id].filter((x) => x && !state.db.users.some((u) => u.id === x)));
+    if (ch.post_id && !state.db.items.some((x) => x.id === ch.post_id)) await fetchPosts([ch.post_id]);
+    apply((d) => {
+      putUsers(d, people);
+      const waiting = d.chats.find((c) => c.id === id)?.messages.filter((m) => m.state && !msgs.some((x) => x.id === m.id)) ?? [];
+      const chat = toChat(ch, [...msgs.map(toMessage), ...waiting]);
+      const i = d.chats.findIndex((c) => c.id === id);
+      if (i >= 0) d.chats[i] = chat;
+      else d.chats.unshift(chat);
+    });
+  } catch (e) {
+    reportError(e);
+  }
+}
+async function onPostChange(p: any, deleted = false) {
+  if (deleted) {
+    side.posts.delete(p.id);
+    apply((d) => { d.items = d.items.filter((x) => x.id !== p.id); });
+    return;
+  }
+  side.posts.set(p.id, p);
+  if (!side.photos.has(p.id)) await fetchPhotos([p.id]).catch(() => {});
+  if (!state.db.users.some((u) => u.id === p.seller_id)) {
+    const us = await fetchProfiles([p.seller_id]).catch(() => [] as User[]);
+    apply((d) => putUsers(d, us));
+  }
+  apply((d) => putItems(d, [toItem(p, d)]));
+}
+function remapItem(postId: string | null) {
+  if (!postId) return;
+  const p = side.posts.get(postId);
+  if (p) apply((d) => putItems(d, [toItem(p, d)]));
+}
+
+export function startLive() {
+  const me = status.me;
+  if (!me || channel) return;
+  channel = sb()
+    .channel(`vm-${me}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (e: any) => { onPostChange(e.eventType === 'DELETE' ? e.old : e.new, e.eventType === 'DELETE'); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'post_photos' }, (e: any) => {
+      const id = (e.new ?? e.old)?.post_id;
+      if (id) fetchPhotos([id]).then(() => remapItem(id), () => {});
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (e: any) => upsertChatMessage(e.new))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'offers' }, (e: any) => {
+      const o = e.new;
+      if (!o?.id) return;
+      side.offers.set(o.id, { amount: Number(o.amount), status: o.status, postId: o.post_id, chatId: o.chat_id, from: o.from_id, at: ms(o.answered_at ?? o.created_at) });
+      apply((d) => {
+        d.chats = d.chats.map((c) => (c.id !== o.chat_id ? c : { ...c, messages: c.messages.map((m) => (m.offerId === o.id ? { ...m, offer: { amount: Number(o.amount), status: o.status } } : m)) }));
+      });
+      remapItem(o.post_id);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chats' }, (e: any) => {
+      const ch = e.new;
+      if (!ch?.id) return;
+      if (!state.db.chats.some((c) => c.id === ch.id)) { refreshChat(ch.id); return; }
+      apply((d) => {
+        d.chats = d.chats.map((c) => (c.id !== ch.id ? c : { ...toChat(ch, c.messages) }));
+      });
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'holds' }, (e: any) => {
+      const h = e.new ?? e.old;
+      if (!h?.post_id) return;
+      if (e.new && !e.new.ended_at) side.holds.set(h.post_id, { buyerId: h.buyer_id, until: ms(h.until) });
+      else side.holds.delete(h.post_id);
+      remapItem(h.post_id);
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${me}` }, (e: any) => {
+      const n = toNotice(e.new);
+      apply((d) => { if (!d.notices.some((x) => x.id === n.id)) d.notices.push(n); });
+    })
+    .subscribe((st: string) => {
+      if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') {
+        // Reconnect after a short wait, and reload what was missed.
+        stopLive();
+        setTimeout(() => { if (status.me) { startLive(); loadAll(); } }, 5000);
+      }
+    });
+}
+export function stopLive() {
+  if (channel) sb().removeChannel(channel).catch(() => {});
+  channel = null;
+}
+
+// ---------------------------------------------------------------- sign in / out
+const cacheKey = (me: string) => `village-server-cache-${me}`;
+/** Signed in: show the saved copy at once (works offline), then load fresh data and go live. */
+export async function startFor(me: string) {
+  if (status.me === me && status.phase !== 'signedOut') return;
+  stopLive();
+  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear();
+  setNet({ me, phase: 'loading', error: undefined });
+  storage.key = cacheKey(me);
+  try {
+    const raw = await AsyncStorage.getItem(cacheKey(me));
+    if (raw) {
+      const saved = JSON.parse(raw) as DB;
+      state.db = { ...emptyDb(saved), ...saved, stores: [], orders: [] };
+      emit();
+      setNet({ phase: 'ready' });
+    } else {
+      state.db = emptyDb(state.db);
+      emit();
+    }
+  } catch {
+    state.db = emptyDb();
+  }
+  await loadAll();
+  startLive();
+}
+export function signedOut() {
+  stopLive();
+  storage.key = null;
+  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear();
+  state.db = emptyDb(state.db);
+  state.db.drafts = {};
+  emit();
+  setNet({ me: null, admin: false, phase: 'signedOut', error: undefined });
+}
+export const sideData = side;

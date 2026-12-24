@@ -1,17 +1,33 @@
 /**
- * Server settings — the ONE place to connect a real backend later.
+ * Server settings: the ONE place for the Supabase connection.
  *
- * Today the app saves everything on the phone (see src/data/repo.ts), so this stays off.
- * To add a server later, use Supabase (free tier):
- *   1. Create a project at supabase.com.
- *   2. Put its Project URL and the PUBLIC "anon" key below (never a service_role / secret key).
- *   3. Switch `enabled` to true and implement the same functions of src/data/repo.ts with Supabase calls.
+ * DATA_MODE
+ *   'server' = real accounts and data on Supabase (no test accounts, no 123456 code, no sample posts,
+ *              no "move time forward" button). Demo data is never uploaded.
+ *   'demo'   = everything stays on the phone with sample data (for trying the app without a server).
  *
- * Never put secret keys in this file or anywhere in the app code.
+ * Only the Project URL and the PUBLISHABLE key belong here. They are meant to be public: the database
+ * rules (Row Level Security, see supabase/setup.sql) decide what each person may see and change.
+ * NEVER put the secret key, the service_role key or the database password in this file or anywhere in the app.
  */
-export const SERVER = {
-  enabled: false,
-  provider: 'supabase' as const,
-  supabaseUrl: '', // e.g. https://YOUR-PROJECT.supabase.co
-  supabaseAnonKey: '', // public anon key only
-};
+export const DATA_MODE: 'server' | 'demo' = 'server';
+
+export const SUPABASE_URL = 'https://hogpituryxkzjykkrkya.supabase.co';
+export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_m5IDSWQyyg-r3pswbqw5OQ_UgGUAhNu';
+
+/** Links in emails (confirm email, reset password) open the app with this address. */
+export const APP_SCHEME = 'villagemarket';
+export const AUTH_REDIRECT = `${APP_SCHEME}://auth`;
+
+/** Apple and Google sign-in are prepared but hidden. Turn on only after adding them in Supabase
+ *  (Authentication > Providers) and, for Apple, the paid Apple account (Sign in with Apple capability). */
+export const SOCIAL_LOGIN_ENABLED = false;
+
+/** Push notifications need the paid Apple account; alerts work inside the app until then. */
+export const PUSH_ENABLED = false;
+
+/** Minimum password length (also set this in Supabase: Authentication > Providers > Email). */
+export const MIN_PASSWORD = 8;
+
+/** Legacy shape kept for older imports. */
+export const SERVER = { enabled: DATA_MODE === 'server', provider: 'supabase' as const, supabaseUrl: SUPABASE_URL, supabaseAnonKey: SUPABASE_PUBLISHABLE_KEY };

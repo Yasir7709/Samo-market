@@ -8,6 +8,8 @@ import { setupLocalNotifications } from './core/localNotify';
 import { PhoneApp } from './core/PhoneApp';
 import { WebPreview } from './core/WebPreview';
 import { repo } from './data/repo';
+import { isServer } from './data/mode';
+import { initServer } from './data/server/auth';
 import { C } from './theme';
 
 // The app flips its own layout for Arabic, so keep the system from flipping it a second time.
@@ -32,7 +34,11 @@ export default function App() {
   const { width } = useWindowDimensions();
 
   useEffect(() => {
-    repo.load().finally(() => setDataReady(true));
+    if (isServer()) {
+      // Real accounts and data on Supabase. The app shows its own loading screen while it checks the login.
+      initServer().catch(() => {});
+      setDataReady(true);
+    } else repo.load().finally(() => setDataReady(true));
     setupLocalNotifications();
   }, []);
 

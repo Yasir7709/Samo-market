@@ -3,12 +3,14 @@
  * Items: category icons, search while typing (Arabic and English, small spelling mistakes), recent searches and
  * suggestions, filters shown as tags with "x" and "Clear all", sort, and "Save this search" when nothing is found.
  */
-import React, { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { clockNow } from '../core/clock';
 import { useApp, useL } from '../core/ctx';
 import { SHOW_STORES_SOON, storesOn } from '../config/features';
-import { catList, catOf, condOf, CONDITIONS2, Filters, marketRepo, NO_FILTERS, searchItems, suggestions } from '../data/market';
+import { catList, catOf, condOf, CONDITIONS2, Filters, marketRepo, NO_FILTERS, suggestions } from '../data/market';
+import { SearchState, usePostSearch } from '../data/search';
+import { isServer } from '../data/mode';
 import { useDB } from '../data/repo';
 import type { Item } from '../data/types';
 import { AREAS, areaShort } from '../i18n';
@@ -27,8 +29,12 @@ export function MarketHome(props: ScreenProps) {
   const open = storesOn(db.settings);
   const [tab, setTab] = useState<'items' | 'stores'>('items');
   const showStoresTab = open || SHOW_STORES_SOON;
+  const [f, setF] = useState<Filters>({ ...NO_FILTERS, area: '' });
+  const query = useDebounced(f, isServer() ? 350 : 0);
+  const search = usePostSearch(query, app.session.userId, tab === 'items' || !showStoresTab);
+  const onItems = tab === 'items' || !showStoresTab;
   return (
-    <Screen>
+    <Screen onRefresh={onItems ? search.refresh : undefined} refreshing={search.refreshing} onEndReached={onItems ? search.loadMore : undefined}>
       <View style={{ flexDirection: L.row, alignItems: 'center', paddingTop: 12, gap: 10 }}>
         <View style={{ flex: 1 }}><Logo /></View>
         <AreaPill />
@@ -43,7 +49,7 @@ export function MarketHome(props: ScreenProps) {
           ))}
         </View>
       ) : null}
-      {tab === 'items' || !showStoresTab ? <ItemsBrowse /> : open ? <OpenStoresList /> : <StoresSoon inline />}
+      {onItems ? <ItemsBrowse f={f} setF={setF} search={search} /> : open ? <OpenStoresList /> : <StoresSoon inline />}
       {app.session.userId ? null : <T size={1}>{props.route?.key ?? ''}</T>}
     </Screen>
   );
@@ -83,16 +89,58 @@ function OpenStoresList() {
   );
 }
 
-function ItemsBrowse() {
+function useDebounced<T>(v: T, ms: number): T {
+  const [x, setX] = useState(v);
+  useEffect(() => {
+    if (!ms) { setX(v); return; }
+    const h = setTimeout(() => setX(v), ms);
+    return () => clearTimeout(h);
+  }, [JSON.stringify(v), ms]);
+  return ms ? x : v;
+}
+
+/** Loading, error and empty states for the list (both languages, never a white page). */
+function ListState({ search, filtered }: { search: SearchState; filtered: boolean }) {
+  const app = useApp();
+  const L = useL();
+  if (search.loading && !search.items.length) {
+    return (
+      <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}>
+        <ActivityIndicator color={C.primary} />
+        <T size={14} color={C.sub}>{L.t('sLoading')}</T>
+      </View>
+    );
+  }
+  if (search.error && !search.items.length) {
+    const msg = search.error === 'offline' ? 'sOffline' : search.error === 'missing_setup' ? 'sMissingSetup' : 'sError';
+    return (
+      <View style={{ alignItems: 'center', paddingVertical: 28, gap: 12 }}>
+        <Icon name={search.error === 'offline' ? 'wifiOff' : 'info'} size={30} color={C.sub} />
+        <T size={15} color={C.sub} center>{L.t(msg)}</T>
+        <Btn v="outline" title={L.t('sTryAgain')} onPress={search.refresh} />
+      </View>
+    );
+  }
+  if (!search.items.length && !filtered && isServer()) {
+    return (
+      <View style={{ alignItems: 'center' }}>
+        <Empty text={L.t('sNothingYet')} icon="tag" />
+        <Btn v="outline" icon="plus" title={L.t('mPostTitle')} onPress={() => app.push('postEdit')} />
+      </View>
+    );
+  }
+  return null;
+}
+
+function ItemsBrowse({ f, setF, search }: { f: Filters; setF: (f: Filters) => void; search: SearchState }) {
   const app = useApp();
   const L = useL();
   const db = useDB();
   const me = app.session.userId;
-  const [f, setF] = useState<Filters>({ ...NO_FILTERS, area: '' });
   const [typing, setTyping] = useState(false);
   const [fOpen, setFOpen] = useState(false);
   const set = (p: Partial<Filters>) => setF({ ...f, ...p });
-  const list = useMemo(() => searchItems(db, f, me), [db.items, db.translations, f, me]);
+  const list = search.items;
   const near = f.area ? list : list.filter((x) => x.area === app.session.area);
   const other = f.area ? [] : list.filter((x) => x.area !== app.session.area);
   const recents = (me && db.recentSearches?.[me]) || [];
@@ -176,6 +224,7 @@ function ItemsBrowse() {
           <T size={14} w="s" color={C.primary}>{L.t(f.sort === 'new' ? 'mSortNew' : f.sort === 'low' ? 'mSortLow' : 'mSortHigh')} ⇅</T>
         </Pressable>
       </View>
+      <ListState search={search} filtered={!!(f.q || tags.length)} />
       {list.length ? (
         <>
           {near.length ? <Grid items={near} /> : null}
@@ -186,12 +235,13 @@ function ItemsBrowse() {
             </>
           ) : null}
         </>
-      ) : (
+      ) : search.loading || (search.error && !list.length) || (isServer() && !f.q && !tags.length) ? null : (
         <View style={{ alignItems: 'center' }}>
           <Empty text={L.t('mNothing')} icon="search" />
           {f.q || tags.length ? <Btn v="outline" icon="bell" title={L.t('mSaveSearch')} onPress={saveSearch} /> : null}
         </View>
       )}
+      {search.more ? <View style={{ alignItems: 'center', paddingVertical: 16, gap: 6 }}><ActivityIndicator color={C.primary} /><T size={13} color={C.sub}>{L.t('sLoadMore')}</T></View> : null}
       {list.length && (f.q || tags.length) ? <Btn style={{ marginTop: 18 }} v="ghost" icon="bell" title={L.t('mSaveSearch')} onPress={saveSearch} /> : null}
       <FilterSheet visible={fOpen} value={f} onApply={(x) => setF(x)} onClose={() => setFOpen(false)} />
     </View>
@@ -276,7 +326,7 @@ export function ItemCard({ it, showArea }: { it: Item; showArea?: boolean }) {
   return (
     <Pressable style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.85 : 1 })} onPress={() => app.push('item', { itemId: it.id })} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
       <View>
-        <Pic pic={it.photos[0]} w="100%" h={w} radius={12} />
+        <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w="100%" h={w} radius={12} />
         {label ? <Label text={label} style={{ position: 'absolute', top: 10, [L.start]: 10 } as any} /> : null}
         {bad ? <View style={{ position: 'absolute', bottom: 8, [L.start]: 8, backgroundColor: C.brown, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2 } as any}><T size={12} w="b" color={C.white}>{L.tr(condOf(it.condition).name)}</T></View> : null}
       </View>

@@ -65,10 +65,12 @@ export function sellerTotals(d: DB, sellerId: string) {
   return { sold: round2(mine.reduce((a, s) => a + s.price, 0)), fees: round2(mine.reduce((a, s) => a + s.fee, 0)), balance: balanceOf(d, sellerId), count: mine.length };
 }
 export function rating(d: DB, target: 'store' | 'user', id: string) {
+  const u = target === 'user' ? d.users.find((x) => x.id === id) : undefined;
+  if (u && u.ratingN !== undefined) return { n: u.ratingN, avg: u.ratingAvg ?? 0 }; // server mode
   const rs = d.reviews.filter((r) => r.target === target && r.targetId === id);
   return { n: rs.length, avg: rs.length ? Math.round((rs.reduce((a, r) => a + r.stars, 0) / rs.length) * 10) / 10 : 0 };
 }
-export const itemsSold = (d: DB, userId: string) => d.sales.filter((s) => s.sellerId === userId).length;
+export const itemsSold = (d: DB, userId: string) => d.users.find((u) => u.id === userId)?.soldCount ?? d.sales.filter((s) => s.sellerId === userId).length;
 /** Admin watch lists: quick removals right after a hold, phone bookings, refunds. */
 export function adminLists(d: DB) {
   const quickRemovers: Record<string, number> = {};

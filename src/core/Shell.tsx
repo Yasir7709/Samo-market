@@ -16,10 +16,14 @@ import { PhotoViewer } from '../ui/PhotoViewer';
 import { DoneBar, dismissThen } from '../ui/keyboard';
 import { AppCtx, ConfirmRequest, Ctx, makeL, PayRequest, Route, Session, ToastOpts } from './ctx';
 import { playChime } from './sound';
+import { isServer } from '../data/mode';
+import { netHooks, setNet, useNet } from '../data/server/sync';
+import { backOnline } from '../data/server/auth';
+import { ActivityIndicator } from 'react-native';
 
 let keyN = 0;
 const rk = () => `r${++keyN}`;
-const DEFAULT: Session = { userId: null, role: 'user', lang: 'en', area: 'rsi', demo: true, sound: true, seen: [] };
+const DEFAULT: Session = { userId: null, role: 'user', lang: 'en', area: 'rsi', demo: !isServer(), sound: true, seen: [] };
 
 function webQuery(): URLSearchParams | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
@@ -101,17 +105,18 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
         // first run
       }
       if (!['user', 'store', 'admin'].includes(s.role)) s.role = 'user';
-      if (!s.userId && preset) {
+      if (isServer()) s = { ...s, userId: null, role: 'user', demo: false };
+      if (!s.userId && preset && !isServer()) {
         const u = repo.user(preset);
         s = { ...s, userId: preset, role: u?.admin ? 'admin' : u?.storeId ? 'store' : 'user', seen: repo.get().notices.map((n) => n.id) };
       }
-      if (s.userId && !repo.user(s.userId)) s.userId = null;
+      if (s.userId && !repo.user(s.userId) && !isServer()) s.userId = null;
       const q = webQuery();
       if (q && instanceId === 'phone') {
         if (q.get('lang') === 'ar' || q.get('lang') === 'en') s.lang = q.get('lang') as any;
         const as = q.get('as');
         if (as === 'none') s = { ...s, userId: null };
-        if (as && repo.user(as)) s = { ...s, userId: as, role: (q.get('mode') as Role) || (repo.user(as)?.admin ? 'admin' : 'user'), seen: repo.get().notices.map((n) => n.id) };
+        if (as && repo.user(as) && !isServer()) s = { ...s, userId: as, role: (q.get('mode') as Role) || (repo.user(as)?.admin ? 'admin' : 'user'), seen: repo.get().notices.map((n) => n.id) };
         if (q.get('tablet') === '1') s.tablet = true;
       }
       setS(s);
@@ -128,6 +133,22 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
       setStack(routes);
     })();
   }, []);
+
+  const netSt = useNet();
+  const server = isServer();
+  useEffect(() => {
+    if (!server || !session || netSt.phase === 'starting') return;
+    const id = netSt.me;
+    if (id === session.userId && (netSt.admin ? 'admin' : 'user') === session.role) return;
+    const role: Role = netSt.admin ? 'admin' : 'user';
+    const me = id ? repo.user(id) : undefined;
+    setSession({ userId: id, role, demo: false, area: me?.area ?? session.area, seen: id ? repo.get().notices.map((n) => n.id) : [] });
+    setTab(firstTab(role));
+    setStack(id ? [{ key: rk(), name: 'main' }] : [{ key: rk(), name: 'welcome' }]);
+  }, [server, netSt.me, netSt.admin, netSt.phase, !!session]);
+  useEffect(() => {
+    if (server && netSt.recovery) setStack((st) => (st.some((r) => r.name === 'newPassword') ? st : [...st, { key: rk(), name: 'newPassword' }]));
+  }, [server, netSt.recovery]);
 
   const setSession = useCallback((p: Partial<Session>) => {
     setS((old) => {
@@ -188,6 +209,11 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     setSession({ seen: [...session.seen, ...fresh.map((n) => n.id)].slice(-400) });
   }, [db.notices, session?.userId]);
   useEffect(() => {
+    if (!session) return;
+    const L = makeL(session.lang);
+    netHooks.onError = (k) => toast(L.t(k === 'offline' ? 'sOffline' : k === 'taken' ? 'heldForOther' : k === 'not_available' ? 'sNotAvailable' : k === 'blocked' ? 'sBlocked' : k === 'suspended' ? 'sSuspended' : k === 'too_fast' ? 'sTooFast' : k === 'missing_setup' ? 'sMissingSetup' : k === 'not_allowed' ? 'sNotAllowed' : 'sError'));
+  }, [session?.lang, toast]);
+  useEffect(() => {
     const h = setInterval(() => {
       repo.releaseExpiredHolds();
       marketRepo.runMarketChecks();
@@ -211,6 +237,13 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     return () => clearInterval(h);
   }, [storeMode, newOrders > 0, myStore?.sounds, session?.sound]);
   const online = useOnline();
+  const wasOnline = useRef(true);
+  useEffect(() => {
+    if (!server) return;
+    if (!online) setNet({ offline: true });
+    else if (!wasOnline.current) backOnline();
+    wasOnline.current = online;
+  }, [online, server]);
   // Store messages (new order, offline, sound off) get their own row at the top: the page moves down, nothing is covered.
   const topBar = storeMode && (!online || !myStore!.sounds || !session?.sound || newOrders > 0) ? 34 : 0;
 
@@ -246,7 +279,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide, confirm,
   } : null), [session, stack, tab, width, instanceId, wide]);
 
-  if (!ctx || !session) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
+  if (!ctx || !session || (server && netSt.phase === 'starting')) return <Starting />;
   const L = makeL(session.lang);
 
   return (
@@ -476,6 +509,16 @@ function ConfirmSheet({ req, onDone }: { req: ConfirmRequest; onDone: (ok: boole
         <Btn v={req.danger ? 'danger' : 'ink'} title={req.yes} onPress={() => onDone(true)} style={{ marginTop: 6 }} />
         <Btn v="outline" title={req.no ?? L.t('goBack')} onPress={() => onDone(false)} />
       </View>
+    </View>
+  );
+}
+
+/** While the app checks the login: logo and a spinner (never a white page). */
+function Starting() {
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+      <Mark size={64} />
+      <ActivityIndicator color={C.primary} />
     </View>
   );
 }

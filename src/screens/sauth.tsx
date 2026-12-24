@@ -1,0 +1,208 @@
+/**
+ * Accounts on the real server: log in, create account, check email, forgot password, new password.
+ * Email and password for now (at least 8 characters). Apple and Google are prepared but hidden.
+ */
+import React, { useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { MIN_PASSWORD, SOCIAL_LOGIN_ENABLED } from '../config/server';
+import { useApp, useL } from '../core/ctx';
+import { forgotPassword, resendConfirm, setNewPassword, signIn, signInWithProvider, signUp, type AuthResult } from '../data/server/auth';
+import { useNet } from '../data/server/sync';
+import type { AreaId, Lang } from '../data/types';
+import { AREAS } from '../i18n';
+import { C, PAD } from '../theme';
+import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Screen, SwitchRow, T } from '../ui/kit';
+import { LangRow } from './auth';
+import type { ScreenProps } from './registry';
+
+const STRIP = ['art:sofa', 'art:bike', 'art:lamp'];
+
+function useErrText() {
+  const L = useL();
+  return (r: AuthResult | null) => {
+    if (!r || r.ok) return '';
+    switch (r.kind) {
+      case 'auth': return L.t('sBadLogin');
+      case 'bad_email': return L.t('sBadEmail');
+      case 'short': case 'weak': return L.t('sShortPassword');
+      case 'exists': return L.t('sExists');
+      case 'unconfirmed': return L.t('sUnconfirmed');
+      case 'offline': return L.t('sOffline');
+      case 'too_fast': return L.t('sTooFast');
+      default: return L.t('sError');
+    }
+  };
+}
+function ErrorBox({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <View style={{ backgroundColor: '#F3E3DA', borderRadius: 10, padding: 12, marginTop: 14 }}>
+      <T size={14} w="s" color={C.brown}>{text}</T>
+    </View>
+  );
+}
+
+function Social() {
+  const L = useL();
+  if (!SOCIAL_LOGIN_ENABLED) return null; // prepared for later: needs the providers in Supabase (and the paid Apple account)
+  return (
+    <View style={{ gap: 10, marginTop: 18 }}>
+      <T size={13} color={C.sub} center>{L.t('sOrWith')}</T>
+      <Btn v="outline" title={L.t('sApple')} onPress={() => signInWithProvider('apple')} />
+      <Btn v="outline" title={L.t('sGoogle')} onPress={() => signInWithProvider('google')} />
+    </View>
+  );
+}
+
+/** First screen in server mode: log in. */
+export function ServerWelcome(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const net = useNet();
+  const errText = useErrText();
+  const [email, setEmail] = useState('');
+  const [pw, setPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<AuthResult | null>(null);
+  const go = async () => {
+    setBusy(true);
+    const r = await signIn(email, pw);
+    setBusy(false);
+    setErr(r);
+    if (!r.ok && r.kind === 'unconfirmed') app.push('checkEmail', { email: email.trim() });
+  };
+  return (
+    <Screen
+      pad={false}
+      footer={
+        <View>
+          <Btn title={L.t('sSignIn')} busy={busy} disabled={!email.trim() || pw.length < 1} onPress={go} />
+          <LangRow />
+        </View>
+      }
+    >
+      <View style={{ flexDirection: L.row, gap: 6, paddingHorizontal: 6, paddingTop: 6 }}>
+        {STRIP.map((p) => <View key={p} style={{ flex: 1 }}><Pic pic={p} w="100%" h={122} radius={12} /></View>)}
+      </View>
+      <View style={{ paddingHorizontal: PAD, paddingTop: 24 }}>
+        <Logo />
+        <T size={28} w="b" style={{ marginTop: 18 }}>{L.t('welcomeTitle')}</T>
+        <T size={16} color={C.sub} style={{ marginTop: 6 }}>{L.t('welcomeSub')}</T>
+        {net.confirmed ? <Notice style={{ marginTop: 14 }} text={L.t('sEmailConfirmed')} /> : null}
+        <Gap h={22} />
+        <Field label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
+        <Field style={{ marginTop: 14 }} label={L.t('sPassword')} value={pw} onChangeText={setPw} secure autoComplete="password" textContentType="password" dir="ltr" maxLength={72} onSubmitEditing={go} />
+        <ErrorBox text={errText(err)} />
+        <View style={{ flexDirection: L.row, justifyContent: 'space-between', flexWrap: 'wrap', marginTop: 6 }}>
+          <LinkBtn title={L.t('sForgot')} color={C.primary} onPress={() => app.push('forgotPassword', { email })} />
+        </View>
+        <Btn v="outline" style={{ marginTop: 10 }} title={L.t('sNoAccount')} onPress={() => app.push('signupEmail')} />
+        <Social />
+      </View>
+    </Screen>
+  );
+}
+
+/** Create account: first name, area, language, email, password, terms. */
+export function ServerSignup(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const errText = useErrText();
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [pw, setPw] = useState('');
+  const [area, setArea] = useState<AreaId>(app.session.area);
+  const [lang, setLang] = useState<Lang>(app.session.lang);
+  const [agree, setAgree] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<AuthResult | null>(null);
+  const go = async () => {
+    setBusy(true);
+    const r = await signUp({ email, password: pw, firstName: name, area, lang });
+    setBusy(false);
+    setErr(r);
+    if (r.ok) {
+      app.setSession({ lang, area });
+      if (r.needsConfirm) app.replace('checkEmail', { email: email.trim() });
+      // Otherwise the app opens by itself (logged in).
+    }
+  };
+  return (
+    <Screen header={<Header title={L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || pw.length < MIN_PASSWORD} onPress={go} />}>
+      <Field label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} autoComplete="given-name" textContentType="givenName" />
+      <T size={13} color={C.sub} style={{ marginTop: 6 }}>{L.t('sFirstNameHint')}</T>
+      <Field style={{ marginTop: 16 }} label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
+      <Field style={{ marginTop: 16 }} label={L.t('sPassword')} value={pw} onChangeText={setPw} secure autoComplete="new-password" textContentType="newPassword" dir="ltr" maxLength={72} />
+      <T size={13} color={pw && pw.length < MIN_PASSWORD ? C.brown : C.sub} style={{ marginTop: 6 }}>{L.t('sPasswordHint')}</T>
+      <T size={15} w="s" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('myArea')}</T>
+      <View style={{ gap: 10 }}>
+        {AREAS.map((a) => <Choice key={a.id} title={L.tr(a.name)} selected={a.id === area} onPress={() => setArea(a.id)} />)}
+      </View>
+      <T size={15} w="s" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('sLanguage')}</T>
+      <View style={{ flexDirection: L.row, gap: 10 }}>
+        {(['ar', 'en'] as Lang[]).map((x) => (
+          <Pressable key={x} onPress={() => { setLang(x); app.setSession({ lang: x }); }} style={{ flex: 1, minHeight: 48, borderRadius: 10, borderWidth: lang === x ? 2 : 1, borderColor: lang === x ? C.primary : C.border, backgroundColor: lang === x ? C.selBg : C.card, alignItems: 'center', justifyContent: 'center' }}>
+            <T size={15} w={lang === x ? 'b' : 'r'}>{x === 'ar' ? 'العربية' : 'English'}</T>
+          </Pressable>
+        ))}
+      </View>
+      <View style={{ marginTop: 18 }}>
+        <SwitchRow title={L.t('acceptTerms')} on={agree} onChange={setAgree} />
+        <LinkBtn title={L.t('readTerms')} color={C.primary} onPress={() => app.push('terms')} />
+      </View>
+      <ErrorBox text={errText(err)} />
+      <LinkBtn title={L.t('sHaveAccount')} color={C.primary} onPress={app.pop} />
+    </Screen>
+  );
+}
+
+/** After sign-up when email confirmation is on. */
+export function CheckEmail({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const errText = useErrText();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<AuthResult | null>(null);
+  return (
+    <Screen header={<Header title="" />} footer={<Btn v="outline" title={L.t('sBackToLogin')} onPress={() => app.resetTo(undefined, undefined)} />}>
+      <T size={28} w="b">{L.t('sCheckEmailTitle')}</T>
+      <T size={16} color={C.sub} style={{ marginTop: 8 }} lh={24}>{L.t('sCheckEmailSub', { e: params.email ?? '' })}</T>
+      <Btn style={{ marginTop: 24 }} v="soft" title={L.t('sResend')} busy={busy} onPress={async () => { setBusy(true); const r = await resendConfirm(params.email ?? ''); setBusy(false); setErr(r); if (r.ok) app.toast(L.t('sResent')); }} />
+      <ErrorBox text={errText(err)} />
+    </Screen>
+  );
+}
+
+export function ForgotPassword({ params }: ScreenProps) {
+  const L = useL();
+  const errText = useErrText();
+  const [email, setEmail] = useState<string>(params.email ?? '');
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [err, setErr] = useState<AuthResult | null>(null);
+  return (
+    <Screen header={<Header title={L.t('sForgotTitle')} />} footer={<Btn title={L.t('sSendLink')} busy={busy} disabled={!email.trim()} onPress={async () => { setBusy(true); const r = await forgotPassword(email); setBusy(false); setErr(r); setSent(r.ok); }} />}>
+      <T size={16} color={C.sub} lh={24}>{L.t('sForgotSub')}</T>
+      <Field style={{ marginTop: 18 }} label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
+      {sent ? <Notice style={{ marginTop: 16 }} text={L.t('sLinkSent')} /> : null}
+      <ErrorBox text={errText(err)} />
+    </Screen>
+  );
+}
+
+/** Opened from the "reset password" email. */
+export function NewPassword(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const errText = useErrText();
+  const [pw, setPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<AuthResult | null>(null);
+  return (
+    <Screen header={<Header title={L.t('sSetPasswordTitle')} />} footer={<Btn title={L.t('save')} busy={busy} disabled={pw.length < MIN_PASSWORD} onPress={async () => { setBusy(true); const r = await setNewPassword(pw); setBusy(false); setErr(r); if (r.ok) { app.toast(L.t('sPasswordSaved')); app.resetTo(); } }} />}>
+      <Field label={L.t('sNewPassword')} value={pw} onChangeText={setPw} secure autoComplete="new-password" textContentType="newPassword" dir="ltr" maxLength={72} />
+      <T size={13} color={C.sub} style={{ marginTop: 6 }}>{L.t('sPasswordHint')}</T>
+      <ErrorBox text={errText(err)} />
+    </Screen>
+  );
+}

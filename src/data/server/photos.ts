@@ -1,0 +1,123 @@
+/**
+ * Photos for the server:
+ * - before upload each photo is made smaller (longest side about 1600 px) and a small copy (480 px) is made for lists;
+ *   both are saved again as new JPEG files, which drops the photo's hidden data (including where it was taken).
+ * - post photos go to the "post-photos" bucket, chat photos to the private "chat-photos" bucket (temporary links).
+ * - each person uploads only into their own folder: "<user id>/...".
+ */
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { Image } from 'react-native';
+import { SUPABASE_URL } from '../../config/server';
+import { picUri } from '../../core/pics';
+import { uuid } from '../core';
+import { sb } from './client';
+
+export const POST_BUCKET = 'post-photos';
+export const CHAT_BUCKET = 'chat-photos';
+export const publicUrl = (path: string) => `${SUPABASE_URL}/storage/v1/object/public/${POST_BUCKET}/${path}`;
+/** Paths saved in the app for photos already on the server. */
+export const isRemote = (p: string) => p.startsWith('http') || p.startsWith('chat:');
+export const pathFromUrl = (url: string) => url.split(`/object/public/${POST_BUCKET}/`)[1] ?? null;
+
+function size(uri: string): Promise<{ w: number; h: number }> {
+  return new Promise((res) => Image.getSize(uri, (w, h) => res({ w, h }), () => res({ w: 0, h: 0 })));
+}
+
+/** Smaller copy + list copy, both new JPEG files without hidden location data. */
+export async function preparePhoto(pic: string): Promise<{ full: string; thumb: string }> {
+  const uri = picUri(pic);
+  const { w, h } = await size(uri);
+  const long = Math.max(w, h);
+  const resize = (max: number) => (long > max ? [w >= h ? { resize: { width: max } } : { resize: { height: max } }] : []);
+  const full = await manipulateAsync(uri, resize(1600), { compress: 0.8, format: SaveFormat.JPEG });
+  const thumb = await manipulateAsync(uri, resize(480), { compress: 0.7, format: SaveFormat.JPEG });
+  return { full: full.uri, thumb: thumb.uri };
+}
+
+async function uploadFile(bucket: string, path: string, uri: string) {
+  const res = await fetch(uri);
+  const body = await res.arrayBuffer();
+  if (body.byteLength > 5 * 1024 * 1024) throw new Error('too_big');
+  const { error } = await sb().storage.from(bucket).upload(path, body, { contentType: 'image/jpeg', upsert: false });
+  if (error && !/exists|duplicate/i.test(error.message)) throw error;
+}
+
+export type Progress = (done: number, total: number) => void;
+
+/**
+ * Uploads post photos. Photos already on the server are kept as they are. Returns the list for the server
+ * (path + small copy) in the same order. Throws if any photo fails, so a post is never published with half of its photos.
+ */
+export async function uploadPostPhotos(me: string, pics: string[], onProgress?: Progress): Promise<{ path: string; thumb: string | null }[]> {
+  const out: { path: string; thumb: string | null }[] = [];
+  const todo = pics.filter((p) => !p.startsWith('http')).length;
+  let done = 0;
+  onProgress?.(0, todo);
+  for (const p of pics) {
+    if (p.startsWith('http')) {
+      const path = pathFromUrl(p);
+      if (path) out.push({ path, thumb: null });
+      continue;
+    }
+    const id = uuid();
+    const { full, thumb } = await preparePhoto(p);
+    const path = `${me}/${id}.jpg`;
+    const tpath = `${me}/${id}-s.jpg`;
+    await uploadFile(POST_BUCKET, path, full);
+    await uploadFile(POST_BUCKET, tpath, thumb);
+    out.push({ path, thumb: tpath });
+    done++;
+    onProgress?.(done, todo);
+  }
+  return out;
+}
+
+/** Chat photos: "<my id>/<chat id>/<message id>-<n>.jpg" in the private bucket. */
+export async function uploadChatPhotos(me: string, chatId: string, msgId: string, pics: string[]): Promise<string[]> {
+  const out: string[] = [];
+  let i = 0;
+  for (const p of pics) {
+    if (p.startsWith('chat:')) {
+      out.push(p.slice(5));
+      continue;
+    }
+    const { full } = await preparePhoto(p);
+    const path = `${me}/${chatId}/${msgId}-${i++}.jpg`;
+    await uploadFile(CHAT_BUCKET, path, full);
+    out.push(path);
+  }
+  return out;
+}
+
+// Temporary links for private chat photos (1 hour), kept for 50 minutes.
+const signed = new Map<string, { url: string; until: number }>();
+export async function chatPhotoUrl(path: string): Promise<string> {
+  const hit = signed.get(path);
+  if (hit && hit.until > Date.now()) return hit.url;
+  const { data, error } = await sb().storage.from(CHAT_BUCKET).createSignedUrl(path, 3600);
+  if (error || !data?.signedUrl) throw error ?? new Error('no_url');
+  signed.set(path, { url: data.signedUrl, until: Date.now() + 50 * 60 * 1000 });
+  return data.signedUrl;
+}
+
+/** Delete every file in my own folders (before deleting the account). */
+export async function deleteMyFiles(me: string) {
+  for (const bucket of [POST_BUCKET, CHAT_BUCKET]) {
+    const folders = bucket === POST_BUCKET ? [me] : [me, ...(await listNames(bucket, me)).map((n) => `${me}/${n}`)];
+    for (const folder of folders) {
+      const names = await listNames(bucket, folder);
+      const files = names.filter((n) => n.includes('.')).map((n) => `${folder}/${n}`);
+      for (let i = 0; i < files.length; i += 100) await sb().storage.from(bucket).remove(files.slice(i, i + 100));
+    }
+  }
+}
+async function listNames(bucket: string, folder: string): Promise<string[]> {
+  const out: string[] = [];
+  for (let offset = 0; offset < 5000; offset += 100) {
+    const { data, error } = await sb().storage.from(bucket).list(folder, { limit: 100, offset });
+    if (error || !data?.length) break;
+    out.push(...data.map((x) => x.name));
+    if (data.length < 100) break;
+  }
+  return out;
+}

@@ -69,7 +69,7 @@ export const peopleRepo = {
     });
     return id;
   },
-  updateProfile(id: string, p: { name?: string; phone?: string; email?: string; area?: AreaId }) {
+  updateProfile(id: string, p: { name?: string; phone?: string; email?: string; area?: AreaId; lang?: 'ar' | 'en' }) {
     update((d) => {
       const u = d.users.find((x) => x.id === id);
       if (u) Object.assign(u, p);

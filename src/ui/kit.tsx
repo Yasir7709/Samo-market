@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Animated, Image, Platform, Pressable, ScrollView, StyleProp, Text, TextInput, TextInputProps,
+  ActivityIndicator, Animated, Image, Platform, Pressable, RefreshControl, ScrollView, StyleProp, Text, TextInput, TextInputProps,
   TextStyle, View, ViewStyle,
 } from 'react-native';
-import { picUri } from '../core/pics';
+import { picResolvers, picUri } from '../core/pics';
 import { closeOnTap, useKbInset, useKeyboard } from './keyboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
@@ -115,7 +115,22 @@ export function Pic({ pic, w, h, radius = 0, style, contain }: { pic?: string; w
       </View>
     );
   }
+  if (pic.startsWith('chat:')) return <PrivatePic path={pic.slice(5)} box={box} style={style} contain={contain} />;
   return <PhotoPic uri={picUri(pic)} box={box} style={style} contain={contain} />;
+}
+
+/** A private chat photo: a temporary link is asked for first (only the two people in the chat get one). */
+function PrivatePic({ path, box, style, contain }: { path: string; box: ViewStyle; style?: StyleProp<ViewStyle>; contain?: boolean }) {
+  const [uri, setUri] = useState<string | null>(null);
+  useEffect(() => {
+    let on = true;
+    const get = picResolvers.chat;
+    if (!get) setUri('about:blank');
+    else get(path).then((u) => on && setUri(u), () => on && setUri('about:blank'));
+    return () => { on = false; };
+  }, [path]);
+  if (!uri) return <View style={[box, style]} />;
+  return <PhotoPic uri={uri} box={box} style={style} contain={contain} />;
 }
 
 /** A real photo: a light pulse while it loads, then the photo. If the file is gone, a photo icon (never an empty box). */
@@ -262,10 +277,14 @@ type ScrollCtxT = { focus: (node: View | null) => void };
 const ScrollCtx = createContext<ScrollCtxT | null>(null);
 
 export function Screen({
-  children, header, footer, scroll = true, pad = true, bg = C.bg, top = true, contentStyle, refScroll,
+  children, header, footer, scroll = true, pad = true, bg = C.bg, top = true, contentStyle, refScroll, onRefresh, refreshing, onEndReached,
 }: {
   children: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; scroll?: boolean; pad?: boolean; bg?: string; top?: boolean;
   contentStyle?: StyleProp<ViewStyle>; refScroll?: React.RefObject<ScrollView | null>;
+  /** Pull to refresh. */
+  onRefresh?: () => void; refreshing?: boolean;
+  /** Called when the person scrolls near the end (to load the next 20). */
+  onEndReached?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const kb = useKbInset();
@@ -300,6 +319,9 @@ export function Screen({
       keyboardDismissMode="on-drag"
       contentContainerStyle={{ paddingBottom: 28 }}
       showsVerticalScrollIndicator={false}
+      refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.primary} colors={[C.primary]} /> : undefined}
+      scrollEventThrottle={onEndReached ? 200 : undefined}
+      onScroll={onEndReached ? (e) => { const n = e.nativeEvent; if (n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 600) onEndReached(); } : undefined}
     >
       <View ref={content} style={[pad && { paddingHorizontal: PAD }, contentStyle]}>
         {page}
@@ -339,11 +361,12 @@ export function Footer({ children }: { children: React.ReactNode }) {
 
 // ---------- inputs ----------
 export function Field({
-  label, value, onChangeText, placeholder, keyboardType, multiline, suffix, big, style, autoFocus, maxLength, inputRef, onSubmitEditing, prefix, dir,
+  label, value, onChangeText, placeholder, keyboardType, multiline, suffix, big, style, autoFocus, maxLength, inputRef, onSubmitEditing, prefix, dir, secure, autoComplete, textContentType,
 }: {
   label?: string; value: string; onChangeText: (s: string) => void; placeholder?: string; keyboardType?: TextInputProps['keyboardType'];
   multiline?: boolean; suffix?: string; big?: boolean; style?: StyleProp<ViewStyle>; autoFocus?: boolean; maxLength?: number;
   inputRef?: React.RefObject<TextInput | null>; onSubmitEditing?: () => void; prefix?: string; dir?: 'ltr' | 'rtl' | 'auto';
+  /** Passwords: hidden text. */ secure?: boolean; autoComplete?: TextInputProps['autoComplete']; textContentType?: TextInputProps['textContentType'];
 }) {
   const L = useL();
   const sc = useContext(ScrollCtx);
@@ -375,6 +398,11 @@ export function Field({
           autoFocus={autoFocus}
           maxLength={maxLength}
           onSubmitEditing={onSubmitEditing}
+          secureTextEntry={secure}
+          autoCapitalize={secure || keyboardType === 'email-address' ? 'none' : undefined}
+          autoCorrect={secure || keyboardType === 'email-address' ? false : undefined}
+          autoComplete={autoComplete}
+          textContentType={textContentType}
           onFocus={() => sc?.focus(wrap.current)}
           style={{
             flex: 1, minWidth: 0, fontFamily: big ? F.bold : F.regular, fontSize: big ? 26 : 16, color: C.ink, paddingVertical: multiline ? 14 : 0,

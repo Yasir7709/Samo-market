@@ -2,13 +2,16 @@
  * Admin while stores are locked: Dashboard, Posts, Users, Reports, Store interest, Settings.
  * Admin can hide a post, warn or suspend a user, close a report with a note, and read a chat only when it was reported.
  */
-import React, { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { clock, clockNow } from '../core/clock';
 import { useApp, useL } from '../core/ctx';
 import { storesOn } from '../config/features';
 import { catList, catOf, marketRepo, totalSold } from '../data/market';
 import { repo, useDB } from '../data/repo';
+import { isServer } from '../data/mode';
+import { signOut } from '../data/server/auth';
+import { adminStats, loadAll, reportError } from '../data/server/sync';
 import { ago, areaName, clockOf, dateLabel, timeLabel } from '../i18n';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -26,11 +29,54 @@ const since = (p: Period) => {
   return p === 'today' ? new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() : p === 'week' ? clockNow() - 7 * DAY : p === 'month' ? clockNow() - 30 * DAY : 0;
 };
 
+type Stats = Awaited<ReturnType<typeof adminStats>>;
+/** Server: the dashboard numbers come from the server (Admin only; the server checks the role). */
+function useServerStats(p: Period) {
+  const [st, setSt] = useState<{ data: Stats | null; loading: boolean; error: boolean }>({ data: null, loading: isServer(), error: false });
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!isServer()) return;
+    let on = true;
+    setSt((x) => ({ ...x, loading: true, error: false }));
+    adminStats(p === 'today' ? 1 : p === 'week' ? 7 : p === 'month' ? 30 : null)
+      .then((data) => on && setSt({ data, loading: false, error: false }), (e) => { reportError(e); if (on) setSt({ data: null, loading: false, error: true }); });
+    return () => { on = false; };
+  }, [p, n]);
+  return { ...st, reload: () => { setN((x) => x + 1); loadAll(); } };
+}
+
 export function AdminDash2(_: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
   const [p, setP] = useState<Period>('week');
+  const server = useServerStats(p);
+  if (isServer()) {
+    const d = server.data;
+    return (
+      <Screen header={<Header title={L.t('mDashboard')} sub={L.t('admin')} />} onRefresh={server.reload} refreshing={server.loading && !!d}>
+        <Segments items={(['today', 'week', 'month', 'all'] as Period[]).map((x) => ({ id: x, title: L.t(x === 'today' ? 'mToday' : x === 'week' ? 'mWeek' : x === 'month' ? 'mMonth' : 'mAllTime') }))} value={p} onChange={(v) => setP(v as Period)} />
+        <View style={{ height: 12 }} />
+        {!d && server.loading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 10 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : null}
+        {!d && server.error ? <View style={{ alignItems: 'center', paddingVertical: 30, gap: 12 }}><T size={15} color={C.sub} center>{L.t('sError')}</T><Btn v="outline" title={L.t('sTryAgain')} onPress={server.reload} /></View> : null}
+        {d ? (
+          <>
+            <MoneyCard label={`${L.t('mTotalSoldSar')} · ${L.t('mItemsN', { n: d.sold })}`} amount={L.m(Number(d.sold_total))} rows={[
+              { k: L.t('mNewUsers'), v: String(d.new_users) },
+              { k: L.t('mActivePosts'), v: String(d.active_posts) },
+              { k: L.t('mItemsSold'), v: String(d.sold) },
+              { k: L.t('mAvgPrice'), v: L.m(d.sold ? Math.round(Number(d.sold_total) / d.sold) : 0) },
+              { k: L.t('mChatsStarted'), v: String(d.chats) },
+              { k: L.t('mOpenReports'), v: String(d.open_reports) },
+            ]} />
+            <T size={17} w="b" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('mTopCats')}</T>
+            {d.top_categories.length ? d.top_categories.map((c) => <KV key={c.category} k={`${catOf(db, c.category).emoji} ${L.tr(catOf(db, c.category).name)}`} v={String(c.n)} />) : <T color={C.sub}>—</T>}
+          </>
+        ) : null}
+        <Btn v="outline" style={{ marginTop: 16 }} title={L.t('mUsers')} onPress={() => app.push('adminUsers')} />
+      </Screen>
+    );
+  }
   const from = since(p);
   const sales = db.sales.filter((s) => s.at >= from);
   const total = Math.round(sales.reduce((a, s) => a + s.price, 0) * 100) / 100;
@@ -71,7 +117,7 @@ export function AdminPosts(_: ScreenProps) {
     <Screen header={<Header title={L.t('mPosts')} sub={L.t('admin')} />}>
       <Segments items={[{ id: 'active', title: L.t('active') }, { id: 'hidden', title: L.t('mHidePost') }, { id: 'sold', title: L.t('sold') }]} value={seg} onChange={(v) => setSeg(v as any)} />
       {list.length ? list.map((it) => (
-        <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })}
+        <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })}
           line={`${L.m(it.price)} · ${repo.user(it.sellerId)?.name ?? ''} · ${ago(it.createdAt, L.lang)}`} tag={statusLabel(it, L)}
           right={it.status !== 'sold' ? <Btn small v={it.hidden ? 'outline' : 'danger'} title={it.hidden ? L.t('mShowPost') : L.t('mHidePost')} onPress={async () => { if (await app.confirm({ title: it.hidden ? L.t('mShowPost') : L.t('mHidePost'), text: it.title.en ?? it.title.ar, yes: L.t('yesConfirm'), danger: !it.hidden })) marketRepo.adminHidePost(me, it.id, !it.hidden); }} /> : undefined} />
       )) : <Empty text={L.t('noneHere')} />}
@@ -123,7 +169,7 @@ export function AdminUser({ params }: ScreenProps) {
       </View>
       {(u.warnings ?? []).map((w, i) => <T key={i} size={13} color={C.brown}>{`${dateLabel(w.at, L.lang)} · ${w.note}`}</T>)}
       <T size={17} w="b" style={{ marginTop: 18, marginBottom: 6 }}>{L.t('mPosts')}</T>
-      {posts.map((it) => <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })} line={L.m(it.price)} tag={it.hidden ? L.t('mHidePost') : statusLabel(it, L)} />)}
+      {posts.map((it) => <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })} line={L.m(it.price)} tag={it.hidden ? L.t('mHidePost') : statusLabel(it, L)} />)}
       {reports.length ? <T size={17} w="b" style={{ marginTop: 18, marginBottom: 6 }}>{L.t('mReports')}</T> : null}
       {reports.map((r) => <T key={r.id} size={14}>{`${r.reason} · ${r.status} · ${ago(r.at, L.lang)}`}</T>)}
     </Screen>
@@ -145,7 +191,7 @@ export function AdminReports2(_: ScreenProps) {
         return (
           <Card key={r.id} style={{ marginBottom: 10 }}>
             <View style={{ flexDirection: L.row, gap: 10, alignItems: 'center' }}>
-              {it ? <Pic pic={it.photos[0]} w={52} h={52} radius={8} /> : <Avatar name={who?.name ?? '?'} />}
+              {it ? <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={52} h={52} radius={8} /> : <Avatar name={who?.name ?? '?'} />}
               <View style={{ flex: 1 }}>
                 <T size={15} w="s">{it ? it.title[L.lang] ?? it.title.en ?? it.title.ar : who?.name}</T>
                 <T size={13} color={C.sub}>{`${L.t((['rScam', 'rWrong', 'rBanned', 'rOther'] as const).find((x) => x === r.reason) ?? 'rOther')} · ${repo.user(r.by)?.name ?? ''} · ${ago(r.at, L.lang)}`}</T>
@@ -196,7 +242,12 @@ export function AdminSettings(_: ScreenProps) {
   const me = app.session.userId!;
   const [newCat, setNewCat] = useState('');
   const cats = catList(db);
+  const server = isServer();
   const logout = () => {
+    if (server) {
+      signOut();
+      return;
+    }
     app.setSession({ userId: null, role: 'user' });
     app.resetTo();
     app.replace('welcome');
@@ -204,6 +255,8 @@ export function AdminSettings(_: ScreenProps) {
   return (
     <Screen header={<Header title={L.t('mSettings')} sub={L.t('admin')} />}>
       <LangChips />
+      {!server ? (
+      <>
       <Card style={{ marginTop: 16 }}>
         <SwitchRow title={L.t('mDemoStores')} sub={L.t('mDemoStoresSub')} on={storesOn(db.settings)} onChange={(v) => repo.adminSetSettings(me, { demoStoresOpen: v })} />
       </Card>
@@ -218,6 +271,8 @@ export function AdminSettings(_: ScreenProps) {
           {clock.offset() ? <Btn small v="ghost" title={L.t('realTime')} onPress={() => repo.moveTime(0)} /> : null}
         </View>
       </Card>
+      </>
+      ) : null}
       <T size={17} w="b" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('mCategory')}</T>
       <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8 }}>
         {cats.map((c) => <Chip key={c.id} title={`${c.emoji} ${L.tr(c.name)}`} selected={!c.hidden} onPress={() => marketRepo.adminSetCats(me, cats.map((x) => (x.id === c.id ? { ...x, hidden: !x.hidden } : x)))} />)}
@@ -226,8 +281,8 @@ export function AdminSettings(_: ScreenProps) {
         <Field style={{ flex: 1 }} value={newCat} onChangeText={setNewCat} placeholder="Music / موسيقى" />
         <Btn small title={L.t('mAddCat')} disabled={!newCat.includes('/')} onPress={() => { const [en, ar] = newCat.split('/').map((x) => x.trim()); marketRepo.adminSetCats(me, [...cats.filter((x) => x.id !== 'other'), { id: 'c_' + en.toLowerCase().replace(/\W+/g, '_'), name: { en, ar: ar || en }, emoji: '🏷️' }, ...cats.filter((x) => x.id === 'other')]); setNewCat(''); }} />
       </View>
-      <View style={{ marginTop: 18 }}><DemoAccounts /></View>
-      <Btn v="outline" title={L.t('resetDemo')} style={{ marginTop: 16 }} onPress={() => { repo.reset(); app.toast(L.t('resetDone')); }} />
+      {!server ? <View style={{ marginTop: 18 }}><DemoAccounts /></View> : null}
+      {!server ? <Btn v="outline" title={L.t('resetDemo')} style={{ marginTop: 16 }} onPress={() => { repo.reset(); app.toast(L.t('resetDone')); }} /> : null}
       {storesOn(db.settings) ? <Btn v="outline" title={L.t('adminDash')} style={{ marginTop: 10 }} onPress={() => app.push('adminHome')} /> : null}
       <Btn v="ghost" title={L.t('logOut')} onPress={logout} />
     </Screen>

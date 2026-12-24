@@ -1,0 +1,111 @@
+// Tests the database setup on this computer, with no Supabase keys:
+// a small Postgres (PGlite) with stand-ins for Supabase's auth, storage and live-update parts.
+// 1) runs supabase/setup.sql twice (it must be safe to run again), 2) runs supabase/tests/security_check.sql,
+// 3) checks the server spelling rules match the app's.
+// Usage: node scripts/db-test.mjs <folder where @electric-sql/pglite is installed>
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, '..');
+const pgDir = process.argv[2] || process.env.PGLITE_DIR;
+if (!pgDir) {
+  console.log('Usage: node scripts/db-test.mjs <folder with @electric-sql/pglite installed>');
+  process.exit(2);
+}
+const req = createRequire(path.join(pgDir, 'package.json'));
+const { PGlite } = await import(pathToFileURL(req.resolve('@electric-sql/pglite')).href);
+const { pg_trgm } = await import(pathToFileURL(req.resolve('@electric-sql/pglite/contrib/pg_trgm')).href);
+
+const STUBS = `
+create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+create schema auth; create schema storage; create schema extensions;
+create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb, created_at timestamptz default now());
+create function auth.uid() returns uuid language sql stable as $$
+  select nullif(coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')), '')::uuid $$;
+grant usage on schema auth, storage, extensions to anon, authenticated;
+grant execute on function auth.uid() to anon, authenticated;
+create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets(id), name text, owner uuid default auth.uid(), created_at timestamptz default now());
+alter table storage.objects enable row level security;
+grant select, insert, update, delete on storage.objects to anon, authenticated;
+create publication supabase_realtime;
+`;
+
+let fails = 0;
+const pass = (m) => console.log('PASS  ' + m);
+const fail = (m) => { fails++; console.log('FAIL  ' + m); };
+
+const db = new PGlite({ extensions: { pg_trgm } });
+await db.exec(STUBS);
+const setup = fs.readFileSync(path.join(root, 'supabase', 'setup.sql'), 'utf8');
+const migration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261224000000_marketplace.sql'), 'utf8');
+if (setup === migration) pass('setup.sql is the same as the migration'); else fail('setup.sql differs from supabase/migrations');
+try { await db.exec(setup); pass('setup runs'); } catch (e) { fail('setup failed: ' + e.message); }
+
+// Some data, then run the setup again: nothing may be lost.
+await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('11111111-1111-4111-8111-111111111111', 'keep@example.invalid', '{"first_name":"Keep","area":"rsi"}');
+  update public.categories set name_en = 'Edited by Admin' where id = 'books';`);
+try { await db.exec(setup); pass('setup runs a second time'); } catch (e) { fail('second run failed: ' + e.message); }
+const kept = await db.query(`select (select count(*) from public.profiles where first_name = 'Keep')::int as p, (select name_en from public.categories where id = 'books') as c`);
+if (kept.rows[0].p === 1 && kept.rows[0].c === 'Edited by Admin') pass('running again kept profiles and Admin edits'); else fail('running again changed data');
+
+// Every table has the rules switched on.
+const noRls = await db.query(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity`);
+if (!noRls.rows.length) pass('row level security is on for every table'); else fail('no RLS on: ' + noRls.rows.map((r) => r.relname).join(', '));
+// Every function has a fixed search_path.
+const noPath = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) x where x like 'search_path=%')`);
+if (!noPath.rows.length) pass('every server function has a fixed search_path'); else fail('no search_path: ' + noPath.rows.map((r) => r.proname).join(', '));
+// Logged-out visitors (anon) have no table rights at all.
+const anonGrants = await db.query(`select table_name, privilege_type from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public'`);
+if (!anonGrants.rows.length) pass('logged-out visitors have no access to any table'); else fail('anon grants: ' + JSON.stringify(anonGrants.rows));
+const anonExec = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')`);
+if (!anonExec.rows.length) pass('logged-out visitors can call no server function'); else fail('anon can call: ' + anonExec.rows.map((r) => r.proname).join(', '));
+const internal = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
+  and p.proname in ('notify_user', 'end_hold', 'admin_log', 'handle_new_user', 'posts_after', 'messages_after', 'setting_int') and has_function_privilege('authenticated', p.oid, 'execute')`);
+if (!internal.rows.length) pass('internal helpers cannot be called from the app'); else fail('app can call: ' + internal.rows.map((r) => r.proname).join(', '));
+// The sold price is not in any table other users can read.
+const priceCols = await db.query(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'price' and table_name not in ('posts', 'sale_prices')`);
+if (!priceCols.rows.length) pass('sold prices live only in sale_prices'); else fail('price also in ' + priceCols.rows.map((r) => r.table_name).join(', '));
+
+// The security check (it always ends with an error on purpose, which undoes everything).
+const check = fs.readFileSync(path.join(root, 'supabase', 'tests', 'security_check.sql'), 'utf8');
+try {
+  await db.exec(check);
+  fail('security check did not finish');
+} catch (e) {
+  if (/ALL \d+ SECURITY CHECKS PASSED/.test(e.message)) pass('security check: ' + e.message.split('.')[0]);
+  else fail('security check: ' + e.message);
+}
+const left = await db.query(`select count(*)::int as n from auth.users where email like 'test-%@example.invalid'`);
+if (left.rows[0].n === 0) pass('the security check left nothing behind'); else fail('security check left test users');
+
+// Server spelling rules = app spelling rules.
+const samples = ['دراجةٌ هوائية', 'أريكة إضافية آمنة', 'مستشفى', 'Sofa, 3-SEAT!', 'جوال ١٢٨ جيجا', 'كَنَبَة'];
+const { norm } = await (async () => {
+  const dir = process.argv[3];
+  if (!dir) return { norm: null };
+  // The compiled app code needs a few phone-only modules; plain stand-ins are enough for the spelling rules.
+  const Module = createRequire(import.meta.url)('module');
+  const orig = Module._load;
+  Module._load = function (r, ...rest) {
+    if (r === '@react-native-async-storage/async-storage') return { __esModule: true, default: { getItem: async () => null, setItem: async () => {} } };
+    if (r === 'react') return { useSyncExternalStore: () => null, useEffect: () => {}, useState: (v) => [v, () => {}] };
+    if (r === 'react-native') return { Platform: { OS: 'web' } };
+    return orig.call(this, r, ...rest);
+  };
+  globalThis.__VM_DATA_MODE = 'demo';
+  const m = createRequire(path.join(dir, 'x.js'))(path.join(dir, 'data', 'market.js'));
+  return { norm: m.norm };
+})();
+if (norm) {
+  for (const s of samples) {
+    const r = await db.query('select public.norm_text($1) as n', [s]);
+    if (r.rows[0].n === norm(s)) pass(`spelling rules match: ${s} → ${r.rows[0].n}`); else fail(`spelling differs for ${s}: server "${r.rows[0].n}" app "${norm(s)}"`);
+  }
+}
+
+console.log(fails ? `\n${fails} database checks failed.` : '\nAll database checks passed.');
+process.exit(fails ? 1 : 0);
