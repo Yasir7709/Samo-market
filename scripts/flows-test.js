@@ -1,123 +1,169 @@
-// Runs the end-to-end flows against the data layer (compiled to plain JS).
-// Usage: npx tsc src/data/repo.ts --outDir <dir> --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule
+// End-to-end flows (a–j) against the data layer, compiled to plain JS.
+// Usage: npx tsc src/data/repo.ts src/core/translate.ts --outDir <dir> --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react
 //        node scripts/flows-test.js <dir>
 const Module = require('module');
 const path = require('path');
 const orig = Module._load;
 Module._load = function (req, ...rest) {
   if (req === '@react-native-async-storage/async-storage') return { default: { getItem: async () => null, setItem: async () => {} } };
-  if (req === 'react') return { useSyncExternalStore: () => null };
+  if (req === 'react') return { useSyncExternalStore: () => null, useEffect: () => {}, useState: (v) => [v, () => {}] };
+  if (req === 'react-native') return { Platform: { OS: 'web' } };
   return orig.call(this, req, ...rest);
 };
-const { repo, storeWeek, feeTotals, balanceOf, dueInfo } = require(path.join(process.argv[2], 'data', 'repo.js'));
+const dir = process.argv[2];
+const R = require(path.join(dir, 'data', 'repo.js'));
+const core = require(path.join(dir, 'data', 'core.js'));
+const people = require(path.join(dir, 'data', 'people.js'));
+const { translateText } = require(path.join(dir, 'core', 'translate.js'));
+const { repo, balanceOf, quote, freeTimes, storeAccepting, isOpenNow, storeStats, feeTotals } = R;
+const { dayKey } = require(path.join(dir, 'i18n.js'));
 let fails = 0;
 const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if (!cond) fails++; };
 const D = 86400000;
-const sale = (id) => repo.get().sales.find((s) => s.id === id);
-const bal = (u) => balanceOf(repo.get(), u);
-const post = (title, price) => repo.postItem('u_seller', { title, price, condition: 'good', description: 'x', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] });
+const db = () => repo.get();
+const bal = (u) => balanceOf(db(), u);
+const nextWeekday = (wd, from = 1) => { for (let i = from; i < 15; i++) { const t = Date.now() + i * D; if (new Date(t).getDay() === wd) return dayKey(t); } };
+const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + i * D; if (!bad.includes(new Date(t).getDay())) return dayKey(t); } };
 
-// Flow 1: post -> buyer messages and holds (cash) -> seller closes post -> picks buyer -> sold -> 3% fee on balance -> buyer confirms.
-repo.reset();
-ok(bal('u_seller') === 4.5, 'Sample Seller starts with SAR 4.50 balance (microwave fee)');
-const id = post('Test lamp', 320);
-const chat = repo.openChat(id, 'u_buyer');
-repo.sendMessage(chat, 'u_buyer', 'Is it still available?');
-ok(repo.placeHold(id, 'u_buyer'), 'buyer holds the item (pay cash when they meet)');
-ok(!repo.placeHold(id, 'u_buyer2'), 'nobody else can hold it');
-const it = repo.get().items.find((x) => x.id === id);
-ok(it.hold && Math.round((it.hold.until - Date.now()) / 60000) === 120, 'hold lasts 2 hours');
-const s1 = repo.recordSale(id, 'u_buyer', 320);
-ok(sale(s1).fee === 9.6 && sale(s1).buyerStatus === 'pending', `sold for SAR 320, 3% fee SAR ${sale(s1).fee}, buyer asked to confirm`);
-ok(repo.get().items.find((x) => x.id === id).status === 'sold', 'post is marked sold');
-ok(bal('u_seller') === 14.1 && dueInfo(repo.get(), 'u_seller').mustPay, 'balance SAR 14.10 is over SAR 10, so the app asks to pay');
-ok(repo.get().notices.some((n) => n.userId === 'u_buyer' && n.link?.screen === 'confirmSale'), 'buyer gets "Did you buy this for SAR 320?"');
-repo.buyerConfirm(s1);
-ok(sale(s1).buyerStatus === 'confirmed', 'buyer says Yes');
-repo.payBalance('u_seller', 'mada');
-ok(bal('u_seller') === 0 && !repo.get().dueSince.u_seller, 'seller pays the balance with mada; nothing owed');
+(async () => {
+  // ---------- a) sell an item → owe SAR 3 → book a SAR 30 haircut → pay SAR 33 → balance 0 ----------
+  repo.reset();
+  ok(bal('u_user1') === 3 && bal('u_user2') === -30, 'demo: User 1 owes SAR 3, User 2 has SAR 30 credit');
+  const item = repo.postItem('u_new', { title: 'Lamp', price: 100, condition: 'good', category: 'home', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] });
+  ok(!repo.placeHold(item, 'u_new'), 'a user cannot hold (buy) their own item');
+  ok(repo.placeHold(item, 'u_user3'), 'another user holds it (cash)');
+  repo.recordSale(item, 'u_user3', 100);
+  ok(bal('u_new') === 3, 'sold for SAR 100 → owes SAR 3');
+  const day = dayNot([4, 5]);
+  const slot = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
+  const q = quote('u_new', 'st_barber1', [{ productId: 'p_br_cut', name: { en: 'Haircut', ar: 'قص شعر' }, qty: 1, price: 30 }], 'pickup', true);
+  ok(q.total === 30 && q.extraFee === 3 && q.charged === 33, `payment: Haircut SAR 30 + unpaid fee SAR 3 = SAR ${q.charged}`);
+  const b1 = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slot.time, 'sf_ahmed', 'apple', true);
+  const o1 = db().orders.find((o) => o.id === b1);
+  ok(!!b1 && bal('u_new') === 0, 'paid SAR 33 → balance 0');
+  ok(o1.total === 30 && o1.fee === 3, 'the store sees SAR 30; its 10% fee is on SAR 30 only (SAR 3)');
 
-// Editing the price later (7 days): fee difference goes on the balance.
-repo.editSalePrice(s1, 300, 'seller');
-ok(sale(s1).fee === 9 && bal('u_seller') === -0.6, 'lower price after paying: SAR 0.60 credit');
-repo.editSalePrice(s1, 400, 'seller');
-ok(sale(s1).fee === 12 && bal('u_seller') === 2.4, 'higher price: SAR 3 more owed (balance SAR 2.40)');
-ok(sale(s1).history.length === 2, 'every price change is kept for Admin');
-ok(sale(s1).buyerStatus === 'pending', 'the buyer is asked again after the seller changes the price');
-repo.get().sales.find((s) => s.id === s1).at = Date.now() - 8 * D;
-ok(!repo.canEditSale(s1) && !repo.editSalePrice(s1, 350, 'seller'), 'after 7 days the seller can no longer edit');
+  // ---------- b) cancel in time → app balance → SAR 30 credit → use it in the bakery ----------
+  ok(repo.buyerCancel(b1) === 'refund', 'cancelled in time: full refund');
+  const rf1 = db().orders.find((o) => o.id === b1).refundId;
+  const r1 = db().refunds.find((r) => r.id === rf1);
+  ok(r1.amount === 30 && r1.status === 'choose', 'refund is SAR 30 (the earlier SAR 3 fee is not refunded); the customer chooses');
+  ok(db().orders.find((o) => o.id === b1).fee === 0, 'a refunded booking has no 10% fee');
+  repo.chooseRefund(rf1, 'balance');
+  ok(bal('u_new') === -30 && db().refunds.find((r) => r.id === rf1).choiceAt > 0, 'chose app balance → SAR 30 credit, saved with the date');
+  const lines = [{ productId: 'p_b1_cherry', name: { en: 'Cherry cake', ar: 'كيكة الكرز' }, qty: 1, price: 85 }];
+  const q2 = quote('u_new', 'st_bakery1', lines, 'pickup', true);
+  ok(q2.creditUsed === 30 && q2.charged === q2.total - 30, `bakery: app balance used − SAR 30 (pay SAR ${q2.charged})`);
+  const q3 = quote('u_new', 'st_bakery1', lines, 'pickup', false);
+  ok(q3.creditUsed === 0, 'the user can turn off using the balance for one order');
+  repo.placeOrder('st_bakery1', 'u_new', lines, 'pickup', 'apple', true);
+  ok(bal('u_new') === 0, 'credit used up → balance 0');
 
-// Flow 2: "Didn't sell, remove post" with Undo, no fee.
-repo.reset();
-const before = repo.get().ledger.length;
-const snap = repo.removeItem('i_sofa');
-ok(repo.get().items.find((x) => x.id === 'i_sofa').status === 'removed' && repo.get().ledger.length === before, 'post removed with no fee');
-repo.restoreItem('i_sofa', snap);
-ok(repo.get().items.find((x) => x.id === 'i_sofa').status === 'active', 'Undo brings the post back');
+  // ---------- c) cancel in time → card → pending in Admin ----------
+  const slot2 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
+  const b2 = repo.placeBooking('st_barber1', 'u_user3', 'p_br_cut', day, slot2.time, 'sf_ahmed', 'mada', true);
+  repo.buyerCancel(b2);
+  const rf2 = db().orders.find((o) => o.id === b2).refundId;
+  repo.chooseRefund(rf2, 'card');
+  ok(db().refunds.find((r) => r.id === rf2).status === 'card_pending', 'chose card → shows as pending in Admin');
+  ok(db().refunds.some((r) => r.status === 'card_pending' && Date.now() - (r.choiceAt || r.createdAt) > 10 * D), 'Admin warning: a card refund older than 10 days (sample data)');
 
-// Buyer says a different price -> seller accepts / keeps; buyer says they didn't buy.
-const a = repo.recordSale('i_sofa', 'u_buyer2', 450);
-repo.buyerClaim(a, 400);
-ok(sale(a).buyerStatus === 'claimed' && sale(a).fee === 13.5, 'buyer says SAR 400; fee unchanged until the seller answers');
-ok(repo.get().notices.some((n) => n.userId === 'u_seller' && n.link?.screen === 'reviewClaim'), 'seller is asked "The buyer says SAR 400. Is that right?"');
-repo.sellerAcceptClaim(a);
-ok(sale(a).price === 400 && sale(a).fee === 12 && sale(a).buyerStatus === 'confirmed', 'seller accepts: price SAR 400, fee SAR 12');
-const b = repo.recordSale('i_chair', 'u_buyer3', 180);
-repo.buyerClaim(b, 150);
-repo.sellerKeep(b);
-ok(sale(b).price === 180 && sale(b).flagged, 'seller keeps the price: shown to Admin');
-const c = repo.recordSale('i_lamp', 'u_buyer', 60);
-repo.buyerDeny(c);
-ok(sale(c).flagged && sale(c).buyerStatus === 'denied', '"I didn\'t buy this": shown to Admin');
-const e = repo.recordSale('i_fan', null, 45);
-ok(sale(e).buyerStatus === 'none', '"Someone else": no buyer question');
-repo.get().sales.find((s) => s.id === c).buyerStatus = 'pending';
-repo.get().sales.find((s) => s.id === c).at = Date.now() - 4 * D;
-repo.runChecks();
-ok(sale(c).buyerStatus === 'auto', 'no answer in 3 days: the seller\'s price is kept');
+  // ---------- d) no-show gets no refund; late cancel gets no refund ----------
+  const slot3 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_saeed')[0];
+  const b3 = repo.placeBooking('st_barber1', 'u_user2', 'p_br_cut', day, slot3.time, 'sf_saeed', 'apple', false);
+  repo.setOrderStatus(b3, 'noshow');
+  ok(!db().orders.find((o) => o.id === b3).refundId, 'no-show: no refund');
+  const slot4 = freeTimes('st_barber1', 'p_br_beard', day, 'sf_saeed')[0];
+  const b4 = repo.placeBooking('st_barber1', 'u_user2', 'p_br_beard', day, slot4.time, 'sf_saeed', 'apple', false);
+  const o4 = core.state.db.orders.find((o) => o.id === b4);
+  const soon = new Date(Date.now() + 60 * 60000);
+  o4.booking.day = dayKey(soon.getTime());
+  o4.booking.time = `${String(soon.getHours()).padStart(2, '0')}:${String(soon.getMinutes()).padStart(2, '0')}`;
+  ok(repo.buyerCancel(b4) === 'norefund', 'cancelling a booking too late (1 hour before): no refund');
+  ok(!db().orders.find((o) => o.id === b4).refundId, 'late cancel created no refund');
+  const ordered = repo.placeOrder('st_bakery1', 'u_user3', lines, 'pickup', 'apple', false);
+  repo.setOrderStatus(ordered, 'accepted');
+  ok(repo.buyerCancel(ordered) === 'no', 'food being prepared cannot be cancelled (Report a problem instead)');
+  repo.reportProblem(ordered, 'u_user3', 'Cake was not ready');
+  const req = db().refunds.find((r) => r.orderId === ordered);
+  repo.adminApproveRefund('u_admin', req.id, 'Store confirmed');
+  ok(db().refunds.find((r) => r.id === req.id).status === 'choose', 'Admin can approve a refund with a reason');
+  ok(db().adminLog.some((a) => a.action === 'approve_refund'), 'admin action recorded');
 
-// Balance under SAR 10: nothing to pay now.
-repo.reset();
-const u = repo.recordSale('i_chair', 'u_buyer', 100);
-ok(bal('u_seller') === 7.5 && !dueInfo(repo.get(), 'u_seller').mustPay, 'balance SAR 7.50 is under SAR 10: "Nothing to pay now"');
-void u;
+  // ---------- e) add a store → Admin approves → it appears ----------
+  const sid = repo.createStoreDraft('u_new');
+  repo.updateStore(sid, { name: { en: 'Fresh Juice', ar: 'عصير طازج' }, type: 'cafe', licence: { type: 'home', number: 'H-1', expiry: '2027-01-01' }, bank: { name: 'X', iban: 'SA00', sample: true } });
+  ok(repo.createStoreDraft('u_new') === sid, 'one store per account');
+  repo.submitStore(sid);
+  const visible = () => db().stores.filter((s) => s.status === 'approved').some((s) => s.id === sid);
+  ok(!visible(), 'waiting for approval: not visible to customers');
+  repo.adminSetStoreStatus('u_admin', sid, 'approved');
+  ok(visible(), 'Admin approves → it appears');
 
-// Reminders after 3 and 7 days; posting blocked after 14 days unpaid.
-repo.reset();
-repo.recordSale('i_sofa', 'u_buyer', 450);
-repo.demoAgeBalance('u_seller', 15);
-const rem = repo.get().notices.filter((n) => n.userId === 'u_seller' && n.link?.screen === 'balance').length;
-ok(rem === 2, `two polite reminders sent (${rem})`);
-ok(dueInfo(repo.get(), 'u_seller').blocked && post('Blocked post', 100) === null, 'after 14 days unpaid the seller cannot post');
-ok(!!repo.openChat('i_bike', 'u_buyer') && repo.get().items.some((x) => x.sellerId === 'u_seller' && x.status === 'hold'), 'old posts and chats keep working');
-repo.payBalance('u_seller', 'visa');
-ok(!dueInfo(repo.get(), 'u_seller').blocked && post('After paying', 100) !== null, 'after paying, posting works again');
-repo.setSettings({ sellFee: 4, payAt: 20, blockDays: 10 });
-ok(repo.get().settings.sellFee === 4 && repo.get().settings.payAt === 20 && repo.get().settings.blockDays === 10, 'Admin can change the 3%, the SAR 10 limit and the 14 days');
+  // ---------- f) book while the store is closed for the night ----------
+  const s1 = core.state.db.stores.find((x) => x.id === 'st_barber1');
+  const wd = new Date().getDay();
+  const saved = JSON.stringify(s1.week);
+  s1.week[wd] = { closed: true, ranges: [] };
+  ok(!isOpenNow(s1) && storeAccepting(s1), 'closed now, but still accepting bookings');
+  const slot5 = freeTimes('st_barber1', 'p_br_cut', day, 'any')[0];
+  ok(!!repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', day, slot5.time, 'any', 'apple', true), 'booked a future time while the store is closed');
+  const b1s = core.state.db.stores.find((x) => x.id === 'st_bakery1');
+  const savedB = JSON.stringify(b1s.week);
+  b1s.week[wd] = { closed: true, ranges: [] };
+  const oc = repo.placeOrder('st_bakery1', 'u_user2', lines, 'pickup', 'apple', true);
+  ok(!!oc && db().orders.find((o) => o.id === oc).readyDay > dayKey(Date.now()), 'ordered while closed: ready after the next opening');
+  s1.week = JSON.parse(saved);
+  b1s.week = JSON.parse(savedB);
+  repo.setTempClosed('st_bakery1', {});
+  ok(repo.placeOrder('st_bakery1', 'u_user2', lines, 'pickup', 'apple', true) === null, '"Temporarily closed" blocks orders');
+  repo.setTempClosed('st_bakery1', null);
 
-// Flow 3: store order -> accept -> ready -> complete -> 10% in dashboard and admin.
-repo.reset();
-const w0 = storeWeek(repo.get(), 'st_bakery1');
-const f0 = feeTotals(repo.get());
-const oid = repo.placeOrder('st_bakery1', 'u_buyer', [{ productId: 'p_b1_cherry', name: { en: 'Cherry cake', ar: 'كيكة الكرز' }, qty: 1, price: 85 }], 'pickup', 'apple');
-['accepted', 'ready', 'completed'].forEach((st) => repo.setOrderStatus(oid, st));
-const w1 = storeWeek(repo.get(), 'st_bakery1');
-const f1 = feeTotals(repo.get());
-ok(w1.sales - w0.sales === 85 && Math.round((w1.fees - w0.fees) * 100) === 850, `store order: sales +85, fee +${(w1.fees - w0.fees).toFixed(2)} (10%)`);
-ok(Math.round((f1.storeFees - f0.storeFees) * 100) === 850, 'admin 10% total grows by the same SAR 8.50');
+  // ---------- g) block 7:30 PM for one barber → customers can't pick it ----------
+  const gday = dayNot([4, 5]);
+  const before = freeTimes('st_barber1', 'p_br_cut', gday, 'sf_khalid').map((x) => x.time);
+  ok(before.includes('19:30'), '7:30 PM is free for Khalid before blocking');
+  const blk = repo.blockTime('st_barber1', 'sf_khalid', gday, '19:30', 30, { name: 'Phone customer' });
+  const after = freeTimes('st_barber1', 'p_br_cut', gday, 'sf_khalid').map((x) => x.time);
+  ok(!!blk && !after.includes('19:30') && !after.includes('19:15'), 'blocked: 7:30 PM (and overlapping 7:15) gone for customers');
+  ok(db().orders.find((o) => o.id === blk).fee === 0, 'phone booking has no app fee');
+  repo.deleteBlock(blk);
+  ok(freeTimes('st_barber1', 'p_br_cut', gday, 'sf_khalid').some((x) => x.time === '19:30'), 'undo: free again');
 
-// Flow 4: barber booking blocks the slot.
-const day = new Date(Date.now() + D);
-const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
-const bid = repo.placeBooking('st_barber1', 'u_buyer', 'p_br_cut', key, '20:00', 'apple');
-ok(!!bid && !repo.isSlotFree('st_barber1', key, '20:00', 30), 'booked time is no longer free');
-ok(repo.placeBooking('st_barber1', 'u_buyer2', 'p_br_cut', key, '20:00', 'apple') === null, 'no double booking');
+  // ---------- h) a barber's day off can't be picked ----------
+  const thu = nextWeekday(4);
+  ok(freeTimes('st_barber1', 'p_br_cut', thu, 'sf_khalid').length === 0, 'Khalid is off every Thursday: no times');
+  ok(freeTimes('st_barber1', 'p_br_cut', thu, 'any').every((x) => !x.staff.includes('sf_khalid')), '"Any available" never gives Khalid on Thursday');
+  const s1b = db().stores.find((x) => x.id === 'st_barber1');
+  const affected = repo.affectedBookings('st_barber1', 'sf_ahmed', { remove: true });
+  ok(Array.isArray(affected), `removing a barber lists their bookings (${affected.length})`);
+  ok(s1b.staff.length === 3, 'Barber 1 has 3 barbers');
 
-// Sample history matches everywhere.
-repo.reset();
-const ft = feeTotals(repo.get());
-ok(ft.itemFees === 57.75 && ft.paid === 27 && ft.owed === 30.75, `admin: item fees ${ft.itemFees}, paid ${ft.paid}, owed ${ft.owed}`);
-ok(ft.blocked.length === 1 && ft.blocked[0] === 'u_faisal', 'admin: Faisal cannot post (16 days unpaid)');
-ok(repo.get().sales.some((s) => s.buyerId === 'u_buyer' && s.buyerStatus === 'pending'), 'Sample Buyer has a sale waiting to confirm (bookshelf)');
-console.log(fails ? `\n${fails} FAILED` : '\nAll flows passed.');
-process.exit(fails ? 1 : 0);
+  // no double booking
+  const dd = dayNot([4, 5]);
+  const free = freeTimes('st_barber1', 'p_br_cut', dd, 'sf_saeed')[2];
+  const x1 = repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', dd, free.time, 'sf_saeed', 'apple', true);
+  const x2 = repo.placeBooking('st_barber1', 'u_user2', 'p_br_cut', dd, free.time, 'sf_saeed', 'apple', true);
+  ok(!!x1 && x2 === null, 'two bookings never overlap for one barber');
+
+  // ---------- i) translate an Arabic post to English and back ----------
+  const en = await translateText('لابتوب للبيع ماك ١٦ جيجا', 'ar', 'en');
+  ok(en === 'Mac laptop for sale, 16 GB', `Arabic → English: "${en}"`);
+  const back = await translateText(en, 'en', 'ar');
+  ok(back === 'لابتوب للبيع ماك ١٦ جيجا', 'English → Arabic gives the original back');
+  ok(!!repo.cachedTranslation('ar>en|لابتوب للبيع ماك ١٦ جيجا'), 'translation saved so it is not repeated');
+  ok((await translateText('كلمات غير معروفة تمامًا هنا', 'ar', 'en')) === null, 'unknown text: no translation → the original is shown (never empty)');
+
+  // ---------- money totals match everywhere ----------
+  const ft = feeTotals(db());
+  const sum = db().stores.reduce((a, s) => a + storeStats(db(), s.id, 3650).fees, 0);
+  ok(Math.abs(ft.storeFees - sum) < 0.01, `Admin 10% total (${ft.storeFees}) = sum of store dashboards (${Math.round(sum * 100) / 100})`);
+
+  // ---------- old saved data moves without crashing ----------
+  const migrated = people.migrateFromV4({ version: 4, items: [{ id: 'i_old_1', sellerId: 'u_seller', title: { en: 'Old post', ar: 'Old post' }, price: 50, status: 'active', photos: [] }] });
+  ok(migrated.items.some((x) => x.id === 'i_old_1' && x.sellerId === 'u_user1'), 'a v4 post moves to the new structure (seller → User 1)');
+  ok(people.migrateFromV4({ items: 'garbage' }).items.length > 0, 'broken old data does not crash (fresh sample data)');
+
+  console.log(fails ? `\n${fails} FAILED` : '\nAll flows passed.');
+  process.exit(fails ? 1 : 0);
+})();

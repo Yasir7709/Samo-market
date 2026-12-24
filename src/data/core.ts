@@ -1,0 +1,230 @@
+/**
+ * Shared state and rules for the data layer: saving, time, store hours, staff availability, balance and prices.
+ * Screens use repo.ts (which re-exports this and db.ts).
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { dayKey, round2 } from '../i18n';
+import { makeSeed } from './seed';
+import type { DayHours, DB, Item, L10n, Lang, Notice, OrderLine, Range, Refund, RefundReason, Staff, Store, StoreOrder, Text } from './types';
+
+export const KEY = 'village-market-db';
+export const OLD_KEY = 'samorai-market-db';
+export const MIN = 60000;
+export const DAY = 24 * 3600 * 1000;
+
+/** The one in-memory copy of the data. */
+export const state: { db: DB; loaded: boolean } = { db: makeSeed(), loaded: false };
+const listeners = new Set<() => void>();
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+export type RepoHooks = { holdPlaced?: (item: Item) => void; holdCleared?: (itemId: string) => void };
+export const hooks: RepoHooks = {};
+
+export function emit() {
+  listeners.forEach((l) => l());
+}
+export function subscribe(l: () => void) {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
+export function scheduleSave() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    AsyncStorage.setItem(KEY, JSON.stringify(state.db)).catch(() => {});
+  }, 250);
+}
+export function update(fn: (d: DB) => void) {
+  const next: DB = JSON.parse(JSON.stringify(state.db));
+  fn(next);
+  state.db = next;
+  scheduleSave();
+  emit();
+}
+
+let idn = 0;
+export const uid = (p: string) => `${p}_${Date.now().toString(36)}${(++idn).toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
+export const fee = (amount: number, rate: number) => round2((amount * rate) / 100);
+export const isArabic = (s: string) => /[؀-ۿ]/.test(s);
+export const textOf = (s: string): Text => (isArabic(s) ? { orig: 'ar', ar: s } : { orig: 'en', en: s });
+export const itemName = (x: Item, lang: Lang) => x.title[lang] ?? x.title.en ?? x.title.ar ?? '';
+export const findStore = (d: DB, id: string) => d.stores.find((x) => x.id === id);
+
+export function notify(d: DB, userId: string, text: L10n, link?: Notice['link']) {
+  d.notices.push({ id: uid('n'), userId, text, at: Date.now(), link });
+  if (d.notices.length > 300) d.notices = d.notices.slice(-300);
+}
+export function notifyAdmins(d: DB, text: L10n, link: Notice['link'] = { screen: 'adminHome' }) {
+  d.users.filter((u) => u.admin).forEach((a) => notify(d, a.id, text, link));
+}
+export function logAdmin(d: DB, adminId: string, action: string, detail: string) {
+  d.adminLog.unshift({ id: uid('al'), at: Date.now(), adminId, action, detail });
+}
+
+// ---------- time ----------
+export const toMin = (t: string) => {
+  const [h, m] = t.split(':').map(Number);
+  return h * 60 + m;
+};
+export const hhmm = (min: number) => `${Math.floor(min / 60).toString().padStart(2, '0')}:${(min % 60).toString().padStart(2, '0')}`;
+export const dateOf = (key: string) => {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
+export const startMs = (day: string, time: string) => dateOf(day).getTime() + toMin(time) * MIN;
+
+export function storeDay(s: Store, day: string): DayHours {
+  if (s.holidays.includes(day)) return { closed: true, ranges: [] };
+  const src = s.ramadanOn && s.ramadan ? s.ramadan : s.week;
+  return src[dateOf(day).getDay()] ?? { closed: true, ranges: [] };
+}
+/** Customers can order or book unless the store is temporarily closed, suspended or not approved. Closed for the night is fine. */
+export function storeAccepting(s: Store) {
+  if (s.status !== 'approved') return false;
+  if (s.tempClosed && (!s.tempClosed.until || dayKey(Date.now()) < s.tempClosed.until)) return false;
+  return true;
+}
+export function isOpenNow(s: Store, now = Date.now()) {
+  const h = storeDay(s, dayKey(now));
+  const m = new Date(now).getHours() * 60 + new Date(now).getMinutes();
+  return storeAccepting(s) && !h.closed && h.ranges.some((r) => m >= r.from && m < r.to);
+}
+export function nextOpening(s: Store, from = Date.now()): number | null {
+  for (let i = 0; i < 14; i++) {
+    const day = dayKey(from + i * DAY);
+    const h = storeDay(s, day);
+    if (h.closed) continue;
+    for (const r of h.ranges) {
+      if (dateOf(day).getTime() + r.to * MIN > from) return Math.max(dateOf(day).getTime() + r.from * MIN, from);
+    }
+  }
+  return null;
+}
+
+// ---------- staff availability ----------
+function staffDay(s: Store, st: Staff, day: string): Range[] {
+  if (st.removed || st.paused) return [];
+  const wd = dateOf(day).getDay();
+  if (st.daysOff.includes(wd) || st.holidays.includes(day)) return [];
+  const storeH = storeDay(s, day);
+  if (storeH.closed) return [];
+  const own = st.hours?.[wd];
+  let out: Range[] = (own ? (own.closed ? [] : own.ranges) : storeH.ranges).map((r) => ({ ...r }));
+  for (const b of st.breaks) out = out.flatMap((r) => (b.to <= r.from || b.from >= r.to ? [r] : [{ from: r.from, to: b.from }, { from: b.to, to: r.to }].filter((x) => x.to > x.from)));
+  return out;
+}
+export const staffCanDo = (st: Staff, serviceId: string) => !st.serviceIds.length || st.serviceIds.includes(serviceId);
+function busyFor(d: DB, storeId: string, staffId: string, day: string, ignoreId?: string): Range[] {
+  return d.orders
+    .filter((o) => o.storeId === storeId && o.booking && o.booking.staffId === staffId && o.booking.day === day && o.id !== ignoreId && o.status !== 'cancelled')
+    .map((o) => ({ from: toMin(o.booking!.time), to: toMin(o.booking!.time) + o.booking!.minutes }));
+}
+/** Is this barber free for the whole service? (own hours, breaks, days off, store hours, bookings and blocks). Two bookings never overlap. */
+export function staffFree(d: DB, s: Store, st: Staff, day: string, startMin: number, minutes: number, ignoreId?: string) {
+  const end = startMin + minutes;
+  if (!staffDay(s, st, day).some((r) => startMin >= r.from && end <= r.to)) return false;
+  return !busyFor(d, s.id, st.id, day, ignoreId).some((b) => startMin < b.to && b.from < end);
+}
+export function freeTimes(storeId: string, serviceId: string, day: string, staffId: string | 'any', step = 15): { time: string; staff: string[] }[] {
+  const d = state.db;
+  const s = findStore(d, storeId);
+  const p = s?.products.find((x) => x.id === serviceId);
+  if (!s || !p) return [];
+  const minutes = p.minutes ?? 30;
+  const team = s.staff.filter((st) => !st.removed && !st.paused && staffCanDo(st, serviceId) && (staffId === 'any' || st.id === staffId));
+  const now = new Date();
+  const nowMin = day === dayKey(Date.now()) ? now.getHours() * 60 + now.getMinutes() + 10 : -1;
+  const out: { time: string; staff: string[] }[] = [];
+  for (let m = 0; m + minutes <= 24 * 60; m += step) {
+    if (m <= nowMin) continue;
+    const free = team.filter((st) => staffFree(d, s, st, day, m, minutes)).map((st) => st.id);
+    if (free.length) out.push({ time: hhmm(m), staff: free });
+  }
+  return out;
+}
+export const staffWorksOn = (s: Store, st: Staff, day: string) => staffDay(s, st, day).length > 0;
+
+// ---------- one balance per user ----------
+export function balanceOf(d: DB, userId: string) {
+  return round2(d.ledger.filter((l) => l.userId === userId).reduce((a, l) => a + l.amount, 0));
+}
+export function updateDue(d: DB, userId: string) {
+  if (balanceOf(d, userId) >= d.settings.payAt) {
+    if (!d.dueSince[userId]) {
+      d.dueSince[userId] = Date.now();
+      d.reminded[userId] = [];
+    }
+  } else {
+    delete d.dueSince[userId];
+    delete d.reminded[userId];
+  }
+}
+export function dueInfo(d: DB, userId: string) {
+  const balance = balanceOf(d, userId);
+  const since = d.dueSince[userId];
+  const mustPay = balance >= d.settings.payAt;
+  return { balance, mustPay, days: since ? Math.floor((Date.now() - since) / DAY) : 0, blocked: mustPay && !!since && Date.now() - since >= d.settings.blockDays * DAY };
+}
+export function unpaidFeeNote(d: DB, userId: string): L10n {
+  const last = d.ledger.filter((l) => l.userId === userId && l.kind === 'fee' && l.saleId).sort((a, b) => b.at - a.at)[0];
+  const s = last && d.sales.find((x) => x.id === last.saleId);
+  const it = s && d.items.find((x) => x.id === s.itemId);
+  if (!it) return { en: 'Unpaid app fee', ar: 'رسوم تطبيق غير مدفوعة' };
+  return { en: `Unpaid fee: ${itemName(it, 'en').toLowerCase()} sale`, ar: `رسوم غير مدفوعة: بيع ${itemName(it, 'ar')}` };
+}
+
+// ---------- prices ----------
+export type Quote = {
+  subtotal: number; discount: number; deliveryFee: number; total: number; extraFee: number; extraFeeNote?: L10n;
+  creditAvailable: number; creditUsed: number; charged: number; offerTitle?: L10n;
+};
+/** What the customer pays: the store's total + any unpaid fee − app balance used (if wanted). The store sees only `total`. */
+export function quote(userId: string, storeId: string, lines: OrderLine[], delivery: 'pickup' | 'delivery', useCredit: boolean): Quote {
+  const d = state.db;
+  const s = findStore(d, storeId)!;
+  const subtotal = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
+  const offer = s.offers.find((o) => o.active && (!o.until || o.until >= dayKey(Date.now())));
+  const discount = offer ? round2((subtotal * offer.percent) / 100) : 0;
+  const deliveryFee = delivery === 'delivery' ? s.deliveryFee : 0;
+  const total = round2(subtotal - discount + deliveryFee);
+  const bal = balanceOf(d, userId);
+  const extraFee = bal > 0 ? bal : 0;
+  const creditAvailable = bal < 0 ? -bal : 0;
+  const creditUsed = useCredit ? round2(Math.min(creditAvailable, total + extraFee)) : 0;
+  return { subtotal, discount, deliveryFee, total, extraFee, extraFeeNote: extraFee ? unpaidFeeNote(d, userId) : undefined, creditAvailable, creditUsed, charged: round2(total + extraFee - creditUsed), offerTitle: offer?.title };
+}
+export function freeCancelUntil(o: StoreOrder, s: Store): number | null {
+  return o.booking ? startMs(o.booking.day, o.booking.time) - s.cancelHours * 3600 * 1000 : null;
+}
+export function settlePayment(d: DB, o: StoreOrder) {
+  if (o.extraFee > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: Date.now(), kind: 'payment', amount: -o.extraFee, orderId: o.id, payMethod: o.payMethod, note: o.extraFeeNote });
+  if (o.creditUsed > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: Date.now(), kind: 'credit_used', amount: o.creditUsed, orderId: o.id });
+  updateDue(d, o.buyerId);
+}
+/** Full refund of the store part only (never an earlier unpaid fee). The customer chooses where it goes; the store's 10% becomes 0. */
+export function createRefund(d: DB, o: StoreOrder, reason: RefundReason) {
+  if (o.refundId || o.total <= 0) return;
+  const r: Refund = { id: uid('rf'), orderId: o.id, userId: o.buyerId, storeId: o.storeId, amount: o.total, reason, status: 'choose', createdAt: Date.now() };
+  d.refunds.unshift(r);
+  o.refundId = r.id;
+  o.fee = 0;
+  notify(d, o.buyerId, { en: `Refund of SAR ${o.total}: choose app balance (instant) or your card.`, ar: `استرداد ${o.total} ريال: اختر رصيد التطبيق (فوري) أو بطاقتك.` }, { screen: 'refund', params: { refundId: r.id } });
+}
+export function releaseExpiredHolds() {
+  const now = Date.now();
+  const expired = state.db.items.filter((x) => x.status === 'hold' && x.hold && x.hold.until <= now);
+  if (!expired.length) return;
+  update((d) => {
+    d.items.forEach((x) => {
+      if (x.status === 'hold' && x.hold && x.hold.until <= now) {
+        notify(d, x.hold.buyerId, { en: `Your hold on ${itemName(x, 'en')} ended.`, ar: `انتهى حجزك على ${itemName(x, 'ar')}.` }, { screen: 'item', params: { itemId: x.id } });
+        notify(d, x.sellerId, { en: `The hold on ${itemName(x, 'en')} ended. It is back on sale.`, ar: `انتهى الحجز على ${itemName(x, 'ar')}. عاد للبيع.` }, { screen: 'myPost', params: { itemId: x.id } });
+        x.status = 'active';
+        x.hold = undefined;
+        x.lastHoldEndedAt = now;
+      }
+    });
+  });
+  expired.forEach((x) => hooks.holdCleared?.(x.id));
+}

@@ -42,7 +42,7 @@ const SCENES: Record<string, Scene> = {
         <Circle cx={144} cy={126} r={28} stroke="#2B3A44" strokeWidth={5} fill="none" />
         <Circle cx={56} cy={126} r={3} fill="#2B3A44" />
         <Circle cx={144} cy={126} r={3} fill="#2B3A44" />
-        <Path d="M56 126 L94 126 L128 88 L80 88 Z M94 126 L76 78 M128 88 L144 126 M126 80 L130 68" stroke="#D9472B" strokeWidth={5} strokeLinejoin="round" strokeLinecap="round" fill="none" />
+        <Path d="M56 126 L94 126 L128 88 L80 88 Z M94 126 L76 78 M128 88 L144 126 M126 80 L130 68" stroke="#6E7F45" strokeWidth={5} strokeLinejoin="round" strokeLinecap="round" fill="none" />
         <Line x1={68} y1={76} x2={88} y2={76} stroke="#2B3A44" strokeWidth={6} strokeLinecap="round" />
         <Path d="M120 66 L136 66 L142 72" stroke="#2B3A44" strokeWidth={5} strokeLinecap="round" fill="none" />
         <Circle cx={94} cy={126} r={7} fill="#2B3A44" />
@@ -105,7 +105,7 @@ const SCENES: Record<string, Scene> = {
         <Rect x={66} y={96} width={24} height={8} rx={2} fill="#8E89A6" />
         <Rect x={74} y={88} width={8} height={24} rx={2} fill="#8E89A6" />
         <Circle cx={128} cy={92} r={5} fill="#E9B95C" />
-        <Circle cx={138} cy={102} r={5} fill="#D9472B" />
+        <Circle cx={138} cy={102} r={5} fill="#6E7F45" />
         <Circle cx={118} cy={102} r={5} fill="#5FA08A" />
         <Circle cx={128} cy={112} r={5} fill="#6B8FD6" />
         <Circle cx={92} cy={122} r={8} fill="#4A4658" />
@@ -226,7 +226,7 @@ const SCENES: Record<string, Scene> = {
         <Rect x={60} y={28} width={80} height={36} fill="#EFE3CF" />
         <Rect x={60} y={70} width={80} height={36} fill="#EFE3CF" />
         <Rect x={60} y={112} width={80} height={40} fill="#EFE3CF" />
-        <Rect x={64} y={36} width={8} height={28} fill="#C8341E" />
+        <Rect x={64} y={36} width={8} height={28} fill="#8A4B2A" />
         <Rect x={74} y={40} width={10} height={24} fill="#2E6B6B" />
         <Rect x={86} y={34} width={7} height={30} fill="#E9B95C" />
         <Rect x={98} y={38} width={9} height={26} fill="#33363D" transform="rotate(12 102 51)" />
@@ -234,7 +234,7 @@ const SCENES: Record<string, Scene> = {
         <Rect x={77} y={82} width={8} height={24} fill="#D98E3E" />
         <Rect x={112} y={84} width={20} height={22} rx={3} fill="#C9674A" />
         <Rect x={68} y={122} width={11} height={30} fill="#6B8FD6" />
-        <Rect x={81} y={126} width={8} height={26} fill="#C8341E" />
+        <Rect x={81} y={126} width={8} height={26} fill="#8A4B2A" />
         <Rect x={92} y={120} width={10} height={32} fill="#2E6B6B" />
       </G>
     ),
@@ -250,7 +250,7 @@ const SCENES: Record<string, Scene> = {
         <Circle cx={100} cy={107} r={28} fill="#1C1C1F" />
         <Circle cx={100} cy={107} r={19} fill="#3E5A73" />
         <Circle cx={94} cy={101} r={5} fill="#9CC3D5" />
-        <Rect x={130} y={64} width={14} height={8} rx={2} fill="#C8341E" />
+        <Rect x={130} y={64} width={14} height={8} rx={2} fill="#8A4B2A" />
       </G>
     ),
   },
@@ -273,8 +273,8 @@ const SCENES: Record<string, Scene> = {
       <G>
         {shadow(100, 156, 50)}
         <Path d="M56 112 V96 A44 44 0 0 1 144 96 V112" stroke="#2F2C3A" strokeWidth={9} fill="none" strokeLinecap="round" />
-        <Rect x={44} y={100} width={26} height={44} rx={10} fill="#C8341E" />
-        <Rect x={130} y={100} width={26} height={44} rx={10} fill="#C8341E" />
+        <Rect x={44} y={100} width={26} height={44} rx={10} fill="#8A4B2A" />
+        <Rect x={130} y={100} width={26} height={44} rx={10} fill="#8A4B2A" />
         <Rect x={64} y={106} width={10} height={32} rx={4} fill="#2F2C3A" />
         <Rect x={126} y={106} width={10} height={32} rx={4} fill="#2F2C3A" />
       </G>
@@ -435,7 +435,7 @@ const SCENES: Record<string, Scene> = {
     draw: () => (
       <G>
         <Ellipse cx={100} cy={150} rx={40} ry={7} fill="#000" opacity={0.1} />
-        <Rect x={108} y={20} width={6} height={60} rx={3} fill="#C8341E" transform="rotate(12 111 50)" />
+        <Rect x={108} y={20} width={6} height={60} rx={3} fill="#8A4B2A" transform="rotate(12 111 50)" />
         <Path d="M70 48 H130 L122 150 H78 Z" fill="#FFFFFF" opacity={0.7} />
         <Path d="M73 76 H127 L122 150 H78 Z" fill="#8A5A3B" />
         <Rect x={82} y={80} width={16} height={16} rx={3} fill="#E9F3F5" transform="rotate(-10 90 88)" />
@@ -592,11 +592,11 @@ export function hasArt(name: string) {
   return !!SCENES[name];
 }
 
-export function Art({ name, width, height }: { name: string; width: number | string; height: number | string }) {
+export function Art({ name, width, height, meet }: { name: string; width: number | string; height: number | string; meet?: boolean }) {
   const s = SCENES[name] || SCENES.sofa;
   const fy = s.floorY ?? 150;
   return (
-    <Svg width={width as any} height={height as any} viewBox="0 0 200 200" preserveAspectRatio="xMidYMid slice">
+    <Svg width={width as any} height={height as any} viewBox="0 0 200 200" preserveAspectRatio={meet ? "xMidYMid meet" : "xMidYMid slice"}>
       <Rect x={-200} y={-200} width={600} height={600} fill={s.wall} />
       <Rect x={-200} y={fy} width={600} height={400} fill={s.floor} />
       {s.draw()}

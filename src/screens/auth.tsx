@@ -1,12 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
+import { firstTab } from '../core/Shell';
 import { repo } from '../data/repo';
-import { DEMO_IDS } from '../data/seed';
+import { DEMO_ACCOUNTS } from '../data/seed';
 import type { AreaId, Lang, Role } from '../data/types';
 import { AREAS, normalizeDigits } from '../i18n';
+import { REFUND_RULES, TERMS } from '../strings';
 import { C, PAD } from '../theme';
-import { Btn, Choice, Field, Gap, Header, Logo, Notice, Pic, Radio, Screen, T } from '../ui/kit';
+import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Radio, Screen, SwitchRow, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
 
 function PhotoStrip({ pics }: { pics: string[] }) {
@@ -33,11 +35,44 @@ export function LangRow() {
     <View style={{ flexDirection: L.row, justifyContent: 'center', gap: 24, paddingVertical: 14 }}>
       {opts.map((o) => (
         <Pressable key={o.id} onPress={() => app.setSession({ lang: o.id })} hitSlop={10}>
-          <T size={16} w={app.session.lang === o.id ? 'b' : 'r'} color={app.session.lang === o.id ? C.red : C.ink}>
+          <T size={16} w={app.session.lang === o.id ? 'b' : 'r'} color={app.session.lang === o.id ? C.primary : C.ink}>
             {o.name}
           </T>
         </Pressable>
       ))}
+    </View>
+  );
+}
+
+/** Signs in to a demo account; owners and Admin open in their mode. */
+export function useDemoLogin() {
+  const app = useApp();
+  return (id: string, mode?: Role) => {
+    const u = repo.user(id)!;
+    const role: Role = mode ?? (u.admin ? 'admin' : 'user');
+    app.setSession({ userId: id, role, area: u.area, seen: repo.get().notices.map((n) => n.id) });
+    app.resetTo(firstTab(role, app.session.tablet));
+  };
+}
+
+export function DemoAccounts() {
+  const app = useApp();
+  const L = useL();
+  const login = useDemoLogin();
+  if (!app.session.demo) return null;
+  return (
+    <View>
+      <T size={16} w="b">
+        {L.t('demoAccounts')}
+      </T>
+      <T size={13} color={C.sub}>
+        {L.t('demoAccountsHint')}
+      </T>
+      <View style={{ gap: 8, marginTop: 10 }}>
+        {DEMO_ACCOUNTS.map((a) => (
+          <Choice key={a.id} title={L.tr(a.label)} selected={app.session.userId === a.id} onPress={() => login(a.id, a.mode)} style={{ minHeight: 48, paddingVertical: 8 }} />
+        ))}
+      </View>
     </View>
   );
 }
@@ -49,19 +84,12 @@ export function Welcome(_: ScreenProps) {
   const L = useL();
   const [phone, setPhone] = useState('');
   const digits = normalizeDigits(phone).replace(/\D/g, '');
-  const ok = digits.length >= 9;
-  const demoLogin = (role: Role) => {
-    const id = DEMO_IDS[role];
-    const u = repo.user(id)!;
-    app.setSession({ userId: id, role, area: u.area, seen: repo.get().notices.map((n) => n.id) });
-    app.resetTo(firstTabOf(role));
-  };
   return (
     <Screen
       pad={false}
       footer={
         <View>
-          <Btn title={L.t('continue')} disabled={!ok} onPress={() => app.push('otp', { phone: `+966 ${digits.slice(-9)}` })} />
+          <Btn title={L.t('continue')} disabled={digits.length < 9} onPress={() => app.push('otp', { phone: `+966 ${digits.slice(-9)}` })} />
           <LangRow />
         </View>
       }
@@ -80,28 +108,11 @@ export function Welcome(_: ScreenProps) {
         <T size={13} color={C.sub} style={{ marginTop: 6 }}>
           {L.t('phoneHint')}
         </T>
-        {app.session.demo ? (
-          <View style={{ marginTop: 26 }}>
-            <T size={16} w="b">
-              {L.t('demoAccounts')}
-            </T>
-            <T size={13} color={C.sub}>
-              {L.t('demoAccountsHint')}
-            </T>
-            <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-              {(['buyer', 'seller', 'store', 'admin'] as Role[]).map((r) => (
-                <Btn key={r} small v="outline" title={L.t(r)} onPress={() => demoLogin(r)} style={{ minWidth: 90 }} />
-              ))}
-            </View>
-          </View>
-        ) : null}
+        <Gap h={24} />
+        <DemoAccounts />
       </View>
     </Screen>
   );
-}
-
-export function firstTabOf(role: Role) {
-  return role === 'buyer' ? 'home' : role === 'seller' ? 'posts' : role === 'store' ? 'dashboard' : 'overview';
 }
 
 export function Otp({ params }: ScreenProps) {
@@ -110,18 +121,20 @@ export function Otp({ params }: ScreenProps) {
   const [code, setCode] = useState('');
   const ref = useRef<TextInput>(null);
   const verify = () => {
-    if (code !== '123456') {
-      app.toast(L.t('codeWrong'));
-      return;
+    if (code !== '123456') return app.toast(L.t('codeWrong'));
+    if (params.purpose === 'changePhone') {
+      repo.updateProfile(app.session.userId!, { phone: params.phone });
+      app.toast(L.t('profileSaved'));
+      return app.pop();
     }
     const existing = repo.findUserByPhone(params.phone);
     if (existing) {
-      app.setSession({ userId: existing.id, role: existing.role, area: existing.area, seen: repo.get().notices.map((n) => n.id) });
-      app.resetTo(firstTabOf(existing.role));
-      return;
+      const role: Role = existing.admin ? 'admin' : 'user';
+      app.setSession({ userId: existing.id, role, area: existing.area, seen: repo.get().notices.map((n) => n.id) });
+      return app.resetTo(firstTab(role));
     }
     app.setSession({ pendingPhone: params.phone });
-    app.push('role');
+    app.push('signup');
   };
   return (
     <Screen header={<Header title="" />} footer={<Btn title={L.t('verify')} disabled={code.length !== 6} onPress={verify} />}>
@@ -129,96 +142,78 @@ export function Otp({ params }: ScreenProps) {
         {L.t('codeTitle')}
       </T>
       <T size={16} color={C.sub} style={{ marginTop: 6 }}>
-        {L.t('codeSub')} <T ltr size={16} w="s">{'\u200E' + params.phone + '\u200E'}</T>
+        {L.t('codeSub')} <T ltr size={16} w="s">{'‎' + params.phone + '‎'}</T>
       </T>
       <Gap h={24} />
       <Pressable onPress={() => ref.current?.focus()} style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}>
         {Array.from({ length: 6 }).map((_, i) => (
-          <View key={i} style={{ width: 46, height: 56, borderRadius: 10, backgroundColor: C.card, borderWidth: i === code.length ? 1.5 : 1, borderColor: i === code.length ? C.red : C.border, alignItems: 'center', justifyContent: 'center' }}>
+          <View key={i} style={{ width: 46, height: 56, borderRadius: 10, backgroundColor: C.card, borderWidth: i === code.length ? 1.5 : 1, borderColor: i === code.length ? C.primary : C.border, alignItems: 'center', justifyContent: 'center' }}>
             <T size={24} w="b" center>
               {code[i] ?? ''}
             </T>
           </View>
         ))}
       </Pressable>
-      <TextInput
-        ref={ref}
-        value={code}
-        onChangeText={(s) => setCode(normalizeDigits(s).replace(/\D/g, '').slice(0, 6))}
-        keyboardType="number-pad"
-        autoFocus
-        maxLength={6}
-        textContentType="oneTimeCode"
-        style={{ position: 'absolute', opacity: 0, height: 1, width: 1 }}
-      />
+      <TextInput ref={ref} value={code} onChangeText={(s) => setCode(normalizeDigits(s).replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoFocus maxLength={6} textContentType="oneTimeCode" style={{ position: 'absolute', opacity: 0, height: 1, width: 1 }} />
       <Gap h={20} />
       {app.session.demo ? <Notice text={L.t('codeDemo')} /> : null}
     </Screen>
   );
 }
 
-export function RolePick(_: ScreenProps) {
+/** After the code: name, area and the terms (with the refund rules). Everyone starts as a user; "Add my store" is in Me. */
+export function Signup(_: ScreenProps) {
   const app = useApp();
   const L = useL();
-  const [role, setRole] = useState<Role>('buyer');
-  const opts: { id: Role; sub: 'buyerSub' | 'sellerSub' | 'storeSub' }[] = [
-    { id: 'buyer', sub: 'buyerSub' },
-    { id: 'seller', sub: 'sellerSub' },
-    { id: 'store', sub: 'storeSub' },
-  ];
+  const [name, setName] = useState('');
+  const [area, setArea] = useState<AreaId>(app.session.area);
+  const [agree, setAgree] = useState(false);
+  const finish = () => {
+    const id = repo.createUser(app.session.pendingPhone ?? '+966 500000000', area, name.trim());
+    app.setSession({ userId: id, role: 'user', area, pendingPhone: undefined, seen: repo.get().notices.map((n) => n.id) });
+    app.resetTo('home');
+  };
   return (
-    <Screen
-      pad={false}
-      footer={
-        <View>
-          <Btn title={L.t('continue')} onPress={() => { app.setSession({ role }); app.push('area'); }} />
-          <LangRow />
-        </View>
-      }
-    >
-      <PhotoStrip pics={STRIP} />
-      <View style={{ paddingHorizontal: PAD, paddingTop: 24 }}>
-        <Logo />
-        <T size={26} w="b" style={{ marginTop: 18 }}>
-          {L.t('roleTitle')}
-        </T>
-        <T size={16} color={C.sub} style={{ marginTop: 4 }}>
-          {L.t('roleSub')}
-        </T>
-        <View style={{ gap: 12, marginTop: 22 }}>
-          {opts.map((o) => (
-            <Choice key={o.id} title={L.t(o.id)} sub={L.t(o.sub)} selected={role === o.id} check={false} onPress={() => setRole(o.id)} right={<Radio on={role === o.id} />} style={{ minHeight: 84 }} />
-          ))}
-        </View>
+    <Screen header={<Header title="" />} footer={<Btn title={L.t('continue')} disabled={!agree || !name.trim()} onPress={finish} />}>
+      <T size={28} w="b">
+        {L.t('areaTitle')}
+      </T>
+      <Field style={{ marginTop: 18 }} label={L.t('yourName')} value={name} onChangeText={setName} maxLength={40} />
+      <T size={15} w="s" style={{ marginTop: 18, marginBottom: 8 }}>
+        {L.t('myArea')}
+      </T>
+      <View style={{ gap: 10 }}>
+        {AREAS.map((a) => (
+          <Choice key={a.id} title={L.tr(a.name)} selected={a.id === area} onPress={() => setArea(a.id)} />
+        ))}
+      </View>
+      <View style={{ marginTop: 18 }}>
+        <SwitchRow title={L.t('acceptTerms')} on={agree} onChange={setAgree} />
+        <LinkBtn title={L.t('readTerms')} color={C.primary} onPress={() => app.push('terms')} />
       </View>
     </Screen>
   );
 }
 
-export function Area(_: ScreenProps) {
-  const app = useApp();
+export function Terms(_: ScreenProps) {
   const L = useL();
-  const [area, setArea] = useState<AreaId>(app.session.area);
-  const finish = () => {
-    const phone = app.session.pendingPhone ?? '+966 500000000';
-    const role = app.session.role;
-    const id = repo.createUser(phone, area, role);
-    app.setSession({ userId: id, area, pendingPhone: undefined, seen: repo.get().notices.map((n) => n.id) });
-    app.resetTo(firstTabOf(role));
-  };
   return (
-    <Screen header={<Header title="" />} footer={<Btn title={L.t('continue')} onPress={finish} />}>
-      <T size={28} w="b">
-        {L.t('areaTitle')}
+    <Screen header={<Header title={L.t('termsTitle')} />}>
+      {TERMS.map((x, i) => (
+        <T key={i} size={15} style={{ marginBottom: 10 }} lh={24}>
+          {`${i + 1}. ${L.tr(x)}`}
+        </T>
+      ))}
+      <T size={17} w="b" style={{ marginTop: 10, marginBottom: 8 }}>
+        {L.t('refundsLbl')}
       </T>
-      <T size={16} color={C.sub} style={{ marginTop: 4 }}>
-        {L.t('areaSub')}
-      </T>
-      <View style={{ gap: 10, marginTop: 22 }}>
-        {AREAS.map((a) => (
-          <Choice key={a.id} title={L.tr(a.name)} selected={a.id === area} onPress={() => setArea(a.id)} />
-        ))}
-      </View>
+      {REFUND_RULES.map((x, i) => (
+        <T key={i} size={15} style={{ marginBottom: 10 }} lh={24}>
+          {`• ${L.tr(x)}`}
+        </T>
+      ))}
     </Screen>
   );
 }
+
+export const _r = Radio;

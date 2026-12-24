@@ -52,7 +52,7 @@ export default function App() {
       {preview ? (
         <WebPreview />
       ) : Platform.OS === 'web' ? (
-        <View style={{ flex: 1, alignItems: forcedW ? 'flex-start' : 'center', backgroundColor: '#E9E3D8' }}>
+        <View style={{ flex: 1, alignItems: forcedW ? 'flex-start' : 'center', backgroundColor: '#E6E4D6' }}>
           <View style={{ flex: 1, width: webW }}>
             <PhoneApp instanceId="phone" width={webW} />
           </View>

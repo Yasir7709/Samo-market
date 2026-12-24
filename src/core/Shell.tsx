@@ -1,0 +1,418 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { repo, useDB } from '../data/repo';
+import type { Role } from '../data/types';
+import { PAY_NAMES, tr } from '../i18n';
+import { SCREENS, tabsFor } from '../screens/registry';
+import { C, PAD } from '../theme';
+import { Icon } from '../ui/Icon';
+import { Btn, Mark, T } from '../ui/kit';
+import { PhotoViewer } from '../ui/PhotoViewer';
+import { AppCtx, Ctx, makeL, PayRequest, Route, Session, ToastOpts } from './ctx';
+import { playChime } from './sound';
+
+let keyN = 0;
+const rk = () => `r${++keyN}`;
+const DEFAULT: Session = { userId: null, role: 'user', lang: 'en', area: 'rsi', demo: true, sound: true, seen: [] };
+
+function webQuery(): URLSearchParams | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const q = new URLSearchParams(window.location.search);
+  return q.has('screen') || q.has('as') || q.has('lang') ? q : null;
+}
+export function firstTab(role: Role, tablet?: boolean) {
+  return role === 'store' ? (tablet ? 'storeOrders' : 'storeToday') : role === 'admin' ? 'adminHome' : 'home';
+}
+
+/** Keeps the screen on in store mode (tablets on the counter). */
+function useKeepAwake(on: boolean) {
+  useEffect(() => {
+    if (!on || Platform.OS === 'web') return;
+    let mod: any = null;
+    try {
+      mod = require('expo-keep-awake');
+      mod.activateKeepAwakeAsync?.('store').catch?.(() => {});
+    } catch {
+      mod = null;
+    }
+    return () => {
+      try {
+        mod?.deactivateKeepAwake?.('store');
+      } catch {
+        // ignore
+      }
+    };
+  }, [on]);
+}
+function useOnline() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const up = () => setOnline(true), down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    setOnline(navigator.onLine !== false);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
+  return online;
+}
+
+export function PhoneApp({ instanceId, preset, width, height = 844 }: { instanceId: string; preset?: string; width: number; height?: number }) {
+  const [session, setS] = useState<Session | null>(null);
+  const [stack, setStack] = useState<Route[]>([]);
+  const [tab, setTab] = useState('home');
+  const [toasts, setToasts] = useState<{ id: string; text: string; link?: any; action?: ToastOpts['action']; ms?: number }[]>([]);
+  const [payReq, setPayReq] = useState<(PayRequest & { resolve: (ok: boolean) => void }) | null>(null);
+  const [viewer, setViewer] = useState<{ pics: string[]; index: number } | null>(null);
+  const db = useDB();
+  const insets = useSafeAreaInsets();
+  const skey = `village-session-${instanceId}`;
+  const wide = width >= 700;
+
+  useEffect(() => {
+    (async () => {
+      let s: Session = { ...DEFAULT };
+      try {
+        const raw = await AsyncStorage.getItem(skey);
+        if (raw) s = { ...DEFAULT, ...JSON.parse(raw) };
+      } catch {
+        // first run
+      }
+      if (!['user', 'store', 'admin'].includes(s.role)) s.role = 'user';
+      if (!s.userId && preset) {
+        const u = repo.user(preset);
+        s = { ...s, userId: preset, role: u?.admin ? 'admin' : u?.storeId ? 'store' : 'user', seen: repo.get().notices.map((n) => n.id) };
+      }
+      if (s.userId && !repo.user(s.userId)) s.userId = null;
+      const q = webQuery();
+      if (q && instanceId === 'phone') {
+        if (q.get('lang') === 'ar' || q.get('lang') === 'en') s.lang = q.get('lang') as any;
+        const as = q.get('as');
+        if (as === 'none') s = { ...s, userId: null };
+        if (as && repo.user(as)) s = { ...s, userId: as, role: (q.get('mode') as Role) || (repo.user(as)?.admin ? 'admin' : 'user'), seen: repo.get().notices.map((n) => n.id) };
+        if (q.get('tablet') === '1') s.tablet = true;
+      }
+      setS(s);
+      setTab(q?.get('tab') ?? firstTab(s.role, s.tablet));
+      const routes: Route[] = s.userId ? [{ key: rk(), name: 'main' }] : [{ key: rk(), name: 'welcome' }];
+      const scr = q && instanceId === 'phone' ? q.get('screen') : null;
+      if (scr && SCREENS[scr]) {
+        const params: Record<string, any> = {};
+        q!.forEach((v, k) => {
+          if (!['single', 'as', 'lang', 'screen', 'tab', 'mode', 'w', 'tablet'].includes(k)) params[k] = v;
+        });
+        routes.push({ key: rk(), name: scr, params });
+      }
+      setStack(routes);
+    })();
+  }, []);
+
+  const setSession = useCallback((p: Partial<Session>) => {
+    setS((old) => {
+      const n = { ...(old ?? DEFAULT), ...p };
+      AsyncStorage.setItem(skey, JSON.stringify(n)).catch(() => {});
+      return n;
+    });
+  }, [skey]);
+  const push = useCallback((name: string, params?: Record<string, any>) => setStack((s) => [...s, { key: rk(), name, params }]), []);
+  const replace = useCallback((name: string, params?: Record<string, any>) => setStack((s) => [...s.slice(0, -1), { key: rk(), name, params }]), []);
+  const pop = useCallback(() => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)), []);
+  const resetTo = useCallback((t?: string, then?: { name: string; params?: Record<string, any> }) => {
+    if (t) setTab(t);
+    setStack(() => {
+      const base: Route[] = [{ key: rk(), name: 'main' }];
+      if (then) base.push({ key: rk(), name: then.name, params: then.params });
+      return base;
+    });
+  }, []);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (viewer) {
+        setViewer(null);
+        return true;
+      }
+      if (payReq) return true;
+      if (stack.length > 1) {
+        pop();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [stack.length, payReq, pop, viewer]);
+
+  // Alerts: below the header, 3 seconds (Undo 5), never the same twice.
+  const shown = useRef<Map<string, number>>(new Map());
+  const toast = useCallback((text: string, opts?: ToastOpts) => {
+    const now = Date.now();
+    const last = shown.current.get(text);
+    if (last && now - last < 10000) return;
+    shown.current.set(text, now);
+    setToasts((q) => (q.some((x) => x.text === text) ? q : [...q, { id: rk(), text, link: opts?.link, action: opts?.action, ms: opts?.ms }]));
+  }, []);
+  useEffect(() => {
+    if (!toasts.length) return;
+    const h = setTimeout(() => setToasts((q) => q.slice(1)), toasts[0].ms ?? 3000);
+    return () => clearTimeout(h);
+  }, [toasts[0]?.id]);
+  useEffect(() => {
+    if (!session?.userId) return;
+    const fresh = db.notices.filter((n) => n.userId === session.userId && !session.seen.includes(n.id) && Date.now() - n.at < 15 * 60 * 1000);
+    if (!fresh.length) return;
+    const L = makeL(session.lang);
+    fresh.forEach((n) => toast(L.tr(n.text), { link: n.link }));
+    if (session.sound) playChime();
+    setSession({ seen: [...session.seen, ...fresh.map((n) => n.id)].slice(-400) });
+  }, [db.notices, session?.userId]);
+  useEffect(() => {
+    const h = setInterval(() => {
+      repo.releaseExpiredHolds();
+      repo.runChecks();
+    }, 1000);
+    return () => clearInterval(h);
+  }, []);
+
+  // Store mode: keep the screen on, and ring until new orders are accepted.
+  const me = session?.userId ? db.users.find((u) => u.id === session.userId) : undefined;
+  const myStore = me?.storeId ? db.stores.find((s) => s.id === me.storeId) : undefined;
+  const storeMode = session?.role === 'store' && !!myStore;
+  useKeepAwake(storeMode);
+  const newOrders = storeMode ? db.orders.filter((o) => o.storeId === myStore!.id && o.status === 'new' && o.kind !== 'block').length : 0;
+  useEffect(() => {
+    if (!storeMode || !newOrders || !myStore?.sounds || !session?.sound) return;
+    playChime(true);
+    const h = setInterval(() => playChime(true), 4000);
+    return () => clearInterval(h);
+  }, [storeMode, newOrders > 0, myStore?.sounds, session?.sound]);
+  const online = useOnline();
+
+  // Phones stay in portrait; tablets can turn.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    try {
+      const SO = require('expo-screen-orientation');
+      if (Math.min(width, height) < 600) SO.lockAsync(SO.OrientationLock.PORTRAIT_UP).catch(() => {});
+      else SO.unlockAsync().catch(() => {});
+    } catch {
+      // optional
+    }
+  }, [width, height]);
+
+  const pay = useCallback((r: PayRequest) => new Promise<boolean>((resolve) => setPayReq({ ...r, resolve })), []);
+  const viewPhotos = useCallback((pics: string[], index = 0) => {
+    if (pics.length) setViewer({ pics, index });
+  }, []);
+  const openLink = useCallback((link?: { screen: string; params?: Record<string, string> }) => {
+    if (!link || !session) return;
+    const tabs = tabsFor(session.role, myStore).map((t) => t.id);
+    if (tabs.includes(link.screen)) return resetTo(link.screen);
+    if (link.screen === 'storeHome') return resetTo(firstTab('store'));
+    if (SCREENS[link.screen]) push(link.screen, link.params);
+  }, [session?.role, myStore?.id, push, resetTo]);
+
+  const ctx: AppCtx | null = useMemo(() => (session ? {
+    instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide,
+  } : null), [session, stack, tab, width, instanceId, wide]);
+
+  if (!ctx || !session) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
+  const L = makeL(session.lang);
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden' }}>
+        {stack.map((r, i) => {
+          const Comp = r.name === 'main' ? MainTabs : SCREENS[r.name];
+          if (!Comp) return null;
+          return (
+            <View key={r.key} style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, i !== stack.length - 1 && { display: 'none' }]}>
+              <Comp params={r.params ?? {}} route={r} />
+            </View>
+          );
+        })}
+        {storeMode && (!online || !myStore!.sounds || !session.sound || newOrders > 0) ? (
+          <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 72, alignItems: 'center', zIndex: 80 }}>
+            <View style={{ backgroundColor: !online ? C.brown : newOrders ? C.primary : C.notice, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8, maxWidth: '92%' }}>
+              <T size={13} w="s" color={!online || newOrders ? C.white : C.ink} center>
+                {!online ? L.t('offlineWarn') : newOrders && myStore!.sounds && session.sound ? L.t('newOrderRinging') : L.t('soundOffWarn')}
+              </T>
+            </View>
+          </View>
+        ) : null}
+        {toasts.length ? (
+          <Pressable
+            onPress={() => {
+              const tt = toasts[0];
+              setToasts((q) => q.slice(1));
+              if (tt.link) openLink(tt.link);
+            }}
+            style={{ position: 'absolute', left: PAD - 4, right: PAD - 4, top: insets.top + 60, zIndex: 90, backgroundColor: C.money, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, flexDirection: L.row, alignItems: 'center', gap: 10, elevation: 6 }}
+          >
+            <Icon name="bell" size={18} color={C.white} />
+            <View style={{ flex: 1 }}>
+              <T size={14} w="m" color={C.white}>
+                {toasts[0].text}
+              </T>
+            </View>
+            {toasts[0].action ? (
+              <Pressable
+                hitSlop={8}
+                onPress={() => {
+                  const a = toasts[0].action!;
+                  setToasts((q) => q.slice(1));
+                  a.onPress();
+                }}
+                style={{ backgroundColor: C.white, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 }}
+              >
+                <T size={14} w="b" color={C.ink} center>
+                  {toasts[0].action.label}
+                </T>
+              </Pressable>
+            ) : null}
+          </Pressable>
+        ) : null}
+        {payReq ? <TestPaySheet req={payReq} onDone={(ok) => { payReq.resolve(ok); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}
+        {viewer ? <PhotoViewer pics={viewer.pics} start={viewer.index} onClose={() => setViewer(null)} width={width} height={height} /> : null}
+      </View>
+    </Ctx.Provider>
+  );
+}
+
+function useAppSafe() {
+  const c = React.useContext(Ctx);
+  if (!c) throw new Error('ctx');
+  return c;
+}
+
+function MainTabs() {
+  const app = useAppSafe();
+  const L = makeL(app.session.lang);
+  const insets = useSafeAreaInsets();
+  const db = useDB();
+  const me = db.users.find((u) => u.id === app.session.userId);
+  const store = me?.storeId ? db.stores.find((s) => s.id === me.storeId) : undefined;
+  const tabs = tabsFor(app.session.role, store);
+  const cur = tabs.find((t) => t.id === app.tab) ?? tabs[0];
+  const Comp = SCREENS[cur.id];
+  const unread = db.chats.filter((c) => (c.buyerId === app.session.userId || c.sellerId === app.session.userId) && c.messages.length && c.messages[c.messages.length - 1].from !== app.session.userId && (c.readBy[app.session.userId!] ?? 0) < c.messages[c.messages.length - 1].at).length;
+  const newOrders = store ? db.orders.filter((o) => o.storeId === store.id && o.status === 'new' && o.kind !== 'block').length : 0;
+  const badge = (id: string) => (id === 'chats' && unread) || (id === 'storeOrders' && newOrders);
+
+  // Store tablets: side menu on the left (right in Arabic), page beside it.
+  if (app.wide && app.session.role === 'store') {
+    return (
+      <View style={{ flex: 1, flexDirection: L.row, paddingTop: insets.top }}>
+        <View style={{ width: 210, backgroundColor: C.money, paddingVertical: 16, paddingHorizontal: 10, gap: 4 }}>
+          <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8, paddingHorizontal: 8, marginBottom: 16 }}>
+            <Mark size={34} />
+            <View style={{ flex: 1 }}>
+              <T size={15} w="b" color={C.white}>
+                {L.tr(store?.name)}
+              </T>
+            </View>
+          </View>
+          <ScrollView>
+            {tabs.map((t) => {
+              const on = t.id === cur.id;
+              return (
+                <Pressable key={t.id} onPress={() => app.setTab(t.id)} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 12, borderRadius: 10, backgroundColor: on ? C.primary : 'transparent' }}>
+                  <Icon name={t.icon} size={24} color={C.white} />
+                  <View style={{ flex: 1 }}>
+                    <T size={16} w={on ? 'b' : 'm'} color={C.white}>
+                      {L.tr(t.title)}
+                    </T>
+                  </View>
+                  {badge(t.id) ? <View style={{ minWidth: 24, height: 24, borderRadius: 12, backgroundColor: C.notice, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}><T size={13} w="b" center>{String(newOrders)}</T></View> : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+        <View style={{ flex: 1 }}>{Comp ? <Comp params={{}} /> : null}</View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>{Comp ? <Comp params={{}} /> : null}</View>
+      <View style={{ flexDirection: L.row, backgroundColor: C.bg, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 8), paddingTop: 8, paddingHorizontal: 6 }}>
+        {tabs.map((t) => {
+          if (t.plus) {
+            return (
+              <View key={t.id} style={{ flex: 1, alignItems: 'center' }}>
+                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => app.push(t.plus!)} style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="plus" size={26} color={C.white} stroke={2.4} />
+                </Pressable>
+              </View>
+            );
+          }
+          const on = t.id === cur.id;
+          return (
+            <Pressable key={t.id} onPress={() => app.setTab(t.id)} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
+              <View>
+                <Icon name={t.icon} size={23} color={on ? C.primary : C.sub} />
+                {badge(t.id) ? <View style={{ position: 'absolute', top: -2, right: -6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.brown }} /> : null}
+              </View>
+              <T size={12} w={on ? 'b' : 'r'} color={on ? C.primary : C.sub} center lh={16}>
+                {L.tr(t.title)}
+              </T>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+function TestPaySheet({ req, onDone }: { req: PayRequest; onDone: (ok: boolean) => void }) {
+  const app = useAppSafe();
+  const L = makeL(app.session.lang);
+  const insets = useSafeAreaInsets();
+  const [busy, setBusy] = useState<null | boolean>(null);
+  const finish = (ok: boolean) => {
+    setBusy(ok);
+    setTimeout(() => onDone(ok), 650);
+  };
+  return (
+    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 100 }}>
+      <View style={{ flex: 1, backgroundColor: C.overlay }} />
+      <View style={{ backgroundColor: C.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: PAD, paddingBottom: Math.max(insets.bottom, 16) + 8 }}>
+        <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <T size={18} w="b">
+              {tr(PAY_NAMES[req.method], L.lang)}
+            </T>
+          </View>
+          <View style={{ backgroundColor: C.brown, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 2 }}>
+            <T size={13} w="b" color={C.white} center>
+              {L.t('test')}
+            </T>
+          </View>
+        </View>
+        <View style={{ height: 1, backgroundColor: C.border, marginVertical: 16 }} />
+        <T size={14} color={C.sub}>
+          {L.t('payTo')}
+        </T>
+        <T size={15} style={{ marginTop: 2 }}>
+          {req.label}
+        </T>
+        <T size={34} w="b" style={{ marginTop: 10 }} lh={46}>
+          {L.m(req.amount)}
+        </T>
+        <View style={{ backgroundColor: C.notice, borderRadius: 10, padding: 12, marginTop: 12 }}>
+          <T size={14}>{L.t('testSheetNote')}</T>
+        </View>
+        <View style={{ flexDirection: L.row, gap: 12, marginTop: 18 }}>
+          <Btn flex v="outline" title={L.t('fail')} onPress={() => finish(false)} busy={busy === false} disabled={busy === true} />
+          <Btn flex title={L.t('success')} onPress={() => finish(true)} busy={busy === true} disabled={busy === false} />
+        </View>
+      </View>
+    </View>
+  );
+}

@@ -33,14 +33,23 @@ async function keep(uri: string): Promise<string> {
     const dir = `${FS.documentDirectory}photos/`;
     await FS.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
     const to = `${dir}${Date.now()}-${Math.floor(Math.random() * 1e6)}.jpg`;
-    await FS.copyAsync({ from: uri, to });
+    // Make photos smaller before saving so the app stays fast (max 1280 px wide, JPEG 70%).
+    let src = uri;
+    try {
+      const IM = await import('expo-image-manipulator');
+      const r = await IM.manipulateAsync(uri, [{ resize: { width: 1280 } }], { compress: 0.7, format: IM.SaveFormat.JPEG });
+      src = r.uri;
+    } catch {
+      src = uri;
+    }
+    await FS.copyAsync({ from: src, to });
     return to;
   } catch {
     return uri;
   }
 }
 
-export function PhotoSheet({ visible, onClose, onPicked, store }: { visible: boolean; onClose: () => void; onPicked: (pics: string[]) => void; store?: boolean }) {
+export function PhotoSheet({ visible, onClose, onPicked, store, max = 6 }: { visible: boolean; onClose: () => void; onPicked: (pics: string[]) => void; store?: boolean; max?: number }) {
   const L = useL();
   const app = useApp();
   const [samples, setSamples] = useState(false);
@@ -60,7 +69,7 @@ export function PhotoSheet({ visible, onClose, onPicked, store }: { visible: boo
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) return app.toast(L.t('permPhotos'));
-      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, allowsMultipleSelection: !store, selectionLimit: store ? 1 : 6 });
+      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, allowsMultipleSelection: max > 1, selectionLimit: max });
       if (!r.canceled) onPicked(await Promise.all(r.assets.map((a) => keep(a.uri))));
     } catch {
       app.toast(L.t('permPhotos'));

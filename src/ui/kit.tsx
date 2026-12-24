@@ -4,12 +4,12 @@ import {
   TextStyle, View, ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
 import { Art } from '../art/Art';
 import { useApp, useL } from '../core/ctx';
 import { BTN_H, C, F, PAD, R } from '../theme';
 import { Icon, IconName } from './Icon';
-import strokes from './sealStrokes.json';
+import logo from './logo.json';
 
 // ---------- text ----------
 type W = 'r' | 'm' | 's' | 'b';
@@ -62,13 +62,31 @@ export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
 }
 
 // ---------- seal / logo ----------
-export function Seal({ size = 30 }: { size?: number }) {
+/** The Village Marketplace mark (shop awning + olive leaf), drawn from src/ui/logo.json. */
+export function Mark({ size = 30, tile = true }: { size?: number; tile?: boolean }) {
+  const col = logo.colors as Record<string, string>;
+  const leaf = (sh: any) => {
+    const [bx, by] = sh.base, [tx, ty] = sh.tip;
+    const dx = tx - bx, dy = ty - by, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
+    const l: string[] = [], r: string[] = [];
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16, w = (sh.width / 2) * Math.sin(Math.PI * t) * (t < 0.5 ? 1 : 1 - (t - 0.5) * 0.35);
+      l.push(`${bx + dx * t + nx * w},${by + dy * t + ny * w}`);
+      r.unshift(`${bx + dx * t - nx * w},${by + dy * t - ny * w}`);
+    }
+    return l.concat(r).join(' ');
+  };
   return (
-    <View style={{ width: size, height: size, borderRadius: size * 0.18, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center' }}>
-      <Svg width={size * 0.78} height={size * 0.78} viewBox="0 0 100 100">
-        {strokes.lines.map((l, i) => (
-          <Path key={i} d={l.map((p, j) => `${j ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' ')} stroke="#FFFFFF" strokeWidth={strokes.width + 1.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-        ))}
+    <View style={{ width: size, height: size, borderRadius: size * 0.22, backgroundColor: tile ? '#EDF0E2' : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+      <Svg width={size * 0.86} height={size * 0.86} viewBox="0 -6 100 100">
+        {logo.shapes.map((sh: any, i: number) => {
+          const fill = col[sh.c] === col.bg && tile ? '#EDF0E2' : col[sh.c];
+          if (sh.t === 'rect') return <Rect key={i} x={sh.x} y={sh.y} width={sh.w} height={sh.h} rx={sh.r} fill={fill} />;
+          if (sh.t === 'circle') return <Circle key={i} cx={sh.cx} cy={sh.cy} r={sh.r} fill={fill} />;
+          if (sh.t === 'line') return <Path key={i} d={sh.pts.map((p: number[], j: number) => (j ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ')} stroke={fill} strokeWidth={sh.w} strokeLinecap="round" fill="none" />;
+          if (sh.t === 'leaf') return <Polygon key={i} points={leaf(sh)} fill={fill} />;
+          return null;
+        })}
       </Svg>
     </View>
   );
@@ -78,33 +96,33 @@ export function Logo({ size = 30 }: { size?: number }) {
   const L = useL();
   return (
     <Row gap={8}>
-      <Seal size={size} />
-      <T size={Math.round(size * 0.78)} w="b">{L.t('appName')}</T>
+      <Mark size={size} />
+      <T size={Math.round(size * 0.7)} w="b" color={C.ink}>{L.t('appName')}</T>
     </Row>
   );
 }
 
 // ---------- pictures ----------
-export function Pic({ pic, w, h, radius = 0, style }: { pic?: string; w: number | `${number}%`; h: number | `${number}%`; radius?: number; style?: StyleProp<ViewStyle> }) {
+export function Pic({ pic, w, h, radius = 0, style, contain }: { pic?: string; w: number | `${number}%`; h: number | `${number}%`; radius?: number; style?: StyleProp<ViewStyle>; contain?: boolean }) {
   const box: ViewStyle = { width: w, height: h, borderRadius: radius, overflow: 'hidden', backgroundColor: C.tab };
   if (!pic) return <View style={[box, style]} />;
   if (pic.startsWith('art:')) {
     return (
       <View style={[box, style]}>
-        <Art name={pic.slice(4)} width="100%" height="100%" />
+        <Art name={pic.slice(4)} width="100%" height="100%" meet={contain} />
       </View>
     );
   }
   return (
     <View style={[box, style]}>
-      <Image source={{ uri: pic }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+      <Image source={{ uri: pic }} style={{ width: '100%', height: '100%' }} resizeMode={contain ? 'contain' : 'cover'} />
     </View>
   );
 }
 
 export function Label({ text, dark = true, style }: { text: string; dark?: boolean; style?: StyleProp<ViewStyle> }) {
   return (
-    <View style={[{ backgroundColor: dark ? 'rgba(26,26,26,0.88)' : C.card, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 3 }, style]}>
+    <View style={[{ backgroundColor: dark ? C.label : C.card, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 3 }, style]}>
       <T size={12} w="s" color={dark ? C.white : C.ink} center>
         {text}
       </T>
@@ -113,15 +131,15 @@ export function Label({ text, dark = true, style }: { text: string; dark?: boole
 }
 
 // ---------- buttons ----------
-type BV = 'ink' | 'red' | 'outline' | 'ghost' | 'soft';
+type BV = 'ink' | 'red' | 'outline' | 'ghost' | 'soft' | 'danger';
 export function Btn({
   title, onPress, v = 'ink', disabled, style, small, icon, busy, flex,
 }: {
   title: string; onPress?: () => void; v?: BV; disabled?: boolean; style?: StyleProp<ViewStyle>; small?: boolean; icon?: IconName; busy?: boolean; flex?: boolean;
 }) {
   const L = useL();
-  const bg = v === 'ink' ? C.ink : v === 'red' ? C.red : v === 'soft' ? C.tab : 'transparent';
-  const fg = v === 'ink' || v === 'red' ? C.white : C.ink;
+  const bg = v === 'ink' || v === 'red' ? C.primary : v === 'danger' ? C.brown : v === 'soft' ? C.tab : 'transparent';
+  const fg = v === 'ink' || v === 'red' || v === 'danger' ? C.white : v === 'outline' ? C.primary : C.ink;
   return (
     <Pressable
       accessibilityRole="button"
@@ -129,7 +147,7 @@ export function Btn({
       style={({ pressed }) => [
         {
           height: small ? 40 : BTN_H, borderRadius: R.btn, backgroundColor: bg, alignItems: 'center', justifyContent: 'center',
-          paddingHorizontal: small ? 14 : 16, borderWidth: v === 'outline' ? 1.5 : 0, borderColor: C.ink,
+          paddingHorizontal: small ? 14 : 16, borderWidth: v === 'outline' ? 1.5 : 0, borderColor: C.primary,
           opacity: disabled ? 0.35 : pressed ? 0.85 : 1, flexDirection: L.row, gap: 8,
         },
         flex && { flex: 1 },
@@ -392,7 +410,7 @@ export function Radio({ on }: { on: boolean }) {
       <Icon name="check" size={16} color={C.white} stroke={2.6} />
     </View>
   ) : (
-    <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: '#8C857B' }} />
+    <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: C.dim }} />
   );
 }
 
@@ -403,7 +421,7 @@ export function Chip({ title, selected, onPress, disabled, style, strike, minW }
       style={[
         {
           minHeight: 46, minWidth: minW, paddingHorizontal: 14, borderRadius: R.btn, alignItems: 'center', justifyContent: 'center',
-          backgroundColor: disabled ? '#EFEAE1' : selected ? C.selBg : C.card, borderWidth: selected ? 1.5 : 1, borderColor: selected ? C.red : C.border,
+          backgroundColor: disabled ? C.tab : selected ? C.selBg : C.card, borderWidth: selected ? 1.5 : 1, borderColor: selected ? C.red : C.border,
         },
         style,
       ]}
@@ -458,7 +476,7 @@ export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) =
       accessibilityState={{ checked: on }}
       onPress={() => onChange(!on)}
       hitSlop={8}
-      style={{ width: 54, height: 32, borderRadius: 16, backgroundColor: on ? C.ink : '#8C857B', padding: 3, alignItems: on ? onSide : offSide, justifyContent: 'center' }}
+      style={{ width: 54, height: 32, borderRadius: 16, backgroundColor: on ? C.ink : C.dim, padding: 3, alignItems: on ? onSide : offSide, justifyContent: 'center' }}
     >
       <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: C.white }} />
     </Pressable>
@@ -487,7 +505,7 @@ export function SwitchRow({ title, sub, on, onChange }: { title: string; sub?: s
 export function Stepper({ value, onChange, min = 0, max = 99 }: { value: number; onChange: (n: number) => void; min?: number; max?: number }) {
   const L = useL();
   return (
-    <View style={{ flexDirection: L.row, alignItems: 'center', backgroundColor: C.card, borderRadius: 22, height: 44, paddingHorizontal: 4, borderWidth: 1, borderColor: '#EFE9DF' }}>
+    <View style={{ flexDirection: L.row, alignItems: 'center', backgroundColor: C.card, borderRadius: 22, height: 44, paddingHorizontal: 4, borderWidth: 1, borderColor: C.border }}>
       <Pressable accessibilityLabel="minus" onPress={() => value > min && onChange(value - 1)} hitSlop={6} style={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center', opacity: value > min ? 1 : 0.35 }}>
         <Icon name="minus" size={18} color={C.red} stroke={2.4} />
       </Pressable>
@@ -531,7 +549,7 @@ export function MoneyCard({ label, amount, rows }: { label: string; amount: stri
       <T size={34} w="b" color={C.white} lh={46}>
         {amount}
       </T>
-      <View style={{ height: 1, backgroundColor: '#3A3A3A', marginVertical: 14 }} />
+      <View style={{ height: 1, backgroundColor: '#4A5338', marginVertical: 14 }} />
       {rows.map((r) => (
         <KV key={r.k} k={r.k} v={r.v} color={C.white} />
       ))}

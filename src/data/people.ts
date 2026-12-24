@@ -1,0 +1,352 @@
+/** Data actions for people, used items, chat, holds, cash sales and the balance. */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  DAY, dueInfo, fee, hooks, itemName, KEY, logAdmin, MIN, notify, notifyAdmins, OLD_KEY, releaseExpiredHolds, state, textOf, uid, update, updateDue, emit, scheduleSave, balanceOf,
+} from './core';
+import { DB_VERSION, makeSeed, OLD_IDS } from './seed';
+import type { AreaId, Condition, DB, Item, ItemCategory, PayMethod, Pic } from './types';
+
+export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[] };
+
+/** Moves saved Samorai (v4) data: keeps posts people made; the rest is fresh sample data. Never throws. */
+export function migrateFromV4(old: any): DB {
+  const fresh = makeSeed();
+  try {
+    const known = new Set(fresh.items.map((i) => i.id));
+    for (const x of (old?.items ?? []) as any[]) {
+      if (!x || known.has(x.id) || x.status === 'removed') continue;
+      const sellerId = OLD_IDS[x.sellerId] ?? x.sellerId;
+      if (!fresh.users.some((u) => u.id === sellerId)) continue;
+      fresh.items.unshift({
+        id: String(x.id), sellerId, title: textOf(String(x.title?.en ?? x.title?.ar ?? '')), description: textOf(String(x.description?.en ?? x.description?.ar ?? ' ')),
+        price: Number(x.price) || 0, condition: x.condition ?? 'good', category: 'other', area: x.area ?? 'rsi', leavingSoon: !!x.leavingSoon,
+        photos: Array.isArray(x.photos) ? x.photos : [], status: 'active', createdAt: Number(x.createdAt) || Date.now(), savedBy: [],
+      });
+    }
+  } catch {
+    // keep the fresh sample data
+  }
+  return fresh;
+}
+
+export const peopleRepo = {
+  async load() {
+    if (state.loaded) return;
+    try {
+      const raw = await AsyncStorage.getItem(KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DB;
+        if (parsed && parsed.version === DB_VERSION) state.db = parsed;
+      } else {
+        const old = await AsyncStorage.getItem(OLD_KEY);
+        if (old) state.db = migrateFromV4(JSON.parse(old));
+      }
+    } catch {
+      // keep the seed
+    }
+    state.loaded = true;
+    releaseExpiredHolds();
+    emit();
+  },
+  get: () => state.db,
+  reset() {
+    state.db = makeSeed();
+    scheduleSave();
+    emit();
+  },
+
+  // ---------- users ----------
+  user: (id: string | null | undefined) => state.db.users.find((u) => u.id === id),
+  findUserByPhone: (phone: string) => state.db.users.find((u) => !u.deleted && u.phone.replace(/\D/g, '').endsWith(phone.replace(/\D/g, '').slice(-9))),
+  createUser(phone: string, area: AreaId, name: string): string {
+    const id = uid('u');
+    update((d) => {
+      d.users.push({ id, name: name || `User ${phone.replace(/\D/g, '').slice(-4)}`, phone, area, blocked: [], createdAt: Date.now(), acceptedTermsAt: Date.now() });
+    });
+    return id;
+  },
+  updateProfile(id: string, p: { name?: string; phone?: string; email?: string; area?: AreaId }) {
+    update((d) => {
+      const u = d.users.find((x) => x.id === id);
+      if (u) Object.assign(u, p);
+    });
+  },
+  deleteAccount(id: string) {
+    update((d) => {
+      const u = d.users.find((x) => x.id === id);
+      if (!u) return;
+      u.deleted = true;
+      u.name = 'Deleted user';
+      d.items.forEach((x) => {
+        if (x.sellerId === id && x.status !== 'sold') x.status = 'removed';
+      });
+    });
+  },
+  toggleBlock(userId: string, otherId: string) {
+    update((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      if (u) u.blocked = u.blocked.includes(otherId) ? u.blocked.filter((x) => x !== otherId) : [...u.blocked, otherId];
+    });
+  },
+
+  // ---------- items ----------
+  postItem(sellerId: string, f: ItemForm): string | null {
+    if (dueInfo(state.db, sellerId).blocked) return null;
+    const id = uid('i');
+    update((d) => {
+      d.items.unshift({
+        id, sellerId, title: textOf(f.title), description: textOf(f.description || ' '), price: f.price, condition: f.condition, category: f.category, area: f.area,
+        leavingSoon: f.leavingSoon, leaveBy: f.leavingSoon ? Date.now() + 10 * DAY : undefined, photos: f.photos, status: 'active', createdAt: Date.now(), savedBy: [],
+      });
+    });
+    return id;
+  },
+  editItem(id: string, f: ItemForm) {
+    update((d) => {
+      const it = d.items.find((x) => x.id === id);
+      if (!it) return;
+      if (f.title !== it.title.en && f.title !== it.title.ar) it.title = textOf(f.title);
+      if (f.description !== it.description.en && f.description !== it.description.ar) it.description = textOf(f.description || ' ');
+      Object.assign(it, { price: f.price, condition: f.condition, category: f.category, area: f.area, photos: f.photos });
+      if (f.leavingSoon && !it.leavingSoon) it.leaveBy = Date.now() + 10 * DAY;
+      it.leavingSoon = f.leavingSoon;
+    });
+  },
+  /** A removed post comes back; a sold one is copied as a new post. */
+  repost(itemId: string): string | null {
+    const it = state.db.items.find((x) => x.id === itemId);
+    if (!it || dueInfo(state.db, it.sellerId).blocked) return null;
+    if (it.status === 'removed') {
+      update((d) => {
+        const x = d.items.find((y) => y.id === itemId)!;
+        Object.assign(x, { status: 'active', removedAt: undefined, createdAt: Date.now() });
+      });
+      return itemId;
+    }
+    const id = uid('i');
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId)!;
+      d.items.unshift({ ...JSON.parse(JSON.stringify(x)), id, status: 'active', hold: undefined, saleId: undefined, createdAt: Date.now(), savedBy: [] });
+    });
+    return id;
+  },
+  toggleSave(itemId: string, userId: string): boolean {
+    let saved = false;
+    update((d) => {
+      const it = d.items.find((x) => x.id === itemId);
+      if (!it) return;
+      saved = !it.savedBy.includes(userId);
+      it.savedBy = saved ? [...it.savedBy, userId] : it.savedBy.filter((u) => u !== userId);
+    });
+    return saved;
+  },
+  report(kind: 'item' | 'user' | 'store' | 'order', targetId: string, by: string, reason: string, note?: string) {
+    update((d) => {
+      d.reports.unshift({ id: uid('r'), kind, targetId, by, reason, note, at: Date.now(), status: 'open' });
+      notifyAdmins(d, { en: 'New report to check.', ar: 'بلاغ جديد للمراجعة.' }, { screen: 'adminReports' });
+    });
+  },
+
+  // ---------- chat ----------
+  openChat(itemId: string, buyerId: string): string {
+    const existing = state.db.chats.find((c) => c.itemId === itemId && c.buyerId === buyerId);
+    if (existing) return existing.id;
+    const it = state.db.items.find((x) => x.id === itemId)!;
+    const id = uid('c');
+    update((d) => {
+      d.chats.push({ id, itemId, buyerId, sellerId: it.sellerId, messages: [], readBy: {} });
+    });
+    return id;
+  },
+  sendMessage(chatId: string, from: string, text: string, photo?: Pic) {
+    const clean = text.trim();
+    if (!clean && !photo) return;
+    update((d) => {
+      const c = d.chats.find((x) => x.id === chatId);
+      if (!c) return;
+      c.messages.push({ id: uid('m'), from, text: clean, at: Date.now(), photo });
+      c.readBy[from] = Date.now();
+      const to = from === c.buyerId ? c.sellerId : c.buyerId;
+      if (d.users.find((u) => u.id === to)?.blocked.includes(from)) return;
+      const sender = d.users.find((u) => u.id === from);
+      const short = clean.length > 60 ? clean.slice(0, 57) + '…' : clean || 'Photo';
+      notify(d, to, { en: `${sender?.name ?? ''}: ${short}`, ar: `${sender?.name ?? ''}: ${short}` }, { screen: 'chat', params: { chatId } });
+    });
+  },
+  markRead(chatId: string, userId: string) {
+    const c = state.db.chats.find((x) => x.id === chatId);
+    const last = c?.messages[c.messages.length - 1];
+    if (!c || !last || (c.readBy[userId] ?? 0) >= last.at) return;
+    update((d) => {
+      const cc = d.chats.find((x) => x.id === chatId);
+      if (cc) cc.readBy[userId] = Date.now();
+    });
+  },
+
+  // ---------- holds ----------
+  placeHold(itemId: string, buyerId: string): boolean {
+    const it = state.db.items.find((x) => x.id === itemId);
+    if (!it || it.sellerId === buyerId) return false; // users cannot buy or hold their own items
+    if (it.status === 'hold' && it.hold?.buyerId === buyerId) return true;
+    if (it.status !== 'active') return false;
+    let placed: Item | null = null;
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId)!;
+      const now = Date.now();
+      x.status = 'hold';
+      x.hold = { buyerId, until: now + d.settings.holdMinutes * MIN, startedAt: now };
+      placed = x;
+      const b = d.users.find((u) => u.id === buyerId);
+      notify(d, x.sellerId, { en: `${b?.name} put your ${itemName(x, 'en')} on hold and will pay cash when you meet.`, ar: `حجز ${b?.name} ${itemName(x, 'ar')} وسيدفع نقدًا عند اللقاء.` }, { screen: 'myPost', params: { itemId } });
+      if (!d.chats.find((c) => c.itemId === itemId && c.buyerId === buyerId)) d.chats.push({ id: uid('c'), itemId, buyerId, sellerId: x.sellerId, messages: [], readBy: {} });
+    });
+    const p = placed as Item | null;
+    if (p) hooks.holdPlaced?.(p);
+    return true;
+  },
+  cancelHold(itemId: string, byUserId: string) {
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId);
+      if (!x || x.status !== 'hold' || !x.hold) return;
+      const other = byUserId === x.sellerId ? x.hold.buyerId : x.sellerId;
+      Object.assign(x, { status: 'active', hold: undefined, lastHoldEndedAt: Date.now() });
+      notify(d, other, { en: `The hold on ${itemName(x, 'en')} was cancelled.`, ar: `أُلغي حجز ${itemName(x, 'ar')}.` }, { screen: 'item', params: { itemId } });
+    });
+    hooks.holdCleared?.(itemId);
+  },
+  endHoldNow(itemId: string) {
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId);
+      if (x && x.hold) x.hold.until = Date.now() - 1;
+    });
+    releaseExpiredHolds();
+  },
+  releaseExpiredHolds,
+
+  // ---------- closing a post (cash sales) ----------
+  removeItem(itemId: string): { status: Item['status']; hold?: Item['hold'] } | null {
+    const before = state.db.items.find((x) => x.id === itemId);
+    if (!before) return null;
+    const snap = { status: before.status, hold: before.hold ? { ...before.hold } : undefined };
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId)!;
+      if (x.hold) {
+        notify(d, x.hold.buyerId, { en: `${itemName(x, 'en')} was removed by the seller.`, ar: `حذف البائع ${itemName(x, 'ar')}.` });
+        x.lastHoldEndedAt = Date.now();
+      }
+      Object.assign(x, { status: 'removed', removedAt: Date.now(), hold: undefined });
+    });
+    hooks.holdCleared?.(itemId);
+    return snap;
+  },
+  restoreItem(itemId: string, snap: { status: Item['status']; hold?: Item['hold'] }) {
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId);
+      if (x) Object.assign(x, { status: snap.status, hold: snap.hold, removedAt: undefined });
+    });
+  },
+  recordSale(itemId: string, buyerId: string | null, price: number): string {
+    const id = uid('s');
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId)!;
+      const f = fee(price, d.settings.sellFee);
+      d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: d.settings.sellFee, fee: f, at: Date.now(), history: [], buyerStatus: buyerId ? 'pending' : 'none' });
+      d.ledger.push({ id: uid('l'), userId: x.sellerId, at: Date.now(), kind: 'fee', amount: f, saleId: id });
+      if (x.hold && x.hold.buyerId !== buyerId) notify(d, x.hold.buyerId, { en: `${itemName(x, 'en')} was sold to someone else.`, ar: `بيع ${itemName(x, 'ar')} لشخص آخر.` });
+      if (buyerId) notify(d, buyerId, { en: `Did you buy ${itemName(x, 'en')} for SAR ${price}? Tap to answer.`, ar: `هل اشتريت ${itemName(x, 'ar')} بمبلغ ${price} ريال؟ اضغط للرد.` }, { screen: 'confirmSale', params: { saleId: id } });
+      Object.assign(x, { status: 'sold', hold: undefined, saleId: id });
+      updateDue(d, x.sellerId);
+    });
+    hooks.holdCleared?.(itemId);
+    return id;
+  },
+  canEditSale: (saleId: string) => {
+    const s = state.db.sales.find((x) => x.id === saleId);
+    return !!s && Date.now() - s.at <= state.db.settings.editDays * DAY;
+  },
+  editSalePrice(saleId: string, price: number, by: 'seller' | 'buyer' = 'seller'): boolean {
+    const s0 = state.db.sales.find((x) => x.id === saleId);
+    if (!s0 || !(price > 0) || price === s0.price || (by === 'seller' && !peopleRepo.canEditSale(saleId))) return false;
+    update((d) => {
+      const s = d.sales.find((x) => x.id === saleId)!;
+      const newFee = fee(price, s.feeRate);
+      s.history.push({ at: Date.now(), by, from: s.price, to: price, feeFrom: s.fee, feeTo: newFee });
+      const diff = Math.round((newFee - s.fee) * 100) / 100;
+      if (diff) d.ledger.push({ id: uid('l'), userId: s.sellerId, at: Date.now(), kind: 'change', amount: diff, saleId });
+      s.price = price;
+      s.fee = newFee;
+      if (by === 'seller' && s.buyerId && (s.buyerStatus === 'pending' || s.buyerStatus === 'confirmed')) {
+        s.buyerStatus = 'pending';
+        notify(d, s.buyerId, { en: `The seller changed the price to SAR ${price}. Is that right?`, ar: `غيّر البائع السعر إلى ${price} ريال. هل هذا صحيح؟` }, { screen: 'confirmSale', params: { saleId } });
+      }
+      updateDue(d, s.sellerId);
+    });
+    return true;
+  },
+  buyerConfirm(saleId: string) {
+    update((d) => {
+      const s = d.sales.find((x) => x.id === saleId);
+      if (s) s.buyerStatus = 'confirmed';
+    });
+  },
+  buyerClaim(saleId: string, price: number) {
+    update((d) => {
+      const s = d.sales.find((x) => x.id === saleId);
+      if (!s) return;
+      Object.assign(s, { buyerStatus: 'claimed', buyerClaim: price });
+      notify(d, s.sellerId, { en: `The buyer says SAR ${price}. Is that right?`, ar: `يقول المشتري ${price} ريال. هل هذا صحيح؟` }, { screen: 'reviewClaim', params: { saleId } });
+    });
+  },
+  buyerDeny(saleId: string) {
+    update((d) => {
+      const s = d.sales.find((x) => x.id === saleId);
+      if (!s) return;
+      Object.assign(s, { buyerStatus: 'denied', flagged: true });
+      notifyAdmins(d, { en: 'A buyer says they did not buy an item.', ar: 'مشترٍ يقول إنه لم يشترِ غرضًا.' }, { screen: 'adminReports' });
+    });
+  },
+  sellerAcceptClaim(saleId: string) {
+    const s = state.db.sales.find((x) => x.id === saleId);
+    if (!s || s.buyerStatus !== 'claimed' || !s.buyerClaim) return;
+    peopleRepo.editSalePrice(saleId, s.buyerClaim, 'buyer');
+    update((d) => {
+      const x = d.sales.find((y) => y.id === saleId);
+      if (x) x.buyerStatus = 'confirmed';
+    });
+  },
+  sellerKeep(saleId: string) {
+    update((d) => {
+      const s = d.sales.find((x) => x.id === saleId);
+      if (!s) return;
+      Object.assign(s, { buyerStatus: 'kept', flagged: true });
+      notifyAdmins(d, { en: 'A seller and buyer disagree on a price.', ar: 'بائع ومشترٍ مختلفان على السعر.' }, { screen: 'adminReports' });
+    });
+  },
+  payBalance(userId: string, payMethod: PayMethod) {
+    update((d) => {
+      const amt = balanceOf(d, userId);
+      if (amt <= 0) return;
+      d.ledger.push({ id: uid('l'), userId, at: Date.now(), kind: 'payment', amount: -amt, payMethod });
+      updateDue(d, userId);
+    });
+  },
+  demoAgeBalance(userId: string, days: number) {
+    update((d) => {
+      if (balanceOf(d, userId) < d.settings.payAt) return;
+      d.dueSince[userId] = Date.now() - days * DAY;
+      d.reminded[userId] = [];
+    });
+  },
+  adminRemoveItem(adminId: string, itemId: string) {
+    update((d) => {
+      const x = d.items.find((y) => y.id === itemId);
+      if (!x) return;
+      Object.assign(x, { status: 'removed', removedAt: Date.now(), hold: undefined });
+      d.reports.forEach((r) => {
+        if (r.targetId === itemId && r.status === 'open') r.status = 'removed';
+      });
+      notify(d, x.sellerId, { en: 'One of your posts was removed by Village Marketplace.', ar: 'حذف سوق القرية أحد إعلاناتك.' });
+      logAdmin(d, adminId, 'remove_post', itemName(x, 'en'));
+    });
+  },
+};

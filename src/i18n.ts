@@ -1,4 +1,5 @@
 import type { AreaId, Condition, L10n, Lang, OrderStatus, PayMethod } from './data/types';
+import { S2 } from './strings';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -152,11 +153,12 @@ export const STATUS_NAMES: Record<OrderStatus, L10n> = {
   ready: { en: 'Ready', ar: 'جاهز' },
   completed: { en: 'Completed', ar: 'مكتمل' },
   cancelled: { en: 'Cancelled', ar: 'ملغي' },
+  noshow: { en: 'No-show', ar: 'لم يحضر' },
 };
 
 /** All interface text. Keys are short English hints. */
 export const S = {
-  appName: { en: 'Samorai', ar: 'ساموراي' },
+  appName: { en: 'Village Marketplace', ar: 'سوق القرية' },
   // welcome / sign up
   welcomeTitle: { en: 'Buy, sell and order near you', ar: 'اشترِ وبِع واطلب بالقرب منك' },
   welcomeSub: { en: 'Used things from neighbours, plus local bakeries, barbers and cafés.', ar: 'أغراض مستعملة من جيرانك، ومخابز وحلاقون ومقاهٍ قريبة.' },
@@ -170,7 +172,7 @@ export const S = {
   codeDemo: { en: 'Demo mode: the code is always 123456.', ar: 'الوضع التجريبي: الرمز دائمًا 123456.' },
   codeWrong: { en: 'That code is not right. Try 123456.', ar: 'الرمز غير صحيح. جرّب 123456.' },
   verify: { en: 'Verify', ar: 'تحقق' },
-  roleTitle: { en: 'How will you use Samorai?', ar: 'كيف ستستخدم ساموراي؟' },
+  roleTitle: { en: 'How will you use Village Marketplace?', ar: 'كيف ستستخدم سوق القرية؟' },
   roleSub: { en: 'You can change this later.', ar: 'يمكنك تغيير ذلك لاحقًا.' },
   buyer: { en: 'Buyer', ar: 'مشترٍ' },
   buyerSub: { en: 'Find items, order food, book services', ar: 'ابحث عن أغراض، واطلب الطعام، واحجز الخدمات' },
@@ -492,7 +494,7 @@ export const S = {
   testSheetNote: { en: 'Demo payment. No real money moves.', ar: 'دفع تجريبي. لا تتحرك أموال حقيقية.' },
   success: { en: 'Success', ar: 'نجاح' },
   fail: { en: 'Fail', ar: 'فشل' },
-  payTo: { en: 'Pay Samorai', ar: 'ادفع لساموراي' },
+  payTo: { en: 'Pay Village Marketplace', ar: 'ادفع لسوق القرية' },
   payFailed: { en: 'The test payment failed. Nothing was charged. Try again.', ar: 'فشل الدفع التجريبي. لم يُخصم شيء. حاول مرة أخرى.' },
   payDone: { en: 'Test payment done.', ar: 'تم الدفع التجريبي.' },
   back: { en: 'Back', ar: 'رجوع' },
@@ -517,8 +519,8 @@ export const S = {
   ourFee: { en: 'Our fee, {r}', ar: 'رسومنا {r}' },
   niceSale: { en: 'Nice sale!', ar: 'بيعة موفقة!' },
   niceSaleText: {
-    en: 'You sold your {x} for {p}. Our {r} fee is {f}. Thank you for helping us keep Samorai running.',
-    ar: 'بعت {x} بمبلغ {p}. رسومنا {r} وهي {f}. شكرًا لك على دعم استمرار ساموراي.',
+    en: 'You sold your {x} for {p}. Our {r} fee is {f}. Thank you for helping us keep Village Marketplace running.',
+    ar: 'بعت {x} بمبلغ {p}. رسومنا {r} وهي {f}. شكرًا لك على دعم استمرار سوق القرية.',
   },
   payLater: { en: 'Pay later', ar: 'ادفع لاحقًا' },
   nothingToPay: { en: 'Nothing to pay now. We added {f} to your balance.', ar: 'لا شيء للدفع الآن. أضفنا {f} إلى رصيدك.' },
@@ -564,7 +566,7 @@ export const S = {
   yourPrice: { en: 'Your price: {p}', ar: 'سعرك: {p}' },
   yesUpdate: { en: 'Yes, update it', ar: 'نعم، حدّثه' },
   keepMine: { en: 'Keep my price', ar: 'أبقِ سعري' },
-  keptSent: { en: 'Your price is kept. Samorai will review it.', ar: 'أُبقي سعرك. ستراجعه ساموراي.' },
+  keptSent: { en: 'Your price is kept. Village Marketplace will review it.', ar: 'أُبقي سعرك. ستراجعه سوق القرية.' },
   itemFeesLbl: { en: 'Used items, fee {r}', ar: 'أغراض مستعملة، رسوم {r}' },
   paidBySellers: { en: 'Paid by sellers', ar: 'دفعه البائعون' },
   stillOwed: { en: 'Still owed', ar: 'مستحق' },
@@ -584,10 +586,11 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-export type SKey = keyof typeof S;
+const ALL = { ...S, ...S2 };
+export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {
-  let s = S[key][lang];
+  let s = (ALL as Record<string, L10n>)[key][lang];
   if (vars) for (const k of Object.keys(vars)) s = s.split(`{${k}}`).join(String(vars[k]));
   return s;
 }

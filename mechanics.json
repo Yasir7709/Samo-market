@@ -9,6 +9,13 @@
    "source": "request"
   },
   {
+   "name": "store fee",
+   "group": "fees",
+   "value": 10,
+   "unit": "%",
+   "source": "request"
+  },
+  {
    "name": "ask to pay from balance",
    "group": "fees",
    "value": 10,
@@ -23,30 +30,31 @@
    "source": "request"
   },
   {
-   "name": "reminders after",
+   "name": "free booking cancellation before",
    "group": "timers",
-   "value": "3 and 7 days",
+   "value": 2,
+   "unit": "hours",
    "source": "request"
   },
   {
-   "name": "edit sold price within",
-   "group": "timers",
-   "value": 7,
-   "unit": "days",
-   "source": "request"
-  },
-  {
-   "name": "buyer confirm within",
+   "name": "refund goes to card after no choice",
    "group": "timers",
    "value": 3,
    "unit": "days",
    "source": "request"
   },
   {
-   "name": "store order fee",
-   "group": "fees",
-   "value": 10,
-   "unit": "%",
+   "name": "card refund takes up to",
+   "group": "timers",
+   "value": 14,
+   "unit": "days",
+   "source": "request"
+  },
+  {
+   "name": "return window for shop products",
+   "group": "timers",
+   "value": 7,
+   "unit": "days",
    "source": "request"
   },
   {
@@ -64,10 +72,9 @@
    "source": "request"
   },
   {
-   "name": "undo window",
-   "group": "ui",
-   "value": 5,
-   "unit": "s",
+   "name": "max photos per product",
+   "group": "rules",
+   "value": 10,
    "source": "request"
   },
   {
@@ -77,15 +84,16 @@
    "source": "request"
   },
   {
-   "name": "max photos per post",
-   "group": "rules",
-   "value": 6,
-   "source": "request"
+   "name": "store answer time",
+   "group": "timers",
+   "value": 15,
+   "unit": "min",
+   "estimated": true
   },
   {
-   "name": "booking slot step",
+   "name": "booking time step",
    "group": "timers",
-   "value": 30,
+   "value": 15,
    "unit": "min",
    "estimated": true
   }

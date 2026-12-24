@@ -1,4 +1,4 @@
-name: Build Samorai (iOS .ipa + Android .apk)
+name: Build Village Marketplace (iOS .ipa + Android .apk)
 
 on:
   push:
@@ -70,8 +70,8 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild \
-            -workspace ios/Samorai.xcworkspace \
-            -scheme Samorai \
+            -workspace ios/VillageMarketplace.xcworkspace \
+            -scheme VillageMarketplace \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -79,20 +79,20 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee xcodebuild.log
 
-      - name: Make Samorai.ipa
+      - name: Make VillageMarketplace.ipa
         run: |
-          APP=build/Build/Products/Release-iphoneos/Samorai.app
+          APP=build/Build/Products/Release-iphoneos/VillageMarketplace.app
           test -d "$APP"
           test -f "$APP/main.jsbundle" && echo "JavaScript bundle is embedded."
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qry Samorai.ipa Payload
-          ls -lh Samorai.ipa
+          zip -qry VillageMarketplace.ipa Payload
+          ls -lh VillageMarketplace.ipa
 
       - uses: actions/upload-artifact@v4
         with:
-          name: samorai-ipa
-          path: Samorai.ipa
+          name: village-ipa
+          path: VillageMarketplace.ipa
           if-no-files-found: error
 
       - name: Show errors in the summary
@@ -142,13 +142,13 @@ jobs:
 
       - name: Rename APK
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk Samorai.apk
-          ls -lh Samorai.apk
+          cp android/app/build/outputs/apk/release/app-release.apk VillageMarketplace.apk
+          ls -lh VillageMarketplace.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: samorai-apk
-          path: Samorai.apk
+          name: village-apk
+          path: VillageMarketplace.apk
           if-no-files-found: error
 
       - name: Show errors in the summary
@@ -168,7 +168,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: samorai-*
+          pattern: village-*
           merge-multiple: true
           path: out
 
@@ -181,6 +181,6 @@ jobs:
           gh release delete latest --repo "$REPO" --cleanup-tag --yes || true
           git ls-remote --tags "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" | grep -q "refs/tags/latest$" && \
             gh api -X DELETE "repos/${REPO}/git/refs/tags/latest" || true
-          NOTES="Demo build from ${GITHUB_SHA::7}. Install Samorai.ipa with SideStore. Samorai.apk is for Android."
-          if [ ! -f out/Samorai.apk ]; then NOTES="$NOTES (Android build failed this time; only the iPhone file is included.)"; fi
-          gh release create latest out/* --repo "$REPO" --target "$GITHUB_SHA" --title "Samorai (latest)" --notes "$NOTES" --latest
+          NOTES="Demo build from ${GITHUB_SHA::7}. Install VillageMarketplace.ipa with SideStore. VillageMarketplace.apk is for Android."
+          if [ ! -f out/VillageMarketplace.apk ]; then NOTES="$NOTES (Android build failed this time; only the iPhone file is included.)"; fi
+          gh release create latest out/* --repo "$REPO" --target "$GITHUB_SHA" --title "Village Marketplace (latest)" --notes "$NOTES" --latest

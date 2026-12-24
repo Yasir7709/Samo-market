@@ -7,7 +7,10 @@ export type Route = { key: string; name: string; params?: Record<string, any> };
 
 export type Session = {
   userId: string | null;
+  /** App mode: one account buys and sells (user); store owners switch to store mode; admin is demo-only. */
   role: Role;
+  tablet?: boolean; // store tablet mode: stays signed in, opens on Orders, owner PIN for sensitive pages
+  pinUntil?: number; // owner PIN unlocked until (ms)
   lang: Lang;
   area: AreaId;
   demo: boolean;
@@ -35,6 +38,10 @@ export type AppCtx = {
   pay: (r: PayRequest) => Promise<boolean>;
   width: number;
   openLink: (link?: { screen: string; params?: Record<string, string> }) => void;
+  /** Opens photos full screen (pinch, double tap, swipe, swipe down to close). */
+  viewPhotos: (pics: string[], index?: number) => void;
+  /** Wide screen (Android tablet) layout. */
+  wide: boolean;
 };
 
 export const Ctx = createContext<AppCtx | null>(null);

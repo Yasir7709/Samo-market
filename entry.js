@@ -56,10 +56,10 @@ function serve() {
 
 // Four phones in a row, like the design pictures: sign-up role screen and home, in English and Arabic.
 const GALLERY = [
-  'single&w=390&lang=en&screen=role',
-  'single&w=390&lang=ar&screen=role',
-  'single&w=390&as=buyer&lang=en',
-  'single&w=390&as=buyer&lang=ar',
+  'single&w=390&lang=en&as=none',
+  'single&w=390&lang=ar&as=none',
+  'single&w=390&as=u_user2&lang=en',
+  'single&w=390&as=u_user2&lang=ar',
 ];
 function galleryHtml() {
   const frames = GALLERY.map((q) => '<iframe src="/?' + q + '" width="390" height="844"></iframe>').join('');
@@ -77,7 +77,7 @@ function makeWindow(show) {
     focusable: !headless,
     paintWhenInitiallyHidden: true,
     backgroundColor: '#E4DDD1',
-    title: 'Samorai · ساموراي — preview',
+    title: 'Village Marketplace · سوق القرية — preview',
     // Headless runs draw off-screen, so the picture never depends on this Mac's display scaling.
     webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, offscreen: headless },
   });
@@ -116,9 +116,9 @@ async function selfTest(win, base, file) {
     }
     steps.push({ step, passed: missing.length === 0, detail: missing.length ? 'missing: ' + missing.join(', ') : 'shows ' + words.join(', ') });
   };
-  await check('move', 'as=buyer&lang=en', ['New near you', 'Used items', 'Stores', 'SAR 450']);
-  await check('act', 'as=buyer&lang=en&screen=pay&itemId=i_sofa', ['Buy in cash', 'Pay the seller in cash when you meet. Check the item first.', 'Hold it for me']);
-  await check('hud', 'as=store&lang=ar', ['ستستلم هذا الأسبوع', 'طلبات جديدة', 'قبول']);
+  await check('move', 'as=u_user2&lang=en', ['New near you', 'Used items', 'Stores', 'SAR 450']);
+  await check('act', 'as=u_user2&lang=en&screen=pay&itemId=i_sofa', ['Buy in cash', 'Pay the seller in cash when you meet. Check the item first.', 'Hold it for me']);
+  await check('hud', 'as=u_bakery&mode=store&lang=ar', ['ستستلم هذا الأسبوع', 'طلبات جديدة', 'قبول']);
   const out = path.resolve(process.cwd(), file || 'shots/self-test.json');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify({ version: 1, steps }, null, 2));

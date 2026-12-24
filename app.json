@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "Samorai",
-    "slug": "samorai-market",
+    "name": "Village Marketplace",
+    "slug": "village-marketplace",
     "version": "1.0.0",
-    "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "orientation": "default",
+    "icon": "./assets/brand/app-icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "backgroundColor": "#F7F3EC",
@@ -15,8 +15,8 @@
       "infoPlist": {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleAllowMixedLocalizations": true,
-        "NSCameraUsageDescription": "Samorai uses the camera so you can take photos of the items you sell.",
-        "NSPhotoLibraryUsageDescription": "Samorai uses your photos so you can add pictures of the items you sell.",
+        "NSCameraUsageDescription": "Village Marketplace uses the camera so you can take photos of the items you sell.",
+        "NSPhotoLibraryUsageDescription": "Village Marketplace uses your photos so you can add pictures of the items you sell.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -28,8 +28,9 @@
       "package": "com.yasir.samoraimarket",
       "versionCode": 1,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#C8341E"
+        "foregroundImage": "./assets/brand/adaptive-foreground.png",
+        "monochromeImage": "./assets/brand/adaptive-monochrome.png",
+        "backgroundColor": "#F7F3EC"
       },
       "permissions": [
         "android.permission.CAMERA"
@@ -39,7 +40,7 @@
       ]
     },
     "web": {
-      "favicon": "./assets/favicon.png",
+      "favicon": "./assets/brand/favicon.png",
       "bundler": "metro",
       "output": "single"
     },
@@ -48,8 +49,8 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/splash-icon.png",
-          "imageWidth": 120,
+          "image": "./assets/brand/splash.png",
+          "imageWidth": 140,
           "resizeMode": "contain",
           "backgroundColor": "#F7F3EC"
         }
@@ -57,16 +58,16 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Samorai uses your photos so you can add pictures of the items you sell.",
-          "cameraPermission": "Samorai uses the camera so you can take photos of the items you sell.",
+          "photosPermission": "Village Marketplace uses your photos so you can add pictures of the items you sell.",
+          "cameraPermission": "Village Marketplace uses the camera so you can take photos of the items you sell.",
           "microphonePermission": false
         }
       ],
       [
         "expo-notifications",
         {
-          "icon": "./assets/adaptive-icon.png",
-          "color": "#C8341E"
+          "icon": "./assets/brand/notification.png",
+          "color": "#5C6B3C"
         }
       ],
       "expo-font",

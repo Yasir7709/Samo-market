@@ -1,41 +1,55 @@
 export type Lang = 'en' | 'ar';
 export type L10n = { en: string; ar: string };
-export type Role = 'buyer' | 'seller' | 'store' | 'admin';
+/** Partial text: the original language plus any saved translations. */
+export type Text = { en?: string; ar?: string; orig: Lang };
+/** App modes: one person account can buy and sell (user), run a store (store), or be an admin. */
+export type Role = 'user' | 'store' | 'admin';
 export type AreaId = 'umluj' | 'rsi' | 'wajh' | 'amaala';
 export type Condition = 'new' | 'good' | 'fair';
 export type PayMethod = 'apple' | 'google' | 'card' | 'mada' | 'visa' | 'cash';
+export type ItemCategory = 'furniture' | 'electronics' | 'appliances' | 'home' | 'sports' | 'kids' | 'other';
 
-/** A picture: either one of the bundled illustrations ("art:sofa") or a photo file uri. */
+/** A picture: a bundled illustration ("art:sofa") or a photo file uri. */
 export type Pic = string;
 
 export interface User {
   id: string;
-  name: L10n;
+  name: string;
   phone: string;
-  role: Role;
+  email?: string;
   area: AreaId;
+  admin?: boolean;
   demo?: boolean;
+  storeId?: string; // ONE store per account
+  suspended?: { reason: string; at: number };
+  blocked: string[]; // users this user blocked
+  createdAt: number;
+  acceptedTermsAt?: number;
+  deleted?: boolean;
 }
 
 export interface Hold {
   buyerId: string;
-  until: number; // ms
+  until: number;
   startedAt: number;
 }
 
 export interface Item {
   id: string;
   sellerId: string;
-  title: L10n;
+  title: Text;
+  description: Text;
   price: number;
   condition: Condition;
-  description: L10n;
+  category: ItemCategory;
   area: AreaId;
   leavingSoon: boolean;
   leaveBy?: number;
   photos: Pic[];
   status: 'active' | 'hold' | 'sold' | 'removed';
+  removedAt?: number;
   hold?: Hold;
+  lastHoldEndedAt?: number;
   createdAt: number;
   savedBy: string[];
   saleId?: string;
@@ -46,6 +60,7 @@ export interface Message {
   from: string;
   text: string;
   at: number;
+  photo?: Pic;
 }
 
 export interface Chat {
@@ -57,7 +72,6 @@ export interface Chat {
   readBy: Record<string, number>;
 }
 
-/** One change of a sold price (kept for Admin). */
 export interface PriceChange {
   at: number;
   by: 'seller' | 'buyer';
@@ -72,93 +86,220 @@ export interface Sale {
   id: string;
   itemId: string;
   sellerId: string;
-  buyerId: string | null; // null = someone else
+  buyerId: string | null;
   price: number;
-  feeRate: number; // percent
+  feeRate: number;
   fee: number;
   at: number;
   history: PriceChange[];
-  /** none: "Someone else" (no buyer question); pending: waiting for the buyer; confirmed: buyer said yes;
-   *  claimed: buyer said a different price, waiting for the seller; kept: seller kept own price;
-   *  denied: buyer says they didn't buy it; auto: buyer didn't answer in time. */
   buyerStatus: 'none' | 'pending' | 'confirmed' | 'claimed' | 'kept' | 'denied' | 'auto';
   buyerClaim?: number;
-  flagged?: boolean; // shown to Admin
+  flagged?: boolean;
 }
 
-/** Seller balance: + means the seller owes us, − means credit or a payment. */
+/** One balance per user: + means the user owes the app, − means credit. */
 export interface LedgerEntry {
   id: string;
   userId: string;
   at: number;
-  kind: 'fee' | 'change' | 'payment';
+  kind: 'fee' | 'change' | 'payment' | 'refund' | 'credit_used';
   amount: number;
   saleId?: string;
+  orderId?: string;
+  refundId?: string;
   payMethod?: PayMethod;
+  note?: L10n;
+}
+
+export interface ProductOption {
+  id: string;
+  name: L10n;
+  choices: { id: string; name: L10n; extra: number }[];
+  multi?: boolean; // extras (many) vs size (one)
 }
 
 export interface Product {
   id: string;
   name: L10n;
+  description: L10n;
   price: number;
-  pic: Pic;
+  salePrice?: number;
+  pics: Pic[]; // first is the main photo (up to 10)
   kind: 'product' | 'service';
-  minutes?: number;
-  hidden?: boolean;
+  category?: string;
+  minutes?: number; // service duration
+  prepMinutes?: number;
+  options?: ProductOption[];
+  ingredients?: L10n;
+  allergy?: L10n;
+  stock?: number;
+  returnable?: boolean;
+  noReturnReason?: L10n;
+  available: boolean;
+  soldOutToday?: string; // dayKey
+  staffIds?: string[]; // services: which staff can do it (empty = all)
+  order: number;
+}
+
+export interface Range {
+  from: number; // minutes from midnight
+  to: number;
+}
+
+export interface DayHours {
+  closed?: boolean;
+  ranges: Range[]; // split hours
+}
+
+export interface Staff {
+  id: string;
+  name: string;
+  photo?: Pic;
+  serviceIds: string[]; // empty = all services
+  hours?: Record<number, DayHours>; // per weekday; default = store hours
+  breaks: Range[];
+  daysOff: number[]; // weekdays 0=Sun .. 6=Sat
+  holidays: string[]; // dayKeys
+  paused?: boolean;
+  removed?: boolean;
+}
+
+export type StoreType = 'bakery' | 'cafe' | 'restaurant' | 'barber' | 'home' | 'shop' | 'other';
+export type StoreStatus = 'draft' | 'pending' | 'approved' | 'changes' | 'suspended';
+
+export interface Offer {
+  id: string;
+  title: L10n;
+  percent: number;
+  until?: string; // dayKey
+  active: boolean;
 }
 
 export interface Store {
   id: string;
   ownerId: string;
-  kind: 'bakery' | 'barber' | 'cafe';
+  type: StoreType;
+  sells: 'products' | 'bookings' | 'both';
   name: L10n;
   about: L10n;
-  hours: { open: number; close: number }; // hours 0-24
-  area: AreaId;
+  logo?: Pic;
   cover: Pic;
-  approval: 'approved' | 'pending' | 'rejected';
-  isOpen: boolean;
+  area: AreaId;
+  locationText: string;
+  mapPin?: { lat: number; lng: number };
+  phone: string;
+  whatsapp?: string;
+  week: Record<number, DayHours>; // 0=Sun .. 6=Sat
+  ramadan?: Record<number, DayHours>;
+  ramadanOn?: boolean;
+  holidays: string[]; // dayKeys closed
+  pickup: boolean;
   delivery: boolean;
+  deliveryAreas: AreaId[];
   deliveryFee: number;
+  minOrder: number;
+  prepMinutes: number;
+  busyExtra: number; // minutes added by the "Busy" button
+  licence: { type: 'cr' | 'freelance' | 'home'; number: string; expiry: string; photo?: Pic; vat?: string };
+  bank: { name: string; iban: string; sample?: boolean };
+  status: StoreStatus;
+  statusReason?: string;
+  submittedAt?: number;
+  approvedAt?: number;
+  checklist?: Record<string, boolean>;
+  tempClosed?: { until?: string; note?: string };
+  cancelHours: number; // free cancellation until this many hours before a booking
+  sounds: boolean;
+  ownerPin: string;
   products: Product[];
+  staff: Staff[];
+  offers: Offer[];
+  wizardStep?: number;
+  agreedAt?: number;
 }
 
-export type OrderStatus = 'new' | 'accepted' | 'ready' | 'completed' | 'cancelled';
+export type OrderStatus = 'new' | 'accepted' | 'ready' | 'completed' | 'cancelled' | 'noshow';
 
 export interface OrderLine {
   productId: string;
   name: L10n;
   qty: number;
-  price: number;
+  price: number; // unit price incl. chosen options
+  options?: string; // e.g. "Large, extra cheese"
 }
 
 export interface StoreOrder {
   id: string;
   storeId: string;
   buyerId: string;
-  kind: 'order' | 'booking';
+  kind: 'order' | 'booking' | 'block'; // block = phone booking set by the store (no app fee)
   lines: OrderLine[];
   delivery: 'pickup' | 'delivery';
   deliveryFee: number;
   subtotal: number;
-  total: number;
+  discount: number;
+  total: number; // what the store's order is worth (the store sees only this)
   feeRate: number;
-  fee: number;
+  fee: number; // 10% of total (0 when refunded or a phone booking)
+  extraFee: number; // the user's earlier unpaid fee paid in the same payment (goes to the app)
+  extraFeeNote?: L10n;
+  creditUsed: number; // app balance used
+  charged: number; // paid by card / Apple Pay = total + extraFee − creditUsed
   status: OrderStatus;
   payMethod: PayMethod;
-  booking?: { day: string; time: string }; // day "2026-12-23", time "16:30"
-  readyAt?: string; // pickup time label "18:00"
+  booking?: { day: string; time: string; minutes: number; staffId: string; anyStaff?: boolean };
+  block?: { name?: string; phone?: string; note?: string };
+  readyAt?: string; // "18:30" (or next opening)
+  readyDay?: string;
+  rejectReason?: string;
+  cancelledBy?: 'store' | 'buyer' | 'system';
+  refundId?: string;
+  reviewed?: boolean;
+  reminded?: boolean; // 2-hour booking reminder sent
   at: number;
   updatedAt: number;
 }
 
+export type RefundReason = 'rejected' | 'store_cancelled' | 'no_answer' | 'not_provided' | 'buyer_cancelled' | 'admin' | 'return';
+
+export interface Refund {
+  id: string;
+  orderId: string;
+  userId: string;
+  storeId: string;
+  amount: number;
+  reason: RefundReason;
+  note?: string;
+  status: 'choose' | 'balance' | 'card_pending' | 'card_done' | 'requested' | 'denied';
+  choice?: 'balance' | 'card';
+  choiceAt?: number;
+  auto?: boolean; // card chosen automatically after 3 days
+  createdAt: number;
+  doneAt?: number;
+  approvedBy?: string;
+}
+
+export interface Review {
+  id: string;
+  target: 'store' | 'user';
+  targetId: string;
+  byUserId: string;
+  ref: string; // order or sale id
+  stars: number;
+  text: Text;
+  at: number;
+  reply?: { text: string; at: number };
+}
+
 export interface Report {
   id: string;
-  itemId: string;
+  kind: 'item' | 'user' | 'store' | 'order';
+  targetId: string;
   by: string;
   reason: string;
+  note?: string;
   at: number;
-  status: 'open' | 'removed' | 'dismissed';
+  status: 'open' | 'removed' | 'dismissed' | 'refunded';
 }
 
 export interface Notice {
@@ -169,15 +310,27 @@ export interface Notice {
   link?: { screen: string; params?: Record<string, string> };
 }
 
+export interface AdminLog {
+  id: string;
+  at: number;
+  adminId: string;
+  action: string;
+  detail: string;
+}
+
 export interface Settings {
-  sellFee: number; // % the seller pays after a used item sells
-  payAt: number; // ask for payment only when the balance reaches this (SAR)
-  blockDays: number; // after this many days unpaid (balance >= payAt) the seller can't post
-  editDays: number; // the seller can edit a sold price for this many days
-  confirmDays: number; // the buyer has this many days to answer
-  storeFee: number; // % per store order or booking
+  sellFee: number;
+  payAt: number;
+  blockDays: number;
+  editDays: number;
+  confirmDays: number;
+  storeFee: number;
   holdMinutes: number;
   minOrder: number;
+  answerMinutes: number; // store must accept a new order within this
+  refundChoiceDays: number; // after this the refund goes to the card
+  returnDays: number; // unused shop products can be returned
+  categories: L10n[];
 }
 
 export interface DB {
@@ -188,12 +341,15 @@ export interface DB {
   sales: Sale[];
   stores: Store[];
   orders: StoreOrder[];
+  refunds: Refund[];
+  reviews: Review[];
   reports: Report[];
   notices: Notice[];
   ledger: LedgerEntry[];
-  /** When each seller's balance first reached the payment limit (ms); cleared when paid below it. */
   dueSince: Record<string, number>;
-  /** Reminder days already sent per seller for the current due period (3, 7). */
   reminded: Record<string, number[]>;
+  translations: Record<string, string>; // "ar>en|text" -> translated text
+  adminLog: AdminLog[];
+  announcements: { id: string; area: AreaId | 'all'; text: L10n; at: number }[];
   settings: Settings;
 }

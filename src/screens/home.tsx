@@ -1,26 +1,33 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, TextInput, View, Platform } from 'react-native';
+import { Platform, Pressable, TextInput, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
-import { useDB } from '../data/repo';
-import type { Item, Store } from '../data/types';
-import { areaName, areaShort, timeLabel } from '../i18n';
-import { C, F, PAD, R } from '../theme';
+import { searchText } from '../core/translate';
+import { isOpenNow, nextOpening, rating, storeAccepting, useDB } from '../data/repo';
+import type { Condition, Item, ItemCategory, Store } from '../data/types';
+import { areaName, areaShort, CONDITIONS, normalizeDigits, timeLabel } from '../i18n';
+import { C, F, R } from '../theme';
 import { Icon } from '../ui/Icon';
-import { Empty, Label, Logo, Pic, Screen, SectionTitle, Segments, T } from '../ui/kit';
+import { Btn, Chip, ChipRow, Empty, Field, Label, Logo, Pic, Screen, SectionTitle, Segments, Sheet, T } from '../ui/kit';
+import { useTitle } from './bits';
 import type { ScreenProps } from './registry';
 import { AreaSheet, statusLabel } from './shared';
 
-export function isOpenNow(s: Store) {
-  const h = new Date().getHours() + new Date().getMinutes() / 60;
-  return s.isOpen && h >= s.hours.open && h < s.hours.close;
+export const CATS: ItemCategory[] = ['furniture', 'electronics', 'appliances', 'home', 'sports', 'kids', 'other'];
+
+export function storeStatusLine(s: Store, L: ReturnType<typeof useL>) {
+  if (s.status === 'suspended') return L.t('storeSuspendedMsg');
+  if (s.tempClosed && !storeAccepting(s)) return s.tempClosed.until ? L.t('tempClosedUntil', { d: s.tempClosed.until }) : L.t('tempClosedNoDate');
+  if (isOpenNow(s)) {
+    return L.t('open');
+  }
+  const n = nextOpening(s);
+  if (!n) return L.t('closed');
+  const d = new Date(n);
+  return L.t('closedNowOpens', { t: timeLabel(`${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`, L.lang) });
 }
 
-export function hoursLine(s: Store, L: ReturnType<typeof useL>) {
-  const close = `${(s.hours.close % 24).toString().padStart(2, '0')}:00`;
-  const open = `${s.hours.open.toString().padStart(2, '0')}:00`;
-  if (isOpenNow(s)) return L.t('openUntil', { t: timeLabel(close, L.lang) });
-  return `${L.t('closedNow')}. ${L.t('opensAt', { t: timeLabel(open, L.lang) })}`;
-}
+type Filters = { min: string; max: string; cond: Condition | ''; cat: ItemCategory | ''; allAreas: boolean; sort: 'new' | 'cheap' };
+const NOF: Filters = { min: '', max: '', cond: '', cat: '', allAreas: false, sort: 'new' };
 
 export function Home(_: ScreenProps) {
   const app = useApp();
@@ -29,21 +36,32 @@ export function Home(_: ScreenProps) {
   const [tab, setTab] = useState<'items' | 'stores'>('items');
   const [q, setQ] = useState('');
   const [areaOpen, setAreaOpen] = useState(false);
+  const [fOpen, setFOpen] = useState(false);
+  const [f, setF] = useState<Filters>(NOF);
   const area = app.session.area;
-  const ql = q.trim().toLowerCase();
-  const match = (a: string, b: string) => !ql || a.toLowerCase().includes(ql) || b.toLowerCase().includes(ql);
+  const ql = normalizeDigits(q.trim().toLowerCase());
+  const me = app.session.userId;
+  const blocked = db.users.find((u) => u.id === me)?.blocked ?? [];
 
   const { near, other } = useMemo(() => {
     const recentSold = Date.now() - 4 * 24 * 3600 * 1000;
-    const visible = db.items
+    const min = Number(normalizeDigits(f.min)) || 0;
+    const max = Number(normalizeDigits(f.max)) || Infinity;
+    let list = db.items
+      .filter((x) => !blocked.includes(x.sellerId))
       .filter((x) => x.status === 'active' || x.status === 'hold' || (x.status === 'sold' && (db.sales.find((s) => s.id === x.saleId)?.at ?? 0) > recentSold))
-      .filter((x) => match(x.title.en, x.title.ar) || match(x.description.en, x.description.ar))
-      .sort((a, b) => (a.status === 'sold' ? 1 : 0) - (b.status === 'sold' ? 1 : 0) || b.createdAt - a.createdAt);
-    return { near: visible.filter((x) => x.area === area), other: visible.filter((x) => x.area !== area) };
-  }, [db.items, db.sales, area, ql]);
+      .filter((x) => !ql || searchText(x.title).includes(ql) || searchText(x.description).includes(ql))
+      .filter((x) => x.price >= min && x.price <= max && (!f.cond || x.condition === f.cond) && (!f.cat || x.category === f.cat));
+    list = list.sort((a, b) => (a.status === 'sold' ? 1 : 0) - (b.status === 'sold' ? 1 : 0) || (f.sort === 'cheap' ? a.price - b.price : b.createdAt - a.createdAt));
+    if (f.allAreas) return { near: list, other: [] as Item[] };
+    return { near: list.filter((x) => x.area === area), other: list.filter((x) => x.area !== area) };
+  }, [db.items, db.sales, db.translations, area, ql, f, blocked.length]);
 
-  const stores = useMemo(() => db.stores.filter((s) => s.approval === 'approved').filter((s) => match(s.name.en, s.name.ar) || s.products.some((p) => match(p.name.en, p.name.ar)))
+  const stores = useMemo(() => db.stores
+    .filter((s) => s.status === 'approved')
+    .filter((s) => !ql || searchText(s.name).includes(ql) || s.products.some((p) => searchText(p.name).includes(ql)))
     .sort((a, b) => (a.area === area ? 0 : 1) - (b.area === area ? 0 : 1)), [db.stores, area, ql]);
+  const active = f.min || f.max || f.cond || f.cat || f.allAreas || f.sort !== 'new';
 
   return (
     <Screen>
@@ -51,36 +69,42 @@ export function Home(_: ScreenProps) {
         <View style={{ flex: 1 }}>
           <Logo />
         </View>
-        <Pressable onPress={() => setAreaOpen(true)} style={{ flexDirection: L.row, alignItems: 'center', gap: 6, backgroundColor: '#F6E7E0', borderRadius: 20, paddingHorizontal: 14, height: 38, maxWidth: 200 }}>
-          <Icon name="pin" size={16} color={C.red} />
-          <T size={14} w="s" color={C.red} style={{ flexShrink: 1 }}>
+        <Pressable onPress={() => setAreaOpen(true)} style={{ flexDirection: L.row, alignItems: 'center', gap: 6, backgroundColor: C.selBg, borderRadius: 20, paddingHorizontal: 12, height: 38, maxWidth: 170 }}>
+          <Icon name="pin" size={16} color={C.primary} />
+          <T size={14} w="s" color={C.primary} style={{ flexShrink: 1 }}>
             {areaShort(area, L.lang)}
           </T>
-          <Icon name="down" size={16} color={C.red} />
+          <Icon name="down" size={16} color={C.primary} />
         </Pressable>
       </View>
-      <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: R.field, paddingHorizontal: 16, height: 52, marginTop: 16 }}>
-        <Icon name="search" size={20} color={C.sub} />
-        <TextInput
-          value={q}
-          onChangeText={setQ}
-          placeholder={L.t('search')}
-          placeholderTextColor="#8C857B"
-          style={{ flex: 1, fontFamily: F.regular, fontSize: 16, color: C.ink, textAlign: L.rtl || /[؀-ۿ]/.test(q) ? 'right' : 'left', writingDirection: L.rtl ? 'rtl' : 'ltr', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }}
-        />
-        {q ? (
-          <Pressable onPress={() => setQ('')} hitSlop={10}>
-            <Icon name="x" size={18} color={C.sub} />
+      <View style={{ flexDirection: L.row, gap: 8, marginTop: 16 }}>
+        <View style={{ flex: 1, flexDirection: L.row, alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: R.field, paddingHorizontal: 14, height: 52 }}>
+          <Icon name="search" size={20} color={C.sub} />
+          <TextInput
+            value={q}
+            onChangeText={setQ}
+            placeholder={L.t('search')}
+            placeholderTextColor="#8C8C7A"
+            style={{ flex: 1, minWidth: 0, fontFamily: F.regular, fontSize: 16, color: C.ink, textAlign: L.rtl || /[؀-ۿ]/.test(q) ? 'right' : 'left', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }}
+          />
+          {q ? (
+            <Pressable onPress={() => setQ('')} hitSlop={10}>
+              <Icon name="x" size={18} color={C.sub} />
+            </Pressable>
+          ) : null}
+        </View>
+        {tab === 'items' ? (
+          <Pressable accessibilityLabel={L.t('filters')} onPress={() => setFOpen(true)} style={{ width: 52, height: 52, borderRadius: R.field, backgroundColor: active ? C.primary : C.card, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="settings" size={22} color={active ? C.white : C.ink} />
           </Pressable>
         ) : null}
       </View>
       <View style={{ marginTop: 14 }}>
         <Segments items={[{ id: 'items', title: L.t('usedItems') }, { id: 'stores', title: L.t('stores') }]} value={tab} onChange={(v) => setTab(v as any)} />
       </View>
-
       {tab === 'items' ? (
         <>
-          <SectionTitle title={L.t('newNear')} right={<T size={14} color={C.sub}>{L.t('newestFirst')}</T>} />
+          <SectionTitle title={f.allAreas ? L.t('allAreas') : L.t('newNear')} right={<T size={14} color={C.sub}>{f.sort === 'cheap' ? L.t('cheapest') : L.t('newestFirst')}</T>} />
           {near.length ? <Grid items={near} /> : <Empty text={L.t('nothingFound')} icon="search" />}
           {other.length ? (
             <>
@@ -90,14 +114,61 @@ export function Home(_: ScreenProps) {
           ) : null}
         </>
       ) : (
-        <View style={{ marginTop: 16, gap: 14 }}>
-          {stores.length ? stores.map((s) => <StoreCard key={s.id} s={s} />) : <Empty text={L.t('nothingFound')} icon="search" />}
-        </View>
+        <View style={{ marginTop: 16, gap: 14 }}>{stores.length ? stores.map((s) => <StoreCard key={s.id} s={s} />) : <Empty text={L.t('nothingFound')} icon="search" />}</View>
       )}
       <AreaSheet visible={areaOpen} value={area} onPick={(a) => app.setSession({ area: a })} onClose={() => setAreaOpen(false)} />
+      <FilterSheet visible={fOpen} value={f} onChange={setF} onClose={() => setFOpen(false)} />
     </Screen>
   );
 }
+
+function FilterSheet({ visible, value, onChange, onClose }: { visible: boolean; value: Filters; onChange: (f: Filters) => void; onClose: () => void }) {
+  const L = useL();
+  const db = useDB();
+  const [f, setF] = useState(value);
+  const set = (p: Partial<Filters>) => setF({ ...f, ...p });
+  return (
+    <Sheet visible={visible} onClose={onClose}>
+      <T size={22} w="b">
+        {L.t('filters')}
+      </T>
+      <View style={{ flexDirection: L.row, gap: 10, marginTop: 14 }}>
+        <Field style={{ flex: 1 }} label={L.t('priceMin')} value={f.min} onChangeText={(s) => set({ min: normalizeDigits(s).replace(/\D/g, '') })} keyboardType="number-pad" dir="ltr" />
+        <Field style={{ flex: 1 }} label={L.t('priceMax')} value={f.max} onChangeText={(s) => set({ max: normalizeDigits(s).replace(/\D/g, '') })} keyboardType="number-pad" dir="ltr" />
+      </View>
+      <T size={15} w="s" style={{ marginTop: 14, marginBottom: 8 }}>
+        {L.t('condition')}
+      </T>
+      <ChipRow>
+        <Chip title={L.t('anyCategory')} selected={!f.cond} onPress={() => set({ cond: '' })} />
+        {CONDITIONS.map((c) => (
+          <Chip key={c.id} title={L.tr(c.name)} selected={f.cond === c.id} onPress={() => set({ cond: c.id })} />
+        ))}
+      </ChipRow>
+      <T size={15} w="s" style={{ marginTop: 14, marginBottom: 8 }}>
+        {L.t('category')}
+      </T>
+      <ChipRow>
+        <Chip title={L.t('anyCategory')} selected={!f.cat} onPress={() => set({ cat: '' })} />
+        {CATS.map((c, i) => (
+          <Chip key={c} title={L.tr(db.settings.categories[i] ?? { en: c, ar: c })} selected={f.cat === c} onPress={() => set({ cat: c })} />
+        ))}
+      </ChipRow>
+      <View style={{ flexDirection: L.row, gap: 10, marginTop: 14 }}>
+        <Chip title={L.t('newest')} selected={f.sort === 'new'} onPress={() => set({ sort: 'new' })} style={{ flex: 1 }} />
+        <Chip title={L.t('cheapest')} selected={f.sort === 'cheap'} onPress={() => set({ sort: 'cheap' })} style={{ flex: 1 }} />
+      </View>
+      <View style={{ marginTop: 10 }}>
+        <Chip title={L.t('allAreas')} selected={f.allAreas} onPress={() => set({ allAreas: !f.allAreas })} />
+      </View>
+      <View style={{ flexDirection: L.row, gap: 10, marginTop: 18 }}>
+        <Btn flex v="outline" title={L.t('clearFilters')} onPress={() => { setF(NOF); onChange(NOF); onClose(); }} />
+        <Btn flex title={L.t('showResults')} onPress={() => { onChange(f); onClose(); }} />
+      </View>
+    </Sheet>
+  );
+}
+(FilterSheet as any).isSheet = true;
 
 function Grid({ items, showArea }: { items: Item[]; showArea?: boolean }) {
   const L = useL();
@@ -121,6 +192,7 @@ function ItemCard({ it, showArea }: { it: Item; showArea?: boolean }) {
   const app = useApp();
   const L = useL();
   const [w, setW] = useState(170);
+  const title = useTitle(it.title);
   const label = statusLabel(it, L);
   return (
     <Pressable style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.85 : 1 })} onPress={() => app.push('item', { itemId: it.id })} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
@@ -128,11 +200,11 @@ function ItemCard({ it, showArea }: { it: Item; showArea?: boolean }) {
         <Pic pic={it.photos[0]} w="100%" h={w} radius={12} style={it.status === 'sold' ? { opacity: 0.6 } : undefined} />
         {label ? <Label text={label} style={{ position: 'absolute', top: 10, [L.start]: 10 } as any} /> : null}
       </View>
-      <T size={17} w="b" color={C.red} style={{ marginTop: 10 }}>
+      <T size={17} w="b" color={C.primary} style={{ marginTop: 10 }}>
         {L.m(it.price)}
       </T>
       <T size={14} color={C.sub}>
-        {L.tr(it.title)}
+        {title}
       </T>
       {showArea ? (
         <T size={12} color={C.sub}>
@@ -146,7 +218,9 @@ function ItemCard({ it, showArea }: { it: Item; showArea?: boolean }) {
 function StoreCard({ s }: { s: Store }) {
   const app = useApp();
   const L = useL();
+  const db = useDB();
   const open = isOpenNow(s);
+  const r = rating(db, 'store', s.id);
   return (
     <Pressable onPress={() => app.push('store', { storeId: s.id })} style={({ pressed }) => ({ backgroundColor: C.card, borderRadius: 12, overflow: 'hidden', opacity: pressed ? 0.85 : 1 })}>
       <Pic pic={s.cover} w="100%" h={140} />
@@ -157,27 +231,30 @@ function StoreCard({ s }: { s: Store }) {
               {L.tr(s.name)}
             </T>
           </View>
-          <View style={{ backgroundColor: open ? C.ink : C.tab, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 3 }}>
+          <View style={{ backgroundColor: open ? C.primary : C.tab, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 3 }}>
             <T size={13} w="s" color={open ? C.white : C.sub} center>
-              {open ? L.t('open') : L.t('closed')}
+              {open ? L.t('open') : storeAccepting(s) ? L.t('closed') : L.t('tempClosed')}
             </T>
           </View>
         </View>
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 4 }}>
-          <Icon name="check" size={15} color={C.red} stroke={2.2} />
-          <T size={13} w="s" color={C.red}>
+          <Icon name="check" size={15} color={C.primary} stroke={2.2} />
+          <T size={13} w="s" color={C.primary}>
             {L.t('licence')}
           </T>
+          {r.n ? (
+            <T size={13} color={C.sub}>
+              {' · ' + L.t('ratingN', { a: r.avg, n: r.n })}
+            </T>
+          ) : null}
         </View>
         <T size={14} color={C.sub}>
           {L.tr(s.about)}
         </T>
         <T size={13} color={C.sub}>
-          {areaName(s.area, L.lang)} · {hoursLine(s, L)}
+          {areaName(s.area, L.lang)} · {storeStatusLine(s, L)}
         </T>
       </View>
     </Pressable>
   );
 }
-
-export const _pad = PAD;
