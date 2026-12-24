@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { clockNow } from '../core/clock';
 import { useApp, useL } from '../core/ctx';
 import { HOLD_MAX_DAYS } from '../data/payments';
-import { allTimes, repo, staffName, startMs, useDB } from '../data/repo';
+import { allTimes, balanceOf, repo, staffName, startMs, useDB } from '../data/repo';
 import type { StoreOrder } from '../data/types';
 import { clockOf, dateLabel, dayKey, dayKeyLabel, timeLabel } from '../i18n';
 import { C } from '../theme';
@@ -19,6 +19,8 @@ export function PayBox({ o }: { o: StoreOrder }) {
   const app = useApp();
   const L = useL();
   const p = o.pay!;
+  const db = useDB();
+  const owed = Math.max(0, balanceOf(db, o.buyerId));
   const label = { held: L.t('psHeld'), paid: L.t('psPaid'), released: L.t('psReleased'), refunded: L.t('psRefunded'), failed: L.t('psFailed') }[p.state];
   const tone = p.state === 'paid' ? 'olive' : p.state === 'held' ? 'notice' : p.state === 'failed' ? 'brown' : 'gray';
   return (
@@ -30,7 +32,8 @@ export function PayBox({ o }: { o: StoreOrder }) {
       {p.state === 'failed' ? <T size={13} color={C.brown}>{L.t('payFailedNote')}</T> : null}
       {p.state === 'released' ? (
         <>
-          <T size={14}>{L.t('releasedMsg')}</T>
+          <T size={14}>{p.reversed ? L.t('reversedMsg', { p: L.m(o.charged) }) : L.t('releasedMsg')}</T>
+          {o.extraFee && owed > 0 ? <T size={14} w="s" style={{ marginTop: 4 }}>{L.t('releasedOwe', { p: L.m(o.charged), o: L.m(owed) })}</T> : null}
           <LinkBtn title={L.t('moneyNotBack')} color={C.primary} onPress={() => app.push('holdHelp', { orderId: o.id })} />
         </>
       ) : null}

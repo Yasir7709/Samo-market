@@ -85,6 +85,12 @@ function GroupCard({ g, onChange, onRemove, onSave }: { g: OptGroup; onChange: (
                 <Mini value={c.price ? String(c.price) : ''} onChange={(t) => setChoice(i, { price: parsePrice(cleanPriceInput(t)) || 0 })} placeholder="0" num />
               </View>
             ) : null}
+            {g.kind === 'size' ? (
+              <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6, width: 104 }}>
+                <T size={13} color={C.sub}>{L.t('sizeStock')}</T>
+                <Mini value={c.stock === undefined ? '' : String(c.stock)} onChange={(t) => setChoice(i, { stock: t.trim() ? Number(t.replace(/\D/g, '')) : undefined })} placeholder="∞" num />
+              </View>
+            ) : null}
             <View style={{ flex: 1 }} />
             <T size={13} color={C.sub}>{L.t('available')}</T>
             <Toggle on={c.available} onChange={(v) => setChoice(i, { available: v })} />
@@ -218,7 +224,6 @@ function MoreDetails({ p, set, sale, setSale, cats, store, onHours }: { p: Produ
       </View>
       {p.kind === 'product' ? (
         <>
-          <Field style={{ marginTop: 12 }} label={L.t('salePrice')} value={sale} onChangeText={(t) => setSale(cleanPriceInput(t))} keyboardType="decimal-pad" dir="ltr" suffix={L.t('riyals')} />
           <T size={15} w="s" style={{ marginTop: 14, marginBottom: 8 }}>{L.t('prepTime')}</T>
           <ChipRow>{[0, 5, 10, 15, 20, 30, 45, 60, 120].map((m) => <Chip key={m} minW={56} title={m ? L.t('minShort', { n: m }) : '—'} selected={(p.prepMinutes ?? 0) === m} onPress={() => set({ prepMinutes: m || undefined })} />)}</ChipRow>
           <View style={{ flexDirection: L.row, gap: 10, marginTop: 12 }}>
@@ -246,9 +251,7 @@ function MoreDetails({ p, set, sale, setSale, cats, store, onHours }: { p: Produ
             </>
           ) : null}
         </>
-      ) : (
-        <Field style={{ marginTop: 12 }} label={L.t('salePrice')} value={sale} onChangeText={(t) => setSale(cleanPriceInput(t))} keyboardType="decimal-pad" dir="ltr" suffix={L.t('riyals')} />
-      )}
+      ) : null}
     </View>
   );
 }

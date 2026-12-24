@@ -226,7 +226,8 @@ export function WhoBought({ params }: ScreenProps) {
   db.chats.filter((c) => c.itemId === it.id && c.messages.length).sort((a, b) => b.messages[b.messages.length - 1].at - a.messages[a.messages.length - 1].at).forEach((c) => {
     if (!people.some((p) => p.id === c.buyerId)) people.push({ id: c.buyerId, sub: L.t('messagedAgo', { t: ago(c.messages[c.messages.length - 1].at, L.lang) }) });
   });
-  const remove = () => {
+  const remove = async () => {
+    if (!(await app.confirm({ title: L.t('removePostQ'), text: L.t('removePostText'), yes: L.t('yesRemove'), danger: true }))) return;
     const snap = repo.removeItem(it.id);
     app.resetTo('me', { name: 'myPosts' });
     app.toast(L.t('postRemoved'), { ms: 5000, action: { label: L.t('undo'), onPress: () => { if (snap) repo.restoreItem(it.id, snap); app.toast(L.t('postBack')); } } });

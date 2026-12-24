@@ -5,6 +5,7 @@
 import { clockNow } from '../core/clock';
 import { useSyncExternalStore } from 'react';
 import { round2 } from '../i18n';
+import { activeSale, applySale } from './discounts';
 import type { L10n, NoReturn, OptChoice, OptGroup, OptKind, OrderLine, Product, StoreType } from './types';
 
 let n = 0;
@@ -90,18 +91,21 @@ export function fixOptions(p: any): Product {
 // ---------- prices ----------
 export const sizeGroup = (p: Product) => p.options?.find((x) => x.kind === 'size' && x.choices.some((y) => y.available));
 /** "SAR 8" or "From SAR 8" when sizes have different prices. */
-export function priceFrom(p: Product): { from: boolean; price: number } {
+export function priceFrom(p: Product): { from: boolean; price: number; was?: number } {
   const sz = sizeGroup(p);
   if (sz) {
     const prices = sz.choices.filter((x) => x.available).map((x) => x.price);
     const min = Math.min(...prices);
-    return { from: prices.some((x) => x !== min), price: min };
+    return { from: prices.some((x) => x !== min), price: applySale(min, activeSale(p)), was: activeSale(p) ? min : undefined };
   }
-  return { from: false, price: p.salePrice ?? p.price };
+  const base = p.salePrice ?? p.price;
+  return { from: false, price: applySale(base, activeSale(p)), was: activeSale(p) ? base : undefined };
 }
 export type Picks = Record<string, string[]>; // group id -> choice ids
-export function unitPriceOf(p: Product, picks: Picks): number {
-  let total = sizeGroup(p) ? 0 : p.salePrice ?? p.price;
+/** Price before any store discount (the real price, shown crossed out when a discount runs). */
+export function listPriceOf(p: Product, picks: Picks): number {
+  // During a discount the old price is the real price when the discount was made (the store cannot raise it to fake a discount).
+  let total = sizeGroup(p) ? 0 : activeSale(p)?.base ?? p.salePrice ?? p.price;
   for (const grp of p.options ?? []) {
     for (const id of picks[grp.id] ?? []) {
       const ch = grp.choices.find((x) => x.id === id);
@@ -109,6 +113,10 @@ export function unitPriceOf(p: Product, picks: Picks): number {
     }
   }
   return round2(total);
+}
+/** The price the customer pays now (after a running, approved discount). */
+export function unitPriceOf(p: Product, picks: Picks): number {
+  return applySale(listPriceOf(p, picks), activeSale(p));
 }
 /** Default picks: the first available size. */
 export function defaultPicks(p: Product): Picks {
@@ -200,7 +208,10 @@ export function toOrderLines(products: Product[], lines: CartLine[]): OrderLine[
     const p = products.find((x) => x.id === l.productId);
     if (!p) return [];
     const picks = picksText(p, l.picks);
-    return [{ productId: p.id, name: p.name, qty: l.qty, price: unitPriceOf(p, l.picks), picks, options: picks?.en, note: l.note?.trim() || undefined }];
+    const sz = sizeGroup(p);
+    const list = listPriceOf(p, l.picks);
+    const now = unitPriceOf(p, l.picks);
+    return [{ productId: p.id, name: p.name, qty: l.qty, price: now, listPrice: now !== list ? list : undefined, picks, options: picks?.en, note: l.note?.trim() || undefined, sizeId: sz ? l.picks[sz.id]?.[0] : undefined }];
   });
 }
 /** "Fries, Large, extra cheese, no salt" (+ note) for receipts and the store. */
@@ -208,4 +219,42 @@ export function lineLabel(l: OrderLine, lang: 'en' | 'ar') {
   const name = l.name[lang] || l.name.en || l.name.ar;
   const extra = l.picks ? l.picks[lang] || l.picks.en : l.options;
   return `${name}${extra ? (lang === 'ar' ? '، ' : ', ') + extra : ''}`;
+}
+
+// ---------- stock ----------
+/** How many can still be ordered (empty stock = no limit → Infinity). Stock already goes down for held and paid orders. */
+export function stockLeft(p: Product, sizeId?: string): number {
+  const sz = sizeId ? sizeGroup(p)?.choices.find((c) => c.id === sizeId) : undefined;
+  const a = p.stock === undefined || p.stock === null ? Infinity : Math.max(0, p.stock);
+  const b = sz && sz.stock !== undefined && sz.stock !== null ? Math.max(0, sz.stock) : Infinity;
+  return Math.min(a, b);
+}
+/** The first line that asks for more than is left (checked in the cart and again at payment). */
+export function stockProblem(products: Product[], lines: OrderLine[]): { productId: string; name: OrderLine['name']; left: number } | null {
+  const want = new Map<string, number>();
+  for (const l of lines) {
+    want.set(l.productId, (want.get(l.productId) ?? 0) + l.qty);
+    if (l.sizeId) want.set(l.productId + '|' + l.sizeId, (want.get(l.productId + '|' + l.sizeId) ?? 0) + l.qty);
+  }
+  for (const l of lines) {
+    const p = products.find((x) => x.id === l.productId);
+    if (!p) continue;
+    const all = stockLeft(p);
+    if ((want.get(p.id) ?? 0) > all) return { productId: p.id, name: p.name, left: all };
+    if (l.sizeId) {
+      const sz = stockLeft(p, l.sizeId);
+      if ((want.get(p.id + '|' + l.sizeId) ?? 0) > sz) return { productId: p.id, name: p.name, left: sz };
+    }
+  }
+  return null;
+}
+/** Change stock for the lines of an order (−1 when ordered, +1 when it comes back). */
+export function moveStock(products: Product[], lines: OrderLine[], sign: 1 | -1) {
+  for (const l of lines) {
+    const p = products.find((x) => x.id === l.productId);
+    if (!p) continue;
+    if (p.stock !== undefined && p.stock !== null) p.stock = Math.max(0, p.stock + sign * l.qty);
+    const sz = l.sizeId ? sizeGroup(p)?.choices.find((c) => c.id === l.sizeId) : undefined;
+    if (sz && sz.stock !== undefined && sz.stock !== null) sz.stock = Math.max(0, sz.stock + sign * l.qty);
+  }
 }

@@ -236,7 +236,7 @@ export function StoreMore(_: ScreenProps) {
       {item('store', L.t('storePage'), 'storePageEdit')}
       {item('chat', L.t('reviewsLbl'), 'storeReviews')}
       {item('chart', L.t('salesStatements'), 'storeSales')}
-      {item('tag', L.t('offers'), 'offers')}
+      {item('tag', L.t('discounts'), 'offers')}
       {item('settings', L.t('settingsLbl'), 'storeSettings')}
       <Gap h={18} />
       <Btn v="outline" title={L.t('backToUser')} onPress={() => { app.setSession({ role: 'user' }); app.resetTo(firstTab('user')); }} />

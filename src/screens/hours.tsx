@@ -19,45 +19,50 @@ import type { ScreenProps } from './registry';
 export type Week = Record<number, DayHours>;
 const ORDER = [6, 0, 1, 2, 3, 4, 5]; // Saturday first (Saudi week)
 const ITEM_H = 44;
-const STEPS = Array.from({ length: 96 }).map((_, i) => i * 15);
 
-/** "9:00 AM" (or "2:00 AM (next day)" for times after midnight). */
+/** "9:00 AM", "12:00 AM (midnight)" for the end of the day, "2:00 AM (next day)" after midnight. */
 export function timeText(min: number, L: ReturnType<typeof useL>) {
-  const next = min >= 1440;
+  if (min === 1440) return `${timeLabel('00:00', L.lang)} ${L.t('midnight')}`;
+  const next = min > 1440;
   return `${timeLabel(hhmm(min % 1440), L.lang)}${next ? ` ${L.t('nextDay')}` : ''}`;
 }
+/** A day row shows "Open 24 hours" in words for 12:00 AM – 12:00 AM. */
+export const is24 = (rs: Range[]) => rs.length === 1 && rs[0].from === 0 && rs[0].to >= 1440;
 const copyWeek = (w: Week): Week => JSON.parse(JSON.stringify(w ?? {}));
 
-// ---------- scroll time picker ----------
-function Wheel({ value, onChange }: { value: number; onChange: (m: number) => void }) {
-  const L = useL();
+// ---------- time picker: three wheels (hour · minutes · AM/PM) that stop exactly on a value ----------
+export function WheelCol({ items, value, onChange, width }: { items: { v: number; label: string }[]; value: number; onChange: (v: number) => void; width: number }) {
   const ref = useRef<ScrollView>(null);
-  const idx = Math.max(0, STEPS.indexOf(value % 1440));
+  const idx = Math.max(0, items.findIndex((x) => x.v === value));
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     setTimeout(() => ref.current?.scrollTo({ y: idx * ITEM_H, animated: false }), 30);
   }, []);
   const settle = (y: number) => {
-    const i = Math.max(0, Math.min(STEPS.length - 1, Math.round(y / ITEM_H)));
-    if (STEPS[i] !== value % 1440) onChange(STEPS[i]);
+    const i = Math.max(0, Math.min(items.length - 1, Math.round(y / ITEM_H)));
+    ref.current?.scrollTo({ y: i * ITEM_H, animated: true }); // always stops exactly on a value
+    if (items[i].v !== value) onChange(items[i].v);
   };
   return (
-    <View style={{ height: ITEM_H * 5, overflow: 'hidden' }}>
-      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: ITEM_H * 2, height: ITEM_H, backgroundColor: C.selBg, borderRadius: 10, borderWidth: 1.5, borderColor: C.primary }} />
+    <View style={{ width, height: ITEM_H * 5, overflow: 'hidden' }}>
       <ScrollView
         ref={ref}
         snapToInterval={ITEM_H}
+        snapToAlignment="start"
         decelerationRate="fast"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingVertical: ITEM_H * 2 }}
         onMomentumScrollEnd={(e) => settle(e.nativeEvent.contentOffset.y)}
-        onScrollEndDrag={(e) => settle(e.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const y = e.nativeEvent.contentOffset.y;
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => settle(y), 180);
+        }}
+        scrollEventThrottle={32}
       >
-        {STEPS.map((m) => (
-          <Pressable key={m} onPress={() => { onChange(m); ref.current?.scrollTo({ y: STEPS.indexOf(m) * ITEM_H, animated: true }); }} style={{ height: ITEM_H, justifyContent: 'center' }}>
-            <T size={m === value % 1440 ? 20 : 17} w={m === value % 1440 ? 'b' : 'r'} color={m === value % 1440 ? C.ink : C.sub} center>
-              {timeLabel(hhmm(m), L.lang)}
-            </T>
+        {items.map((it, i) => (
+          <Pressable key={it.v} onPress={() => { onChange(it.v); ref.current?.scrollTo({ y: i * ITEM_H, animated: true }); }} style={{ height: ITEM_H, justifyContent: 'center' }}>
+            <T size={it.v === value ? 22 : 18} w={it.v === value ? 'b' : 'r'} color={it.v === value ? C.ink : C.sub} center>{it.label}</T>
           </Pressable>
         ))}
       </ScrollView>
@@ -65,15 +70,44 @@ function Wheel({ value, onChange }: { value: number; onChange: (m: number) => vo
   );
 }
 
+const HOURS = Array.from({ length: 12 }).map((_, i) => ({ v: i + 1, label: String(i + 1) }));
+const MINS = [0, 15, 30, 45].map((m) => ({ v: m, label: String(m).padStart(2, '0') }));
+function Wheels({ value, onChange }: { value: number; onChange: (m: number) => void }) {
+  const L = useL();
+  const m24 = value % 1440;
+  const h24 = Math.floor(m24 / 60);
+  const pm = h24 >= 12 ? 1 : 0;
+  const h12 = ((h24 + 11) % 12) + 1;
+  const mm = Math.round((m24 % 60) / 15) * 15 % 60;
+  const make = (h: number, mi: number, p: number) => ((h % 12) + (p ? 12 : 0)) * 60 + mi;
+  const cols = [
+    <WheelCol key="h" width={80} items={HOURS} value={h12} onChange={(h) => onChange(make(h, mm, pm))} />,
+    <T key="c" size={22} w="b">:</T>,
+    <WheelCol key="m" width={80} items={MINS} value={mm} onChange={(mi) => onChange(make(h12, mi, pm))} />,
+    <WheelCol key="p" width={80} items={[{ v: 0, label: L.t('amWord') }, { v: 1, label: L.t('pmWord') }]} value={pm} onChange={(p) => onChange(make(h12, mm, p))} />,
+  ];
+  return (
+    <View style={{ height: ITEM_H * 5, justifyContent: 'center' }}>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: ITEM_H * 2, height: ITEM_H, backgroundColor: C.selBg, borderRadius: 10, borderWidth: 1.5, borderColor: C.primary }} />
+      <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 }}>{cols}</View>
+    </View>
+  );
+}
+
+/** "Done" saves what is shown; "Cancel" changes nothing. */
 export function TimeSheet({ open, title, value, onPick, onClose }: { open: boolean; title: string; value: number; onPick: (m: number) => void; onClose: () => void }) {
   const L = useL();
   const [v, setV] = useState(value);
   useEffect(() => setV(value % 1440), [open, value]);
   return (
     <Sheet visible={open} onClose={onClose}>
-      <T size={20} w="b" style={{ marginBottom: 10 }}>{title}</T>
-      {open ? <Wheel value={v} onChange={setV} /> : null}
-      <Btn title={L.t('done')} style={{ marginTop: 14 }} onPress={() => { onPick(v); onClose(); }} />
+      <T size={20} w="b" style={{ marginBottom: 6 }}>{title}</T>
+      <T size={15} color={C.sub} style={{ marginBottom: 6 }}>{timeLabel(hhmm(v), L.lang)}</T>
+      {open ? <Wheels value={v} onChange={setV} /> : null}
+      <View style={{ flexDirection: L.row, gap: 10, marginTop: 14 }}>
+        <Btn flex v="outline" title={L.t('cancelWord')} onPress={onClose} />
+        <Btn flex title={L.t('done')} onPress={() => { onPick(v); onClose(); }} />
+      </View>
     </Sheet>
   );
 }
@@ -90,6 +124,15 @@ function addBreak(rs: Range[], from?: number, to?: number): Range[] {
   return rs.flatMap((x) => (x === r ? [{ from: r.from, to: a }, { from: b, to: r.to }] : [x])).sort((x, y) => x.from - y.from);
 }
 
+/** A new shift after the last one (up to 3 a day, never overlapping). */
+function addShift(rs: Range[]): Range[] | null {
+  if (rs.length >= 3) return null;
+  const last = rs[rs.length - 1];
+  const from = last ? last.to + 60 : 9 * 60;
+  if (from >= 1440 - 30) return null;
+  return [...rs, { from, to: Math.min(1440, from + 180) }];
+}
+
 /** One row per day: name, on/off switch, hours ("9:00 AM - 11:00 PM"), add break, copy to other days. */
 export function WeekEditor({ value, onChange, base }: { value: Week; onChange: (w: Week) => void; base?: Range[] }) {
   const L = useL();
@@ -102,6 +145,7 @@ export function WeekEditor({ value, onChange, base }: { value: Week; onChange: (
   const setDay = (d: number, h: DayHours) => onChange({ ...w, [d]: h });
   const firstOpen = ORDER.map(day).find((h) => !h.closed && h.ranges.length);
   const cur = target ? day(target.day).ranges[target.i] : null;
+  const app = useApp();
   const pick = (m: number) => {
     if (!target) return;
     const h = day(target.day);
@@ -111,15 +155,17 @@ export function WeekEditor({ value, onChange, base }: { value: Week; onChange: (
       const len = r.to - r.from;
       r.from = m;
       if (r.to <= m) r.to = m + Math.max(60, len);
-    } else r.to = m <= r.from % 1440 && r.from < 1440 ? m + 1440 : m; // earlier than the start = after midnight
-    setDay(target.day, { ranges: rs.sort((a, b) => a.from - b.from) });
+    } else r.to = m <= r.from % 1440 && r.from < 1440 ? m + 1440 : m; // 12:00 AM or earlier than the start = midnight / after midnight
+    const sorted = rs.sort((a, b) => a.from - b.from);
+    if (sorted.some((x, i) => i > 0 && sorted[i - 1].to > x.from)) return app.toast(L.t('shiftsOverlap'));
+    setDay(target.day, { ranges: sorted });
   };
   return (
     <View>
       <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
         <Chip title={L.t('sameEveryDay')} onPress={() => firstOpen && onChange(Object.fromEntries(ORDER.map((d) => [d, { ranges: firstOpen.ranges.map((r) => ({ ...r })) }])))} />
         <Chip title={L.t('open24')} onPress={() => onChange(Object.fromEntries(ORDER.map((d) => [d, { ranges: [{ from: 0, to: 1440 }] }])))} />
-        <Chip title={L.t('fridayPrayer')} onPress={() => { const f = day(5); if (!f.closed) setDay(5, { ranges: addBreak(f.ranges, 11 * 60 + 30, 13 * 60) }); }} />
+        <Chip title={L.t('fridayPrayer')} onPress={() => { const f = day(5); if (!f.closed && f.ranges.length < 3) setDay(5, { ranges: addBreak(f.ranges, 11 * 60 + 30, 13 * 60) }); }} />
       </View>
       {ORDER.map((d) => {
         const h = day(d);
@@ -138,7 +184,11 @@ export function WeekEditor({ value, onChange, base }: { value: Week; onChange: (
             </View>
             {on ? (
               <View style={{ gap: 8, marginTop: 8 }}>
-                {h.ranges.map((r, i) => (
+                {is24(h.ranges) ? (
+                  <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8 }}>
+                    <TimeBtn text={L.t('open24Words')} onPress={() => setDay(d, { ranges: [{ from: 9 * 60, to: 22 * 60 }] })} />
+                  </View>
+                ) : h.ranges.map((r, i) => (
                   <View key={i} style={{ flexDirection: L.row, alignItems: 'center', gap: 8 }}>
                     <TimeBtn text={timeText(r.from, L)} onPress={() => setTarget({ day: d, i, end: 'from' })} />
                     <T size={15} color={C.sub}>–</T>
@@ -150,9 +200,9 @@ export function WeekEditor({ value, onChange, base }: { value: Week; onChange: (
                     ) : null}
                   </View>
                 ))}
-                {!(h.ranges.length === 1 && h.ranges[0].from === 0 && h.ranges[0].to >= 1440) ? (
-                  <Pressable onPress={() => setDay(d, { ranges: addBreak(h.ranges) })} hitSlop={6} style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start' }}>
-                    <T size={13} w="s" color={C.primary}>{`+ ${L.t('addBreakBtn')}`}</T>
+                {!is24(h.ranges) && h.ranges.length < 3 ? (
+                  <Pressable onPress={() => { const n = addShift(h.ranges); if (n) setDay(d, { ranges: n }); else app.toast(L.t('maxShifts')); }} hitSlop={6} style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start' }}>
+                    <T size={13} w="s" color={C.primary}>{L.t('addShift')}</T>
                   </Pressable>
                 ) : null}
               </View>

@@ -1,7 +1,7 @@
 import type React from 'react';
 import type { L10n, Role, Store } from '../data/types';
 import type { IconName } from '../ui/Icon';
-import { AdminHome, AdminRefunds, AdminReports, AdminStores, AdminUsers } from './admin';
+import { AdminHome, AdminRefunds, AdminReports, AdminUsers } from './admin';
 import { Otp, Signup, Welcome } from './auth';
 import { HoursEdit } from './hours';
 import { StoreTerms, UserTerms } from './terms';
@@ -16,11 +16,13 @@ import { ProductEdit } from './productedit';
 import { ProductPage } from './productpage';
 import { StoreToday } from './storehome';
 import { Booking } from './booking';
-import { Offers, StaffEdit, StaffList, StorePageEdit, StoreReviews, StoreSales, StoreSettings } from './owner2';
+import { StaffEdit, StaffList, StorePageEdit, StoreReviews, StoreSales, StoreSettings } from './owner2';
 import { Balance, MyPost, MyPosts, PostEdit, ReviewClaim, Sold, SoldPrice, WhoBought } from './seller';
 import { AdminPayment, AdminPayments } from './payments';
 import { Cart, Checkout, StorePage } from './store';
 import { HoldHelp } from './paybits';
+import { StoreDiscounts } from './discounts';
+import { AdminStoreReview, AdminStoresV2 } from './adminreview';
 import { Wizard } from './wizard';
 
 export type ScreenProps = { params: Record<string, any>; route?: any };
@@ -33,9 +35,9 @@ export const SCREENS: Record<string, React.ComponentType<ScreenProps>> = {
   me: Me, editProfile: EditProfile, help: Help, notices: Notices, saved: Saved, purchases: Purchases, bookings: Bookings,
   myPosts: MyPosts, myPost: MyPost, postEdit: PostEdit, whoBought: WhoBought, soldPrice: SoldPrice, sold: Sold, reviewClaim: ReviewClaim, balance: Balance,
   storeToday: StoreToday, storeOrders: StoreOrders, storeCalendar: StoreCalendar, storeProducts: StoreProducts, storeMore: StoreMore, productEdit: ProductEdit,
-  staff: StaffList, staffEdit: StaffEdit, hours: HoursEdit, storePageEdit: StorePageEdit, storeReviews: StoreReviews, storeSales: StoreSales, offers: Offers, storeSettings: StoreSettings,
+  staff: StaffList, staffEdit: StaffEdit, hours: HoursEdit, storePageEdit: StorePageEdit, storeReviews: StoreReviews, storeSales: StoreSales, offers: StoreDiscounts, storeSettings: StoreSettings,
   wizard: Wizard,
-  adminHome: AdminHome, adminStores: AdminStores, adminRefunds: AdminRefunds, adminReports: AdminReports, adminUsers: AdminUsers, adminPayments: AdminPayments, adminPayment: AdminPayment,
+  adminHome: AdminHome, adminStores: AdminStoresV2, adminStoreReview: AdminStoreReview, adminRefunds: AdminRefunds, adminReports: AdminReports, adminUsers: AdminUsers, adminPayments: AdminPayments, adminPayment: AdminPayment,
 };
 
 export type TabDef = { id: string; title: L10n; icon: IconName; plus?: string };

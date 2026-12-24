@@ -14,9 +14,9 @@
  */
 import { clockNow } from '../core/clock';
 import { round2 } from '../i18n';
-import { DAY, findStore, notify, notifyAdmins, startMs, uid, updateDue } from './core';
+import { createRefund, DAY, findStore, notify, notifyAdmins, startMs, uid, updateDue } from './core';
 import { addSar, cardCost, costKeyOf, fromH, toH } from './fees';
-import type { CardType, DB, OrderPay, StoreOrder } from './types';
+import type { CardType, DB, OrderPay, RefundReason, StoreOrder } from './types';
 
 // ---------- simulated payment company (demo) ----------
 /** Replace these three calls with the real payment company's API (through a server) later. */
@@ -105,6 +105,68 @@ export function payAgain(d: DB, o: StoreOrder) {
     if (l.orderId === o.id && l.held) l.held = false;
   });
   updateDue(d, o.buyerId);
+}
+
+/** After the money is taken, the payment company can still reverse it for about 2 hours. */
+export const REVERSE_MS = 2 * 3600 * 1000;
+export const reversible = (o: StoreOrder) => o.pay?.state === 'paid' && !!o.pay.capturedAt && clockNow() < o.pay.capturedAt + REVERSE_MS;
+
+/** B) Reverse a taken payment in full (an earlier sale fee in it goes back to "you owe"). False if it can't (then a refund is made). */
+export function reversePayment(d: DB, o: StoreOrder): boolean {
+  if (!reversible(o) || !gateway.release(d, o.pay!.ref)) return false;
+  d.ledger = d.ledger.filter((l) => !(l.orderId === o.id && (l.kind === 'payment' || l.kind === 'credit_used')));
+  Object.assign(o.pay!, { state: 'released', releasedAt: clockNow(), reversed: true } as Partial<OrderPay>);
+  o.fee = 0;
+  updateDue(d, o.buyerId);
+  notify(d, o.buyerId, { en: `Cancelled. Your SAR ${o.charged} payment was reversed in full.`, ar: `تم الإلغاء. أُعيدت دفعتك ${o.charged} ريال كاملة.` }, { screen: 'orderDetail', params: { orderId: o.id } });
+  return true;
+}
+
+export type MoneyBack = 'release' | 'reverse' | 'refund' | 'none';
+/**
+ * The same rule everywhere (cancelled, rejected, unanswered, approved problem report):
+ * A) only held → release all of it; B) taken but still reversible → reverse all of it; C) too late → refund the order
+ * and its small order fee, and the customer chooses app balance or card (card after 3 days). If B fails, C.
+ */
+export function returnMoney(d: DB, o: StoreOrder, reason: RefundReason): MoneyBack {
+  if (isHeld(o)) {
+    releasePayment(d, o);
+    return 'release';
+  }
+  if (reversePayment(d, o)) return 'reverse';
+  createRefund(d, o, reason);
+  return o.refundId ? 'refund' : 'none';
+}
+
+/** What the customer gets back if this is cancelled now (shown before Cancel). */
+export function cancelPreview(d: DB, o: StoreOrder, byBuyer: boolean): { kind: MoneyBack; amount: number } {
+  if (isHeld(o)) return { kind: 'release', amount: o.charged };
+  if (byBuyer && o.booking) {
+    const s = findStore(d, o.storeId);
+    const until = startMs(o.booking.day, o.booking.time) - (s?.cancelHours ?? 2) * 3600 * 1000;
+    if (clockNow() >= until) return { kind: 'none', amount: 0 };
+  }
+  if (byBuyer && o.kind === 'order' && o.status !== 'new') return { kind: 'none', amount: 0 };
+  if (reversible(o)) return { kind: 'reverse', amount: o.charged };
+  return { kind: 'refund', amount: addSar(o.total, o.smallFee ?? 0) };
+}
+
+/** Each unpaid used-item sale fee on its own: item, sale price, the 3% still owed and the date (oldest first). */
+export function unpaidSales(d: DB, userId: string): { saleId: string; itemTitle: { en?: string; ar?: string }; price: number; fee: number; at: number }[] {
+  let owed = toH(Math.max(0, d.ledger.filter((l) => l.userId === userId).reduce((a, l) => a + l.amount, 0)));
+  const fees = d.ledger.filter((l) => l.userId === userId && (l.kind === 'fee' || l.kind === 'change') && l.saleId).sort((a, b) => b.at - a.at);
+  const bySale = new Map<string, number>();
+  for (const l of fees) bySale.set(l.saleId!, (bySale.get(l.saleId!) ?? 0) + toH(l.amount));
+  const out: { saleId: string; itemTitle: { en?: string; ar?: string }; price: number; fee: number; at: number }[] = [];
+  for (const [saleId, feeH] of bySale) {
+    if (owed <= 0) break;
+    const sale = d.sales.find((x) => x.id === saleId);
+    const it = sale && d.items.find((x) => x.id === sale.itemId);
+    const part = Math.min(feeH, owed);
+    owed -= part;
+    out.push({ saleId, itemTitle: it?.title ?? {}, price: sale?.price ?? 0, fee: fromH(part), at: sale?.at ?? 0 });
+  }
+  return out.reverse();
 }
 
 /** Money is taken for these (older orders without payment details count as paid). */

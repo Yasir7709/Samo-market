@@ -122,6 +122,7 @@ export interface OptChoice {
   name: L10n;
   price: number; // size: full price; choice/extra: added price; remove: 0
   available: boolean;
+  stock?: number; // sizes: own stock (empty = no limit)
 }
 export interface OptGroup {
   id: string;
@@ -147,6 +148,7 @@ export interface Product {
   prepMinutes?: number;
   options?: OptGroup[];
   calories?: number;
+  sale?: { id: string; kind: 'pct' | 'sar'; value: number; start: string; end: string; base: number }; // approved store discount (with licence)
   sellHours?: Range; // daily hours when it is sold (minutes from midnight)
   ingredients?: L10n;
   allergy?: L10n;
@@ -183,8 +185,23 @@ export interface Staff {
   removed?: boolean;
 }
 
-export type StoreType = 'bakery' | 'cafe' | 'restaurant' | 'barber' | 'home' | 'shop' | 'other';
-export type StoreStatus = 'draft' | 'pending' | 'approved' | 'changes' | 'suspended';
+export type StoreType = 'bakery' | 'cafe' | 'restaurant' | 'barber' | 'salon' | 'laundry' | 'bodycare' | 'home' | 'shop' | 'other';
+export type StoreStatus = 'draft' | 'pending' | 'approved' | 'changes' | 'suspended' | 'rejected';
+/** Store papers (private: only the store's owner and Admin see them). */
+export type PaperKind = 'cr' | 'freelance' | 'family' | 'balady' | 'sitePermit' | 'signPhoto' | 'health' | 'vat';
+export interface Paper {
+  id: string;
+  kind: PaperKind;
+  who?: string; // health certificates: staff id or "owner"
+  number?: string;
+  expiry?: string; // dayKey
+  file?: string; // photo or PDF
+  isPdf?: boolean;
+  review?: 'ok' | 'change'; // Admin
+  reason?: string; // Admin: what to change
+  viewedAt?: number; // Admin opened it
+  warned?: number[]; // expiry warnings sent (30, 7 days)
+}
 
 export interface Offer {
   id: string;
@@ -212,7 +229,14 @@ export interface Store {
   ramadan?: Record<number, DayHours>;
   ramadanOn?: boolean;
   holidays: string[]; // dayKeys closed
-  savedGroups?: OptGroup[]; // option groups the store saved to reuse on many products
+  savedGroups?: OptGroup[];
+  discounts?: Discount[];
+  bizKind?: 'shop' | 'home' | 'self'; // how the store works (decides which papers it needs)
+  papers?: Paper[];
+  vatRegistered?: boolean;
+  useSitePermit?: boolean; // the site uses a permit from its operator instead of a Balady licence
+  pinConfirmed?: boolean; // the store confirmed its map pin
+  reviewLog?: { at: number; by: string; action: string; note?: string }[]; // discounts with a Ministry of Commerce licence (Admin approves) // option groups the store saved to reuse on many products
   pickup: boolean;
   delivery: boolean;
   deliveryAreas: AreaId[];
@@ -238,6 +262,21 @@ export interface Store {
   agreedAt?: number; // agreed to the store terms (last step of Add my store)
 }
 
+export interface Discount {
+  id: string;
+  kind: 'pct' | 'sar';
+  value: number;
+  productIds: string[]; // empty = all products
+  start: string; // dayKey
+  end: string; // dayKey
+  licence: { number: string; photo?: string; from: string; to: string };
+  status: 'pending' | 'approved' | 'rejected';
+  reason?: string;
+  createdAt: number;
+  decidedBy?: string;
+  decidedAt?: number;
+}
+
 export type OrderStatus = 'new' | 'accepted' | 'ready' | 'completed' | 'cancelled' | 'noshow';
 
 export interface OrderLine {
@@ -248,6 +287,8 @@ export interface OrderLine {
   options?: string; // old orders: e.g. "Large"
   picks?: L10n; // every choice in both languages, e.g. "Large, extra cheese, no salt"
   note?: string; // customer note, e.g. the text on a cake
+  sizeId?: string; // the size chosen (for size stock)
+  listPrice?: number; // price before a store discount (shown crossed out)
 }
 
 /** Money for one order: held on the card first, taken later (bookings: when free cancellation ends; orders: when the store accepts). */
@@ -262,6 +303,7 @@ export interface OrderPay {
   failedAt?: number;
   releasePending?: number; // a release that failed and will be tried again (count)
   takenNow?: boolean; // booked after free cancellation ended: taken at once
+  reversed?: boolean; // taken, then reversed in full within about 2 hours (nothing kept)
 }
 /** A booking time reserved for 5 minutes while the customer is on the payment page. */
 export interface SlotLock {
@@ -307,6 +349,9 @@ export interface StoreOrder {
   reviewed?: boolean;
   reminded?: boolean; // 2-hour booking reminder sent
   pay?: OrderPay;
+  stockTaken?: boolean; // stock was reduced for this order (returned when cancelled, rejected or unanswered)
+  restocked?: boolean; // returned items put back in stock by the store
+  openedAt?: number; // the store opened this new order (the sound and the top message stop)
   answerBy?: number; // orders: cancelled with the hold released if the store has not answered by then
   nudged?: number[]; // minutes after which the store was reminded (2, 5)
   proposal?: { staffId: string; day: string; time: string; at: number }; // another time offered by the store
@@ -393,7 +438,8 @@ export interface Settings {
   minOrderAll?: number; // SAR 5: minimum order or booking
   cardCosts?: Partial<Record<'mada' | 'saudi' | 'foreign', { pct: number; fixed: number }>>; // estimated card costs (Admin)
   cardVatPct?: number; // 15
-  releaseCost?: number; // cost of releasing a hold (SAR 0 by default)
+  releaseCost?: number;
+  paperRules?: { shop?: PaperKind[]; home?: PaperKind[]; self?: PaperKind[]; healthTypes?: string[] }; // required papers (Admin can change) // cost of releasing a hold (SAR 0 by default)
   demoFailCapture?: boolean; // demo: the next "take the money" fails
   demoFailRelease?: boolean; // demo: the next "release the hold" fails once
 }

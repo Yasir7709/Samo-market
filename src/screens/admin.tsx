@@ -9,6 +9,7 @@ import { C } from '../theme';
 import { Btn, Card, Chip, ChipRow, Empty, Field, Header, KV, MoneyCard, Pic, Screen, SectionTitle, Stepper, SwitchRow, T } from '../ui/kit';
 import { Pill } from './bits';
 import { cardCosts, feeSettings, smallOrderFee } from '../data/fees';
+import { PAPER_NAMES, paperRules } from '../data/papers';
 import { cardName } from './payments';
 import { orderTitle, refundReasonText } from './orders';
 import type { ScreenProps } from './registry';
@@ -38,6 +39,7 @@ export function AdminHome(_: ScreenProps) {
   const st = db.settings;
   const fs0 = feeSettings(st);
   const costs = cardCosts(st);
+  const rules = paperRules(st);
   const me = app.session.userId!;
   const lists = adminLists(db);
   const [cat, setCat] = useState('');
@@ -103,6 +105,27 @@ export function AdminHome(_: ScreenProps) {
         })}
         <SettingRow title={L.t('vatLbl')} sub={L.pct(st.cardVatPct ?? 15)} value={st.cardVatPct ?? 15} min={0} max={30} onChange={(n) => repo.adminSetSettings(me, { cardVatPct: n })} />
         <SettingRow title={L.t('releaseCostLbl')} sub={L.m(st.releaseCost ?? 0)} value={Math.round((st.releaseCost ?? 0) * 100)} min={0} max={500} onChange={(n) => repo.adminSetSettings(me, { releaseCost: n / 100 })} />
+      </Card>
+      <SectionTitle title={L.t('paperRulesLbl')} />
+      <Card>
+        {(['shop', 'home', 'self'] as const).map((k) => (
+          <View key={k} style={{ marginBottom: 10 }}>
+            <T size={15} w="s" style={{ marginBottom: 6 }}>{L.t(k === 'shop' ? 'bizShop' : k === 'home' ? 'bizHome' : 'bizSelf')}</T>
+            <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 6 }}>
+              {(['cr', 'freelance', 'family', 'balady', 'signPhoto'] as const).map((pk) => {
+                const on = rules[k].includes(pk);
+                return <Chip key={pk} title={L.tr(PAPER_NAMES[pk])} selected={on} onPress={() => repo.adminSetSettings(me, { paperRules: { ...rules, [k]: on ? rules[k].filter((x) => x !== pk) : [...rules[k], pk] } })} />;
+              })}
+            </View>
+          </View>
+        ))}
+        <T size={15} w="s" style={{ marginBottom: 6 }}>{L.tr(PAPER_NAMES.health)}</T>
+        <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 6 }}>
+          {['bakery', 'cafe', 'restaurant', 'barber', 'salon', 'laundry', 'bodycare', 'home', 'shop', 'other'].map((t) => {
+            const on = rules.healthTypes.includes(t);
+            return <Chip key={t} title={L.t(('s' + t) as any)} selected={on} onPress={() => repo.adminSetSettings(me, { paperRules: { ...rules, healthTypes: on ? rules.healthTypes.filter((x) => x !== t) : [...rules.healthTypes, t] } })} />;
+          })}
+        </View>
       </Card>
       <SectionTitle title={L.t('demoTools')} />
       <Card>
@@ -220,12 +243,12 @@ export function AdminRefunds(_: ScreenProps) {
               <>
                 <Field style={{ marginTop: 8 }} value={reason[r.id] ?? ''} onChangeText={(t) => setReason({ ...reason, [r.id]: t })} placeholder={L.t('reasonLbl')} />
                 <View style={{ flexDirection: L.row, gap: 8, marginTop: 8 }}>
-                  <Btn small flex title={L.t('approveRefund')} disabled={!reason[r.id]} onPress={() => repo.adminApproveRefund(me, r.id, reason[r.id])} />
-                  <Btn small flex v="outline" title={L.t('denyRefund')} disabled={!reason[r.id]} onPress={() => repo.adminDenyRefund(me, r.id, reason[r.id])} />
+                  <Btn small flex title={L.t('approveRefund')} disabled={!reason[r.id]} onPress={async () => { if (await app.confirm({ title: L.t('adminRefundQ', { p: L.m(r.amount) }), text: reason[r.id], yes: L.t('yesApprove') })) repo.adminApproveRefund(me, r.id, reason[r.id]); }} />
+                  <Btn small flex v="outline" title={L.t('denyRefund')} disabled={!reason[r.id]} onPress={async () => { if (await app.confirm({ title: L.t('adminDenyQ', { p: L.m(r.amount) }), text: reason[r.id], yes: L.t('yesConfirm'), danger: true })) repo.adminDenyRefund(me, r.id, reason[r.id]); }} />
                 </View>
               </>
             ) : null}
-            {r.status === 'card_pending' ? <Btn small v="outline" style={{ marginTop: 8 }} title={L.t('markCardDone')} onPress={() => repo.adminCardRefundDone(me, r.id)} /> : null}
+            {r.status === 'card_pending' ? <Btn small v="outline" style={{ marginTop: 8 }} title={L.t('markCardDone')} onPress={async () => { if (await app.confirm({ title: L.t('adminCardDoneQ', { p: L.m(r.amount) }), yes: L.t('yesConfirm') })) repo.adminCardRefundDone(me, r.id); }} /> : null}
           </Card>
         );
       }) : <Empty text={L.t('noneHere')} />}

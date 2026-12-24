@@ -7,7 +7,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { dayKey, round2 } from '../i18n';
 import { addSar, feeSettings, fromH, smallOrderFee, toH } from './fees';
 import { fixOptions } from './menu';
-import { DEMO_PRODUCTS, demoBookedTimes, makeSeed, PATCH, seedPayments } from './seed';
+import { expiredRequired } from './papers';
+import { DEMO_PRODUCTS, demoBookedTimes, demoPapers, makeSeed, PATCH, seedPayments } from './seed';
 import type { DayHours, DB, Item, L10n, Lang, Notice, OrderLine, Range, Refund, RefundReason, Staff, Store, StoreOrder, Text } from './types';
 
 export const KEY = 'village-market-db';
@@ -97,6 +98,7 @@ export function storeDay(s: Store, day: string): DayHours {
 /** Customers can order or book unless the store is temporarily closed, suspended or not approved. Closed for the night is fine. */
 export function storeAccepting(s: Store) {
   if (s.status !== 'approved') return false;
+  if (expiredRequired(s, state.db.settings)) return false; // a required paper expired: new orders pause
   if (s.tempClosed && (!s.tempClosed.until || dayKey(clockNow()) < s.tempClosed.until)) return false;
   return true;
 }
@@ -262,7 +264,7 @@ export function quote(userId: string, storeId: string, lines: OrderLine[], deliv
   const d = state.db;
   const s = findStore(d, storeId)!;
   const subtotal = fromH(lines.reduce((a, l) => a + l.qty * toH(l.price), 0));
-  const offer = s.offers.find((o) => o.active && (!o.until || o.until >= dayKey(clockNow())));
+  const offer = undefined as undefined | { percent: number; title: L10n }; // discounts are in the item prices now (licensed, approved)
   const discount = offer ? round2((subtotal * offer.percent) / 100) : 0;
   const deliveryFee = delivery === 'delivery' ? s.deliveryFee : 0;
   const total = round2(subtotal - discount + deliveryFee);
@@ -349,10 +351,24 @@ export function normalize(d: DB): DB {
       // Payment details for older saved orders (money already taken in the old version; new bookings are confirmed).
       seedPayments(d.orders, d.ledger, clockNow(), d.settings.answerMinutes, true);
       d.settings.bookDaysAhead = d.settings.bookDaysAhead ?? 10;
+      demoDiscount(d);
+      demoPapers(d.stores, clockNow());
       d.patch = PATCH;
     }
   } catch {
     // keep what we have
   }
   return d;
+}
+
+/** Demo: Bakery 1's old "10% off cakes" becomes a licensed, approved discount: Cherry cake SAR 85 → 20% → SAR 68. */
+export function demoDiscount(d: DB) {
+  const st = d.stores.find((x) => x.id === 'st_bakery1');
+  const p = st?.products.find((x) => x.id === 'p_b1_cherry');
+  if (!st || !p || st.discounts?.some((x) => x.id === 'dc_demo')) return;
+  st.offers.forEach((o) => (o.active = false));
+  const start = dayKey(clockNow() - DAY);
+  const end = dayKey(clockNow() + 9 * DAY);
+  st.discounts = [{ id: 'dc_demo', kind: 'pct', value: 20, productIds: [p.id], start, end, licence: { number: 'DL-2026-104582', photo: 'art:cake', from: start, to: end }, status: 'approved', createdAt: clockNow() - DAY, decidedBy: 'u_admin', decidedAt: clockNow() - DAY + 3600000 }, ...(st.discounts ?? [])];
+  p.sale = { id: 'dc_demo', kind: 'pct', value: 20, start, end, base: p.price };
 }

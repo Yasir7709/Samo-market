@@ -1,14 +1,23 @@
 /** Data actions for stores: orders, bookings, refunds, reviews, staff, blocks, store setup, and admin. */
 import { clock, clockNow } from '../core/clock';
-import { capturePayment, captureTime, HOLD_MAX_DAYS, holdPayment, isHeld, LOCK_MINUTES, payAgain, releasePayment } from './payments';
+import { capturePayment, captureTime, HOLD_MAX_DAYS, holdPayment, isHeld, LOCK_MINUTES, payAgain, releasePayment, returnMoney, reversePayment } from './payments';
 import { dayKey } from '../i18n';
 import {
   balanceOf, createRefund, lastFeeSaleId, DAY, dateOf, fee, findStore, freeCancelUntil, freeTimes, hhmm, isOpenNow, logAdmin, MIN, nextOpening, notify, notifyAdmins,
   quote, staffFree, startMs, state, storeAccepting, textOf, toMin, uid, update, updateDue,
 } from './core';
-import type { AreaId, CardType, DayHours, L10n, OrderLine, PayMethod, Product, Refund, Settings, Staff, Store, StoreOrder } from './types';
+import type { AreaId, CardType, DB, DayHours, Discount, Paper, L10n, OrderLine, PayMethod, Product, Refund, Settings, Staff, Store, StoreOrder } from './types';
 import { addSar } from './fees';
+import { expiredRequired, PAPER_NAMES, paperFor, papersAllOk, requiredPapers } from './papers';
+import { listPriceOf, moveStock, stockProblem, unitPriceOf } from './menu';
 
+/** Cancelled, rejected or unanswered orders give their stock back (once). */
+function giveBackStock(d: DB, o: StoreOrder) {
+  if (o.kind !== 'order' || !o.stockTaken) return;
+  const st = findStore(d, o.storeId);
+  if (st) moveStock(st.products, o.lines, 1);
+  o.stockTaken = false;
+}
 /** Card behind a payment when none was chosen (demo): mada for mada, Visa otherwise. */
 const defaultCard = (m: PayMethod): CardType => (m === 'mada' ? 'mada' : 'visa');
 
@@ -19,6 +28,7 @@ export const shopRepo = {
     if (!s || !storeAccepting(s) || s.ownerId === buyerId || !lines.length) return null;
     const q = quote(buyerId, storeId, lines, delivery, useCredit);
     if (q.belowMin > 0) return null; // minimum order (SAR 5)
+    if (stockProblem(s.products, lines)) return null; // stock changed: take no money
     const id = uid('o');
     update((d) => {
       const st = findStore(d, storeId)!;
@@ -33,6 +43,8 @@ export const shopRepo = {
         answerBy: startAt + d.settings.answerMinutes * MIN, nudged: [],
       };
       d.orders.unshift(o);
+      moveStock(st.products, lines, -1); // two people can never buy the last item
+      o.stockTaken = true;
       holdPayment(d, o);
       notify(d, st.ownerId, { en: `New order: ${lines.map((l) => `${l.qty} ${l.name.en}`).join(', ')}. Accept or reject within ${d.settings.answerMinutes} minutes.`, ar: `طلب جديد: ${lines.map((l) => `${l.qty} ${l.name.ar}`).join('، ')}. اقبله أو ارفضه خلال ${d.settings.answerMinutes} دقائق.` }, { screen: 'storeOrder', params: { orderId: id } });
     });
@@ -88,7 +100,9 @@ export const shopRepo = {
     const team = s.staff.filter((st) => !st.removed && !st.paused && (staffId === 'any' || st.id === staffId) && (!st.serviceIds.length || st.serviceIds.includes(serviceId)));
     const chosen = team.find((st) => staffFree(state.db, s, st, day, toMin(time), minutes, lockId) && startMs(day, time) > clockNow());
     if (!chosen) return null;
-    const line: OrderLine = { productId: p.id, name: p.name, qty: 1, price: p.salePrice ?? p.price };
+    const now = unitPriceOf(p, {});
+    const list = listPriceOf(p, {});
+    const line: OrderLine = { productId: p.id, name: p.name, qty: 1, price: now, listPrice: now !== list ? list : undefined };
     const q = quote(buyerId, storeId, [line], 'pickup', useCredit);
     if (q.belowMin > 0) return null; // minimum booking (SAR 5)
     const id = uid('o');
@@ -119,10 +133,8 @@ export const shopRepo = {
       if ((status === 'completed' || status === 'noshow') && o.pay?.state === 'held') capturePayment(d, o);
       if (status === 'cancelled') {
         Object.assign(o, { rejectReason: reason, cancelledBy: 'store', fee: 0, proposal: undefined });
-        if (o.kind !== 'block') {
-          if (isHeld(o)) releasePayment(d, o);
-          else createRefund(d, o, o0.status === 'new' ? 'rejected' : 'store_cancelled');
-        }
+        if (o.kind !== 'block') returnMoney(d, o, o0.status === 'new' ? 'rejected' : 'store_cancelled');
+        giveBackStock(d, o);
       }
       if (o.kind === 'block') return;
       const names: Record<string, L10n> = {
@@ -131,6 +143,95 @@ export const shopRepo = {
         noshow: { en: 'marked as no-show (no refund)', ar: 'سُجّل كعدم حضور (بلا استرداد)' },
       };
       notify(d, o.buyerId, { en: `${s.name.en}: your ${o.kind === 'booking' ? 'booking' : 'order'} is ${names[status].en}.`, ar: `${s.name.ar}: ${o.kind === 'booking' ? 'حجزك' : 'طلبك'} ${names[status].ar}.` }, o.refundId && status === 'cancelled' ? { screen: 'refund', params: { refundId: o.refundId } } : { screen: 'orderDetail', params: { orderId } });
+    });
+  },
+  /** Store sends a discount with its licence; it shows only after Admin approves it. */
+  submitDiscount(storeId: string, disc: Omit<Discount, 'id' | 'status' | 'createdAt'>): string {
+    const id = uid('dc');
+    update((d) => {
+      const st = findStore(d, storeId);
+      if (!st) return;
+      (st.discounts = st.discounts ?? []).unshift({ ...disc, id, status: 'pending', createdAt: clockNow() });
+      notifyAdmins(d, { en: `Discount to approve: ${st.name.en}`, ar: `خصم بانتظار الموافقة: ${st.name.ar}` }, { screen: 'adminStores' });
+    });
+    return id;
+  },
+  /** Admin approves (the discount runs on its dates and ends by itself) or rejects with a reason. */
+  adminDecideDiscount(adminId: string, storeId: string, discId: string, approve: boolean, reason?: string) {
+    update((d) => {
+      const st = findStore(d, storeId);
+      const disc = st?.discounts?.find((x) => x.id === discId);
+      if (!st || !disc) return;
+      Object.assign(disc, { status: approve ? 'approved' : 'rejected', reason, decidedBy: adminId, decidedAt: clockNow() });
+      if (approve) {
+        for (const p of st.products) {
+          if (disc.productIds.length && !disc.productIds.includes(p.id)) continue;
+          p.sale = { id: disc.id, kind: disc.kind, value: disc.value, start: disc.start, end: disc.end < disc.licence.to ? disc.end : disc.licence.to, base: p.salePrice ?? p.price };
+        }
+      }
+      notify(d, st.ownerId, approve ? { en: 'Your discount was approved.', ar: 'تمت الموافقة على خصمك.' } : { en: `Your discount was not approved: ${reason ?? ''}`, ar: `لم تتم الموافقة على خصمك: ${reason ?? ''}` }, { screen: 'offers' });
+      logAdmin(d, adminId, approve ? 'approve_discount' : 'reject_discount', `${st.name.en} · ${disc.kind === 'pct' ? disc.value + '%' : 'SAR ' + disc.value}`);
+    });
+  },
+  /** Store adds or fixes a paper. A fixed paper waits for Admin again. */
+  savePaper(storeId: string, kind: Paper['kind'], who: string | undefined, patch: Partial<Paper>) {
+    update((d) => {
+      const st = findStore(d, storeId);
+      if (!st) return;
+      const list = (st.papers = st.papers ?? []);
+      let p = list.find((x) => x.kind === kind && (x.who ?? '') === (who ?? ''));
+      if (!p) list.push((p = { id: uid('pp'), kind, who }));
+      Object.assign(p, patch, { review: undefined, reason: undefined, viewedAt: undefined, warned: patch.expiry ? [] : p.warned });
+    });
+  },
+  /** Admin opened a paper (needed before marking it OK). */
+  adminViewPaper(storeId: string, paperId: string) {
+    update((d) => {
+      const p = findStore(d, storeId)?.papers?.find((x) => x.id === paperId);
+      if (p && !p.viewedAt) p.viewedAt = clockNow();
+    });
+  },
+  /** Admin: "OK" (only after opening it) or "Needs change" with a reason. */
+  adminReviewPaper(adminId: string, storeId: string, paperId: string, review: 'ok' | 'change', reason?: string): boolean {
+    const p = findStore(state.db, storeId)?.papers?.find((x) => x.id === paperId);
+    if (!p || (review === 'ok' && !p.viewedAt)) return false;
+    update((d) => {
+      const st = findStore(d, storeId)!;
+      const x = st.papers!.find((y) => y.id === paperId)!;
+      Object.assign(x, { review, reason: review === 'change' ? reason : undefined });
+      (st.reviewLog = st.reviewLog ?? []).unshift({ at: clockNow(), by: adminId, action: review === 'ok' ? 'paper_ok' : 'paper_change', note: `${x.kind}${x.who ? ' · ' + x.who : ''}${reason ? ' · ' + reason : ''}` });
+    });
+    return true;
+  },
+  /** Admin: approve (all required papers OK), ask for changes (sends the list), reject or pause, with a record. */
+  adminDecideStore(adminId: string, storeId: string, action: 'approved' | 'changes' | 'rejected' | 'suspended', note?: string): boolean {
+    const st0 = findStore(state.db, storeId);
+    if (!st0) return false;
+    if (action === 'approved' && st0.status !== 'suspended' && !papersAllOk(st0, state.db.settings)) return false;
+    shopRepo.adminSetStoreStatus(adminId, storeId, action, note);
+    update((d) => {
+      const st = findStore(d, storeId)!;
+      (st.reviewLog = st.reviewLog ?? []).unshift({ at: clockNow(), by: adminId, action, note });
+    });
+    return true;
+  },
+  /** Returned items go back into stock only when the store confirms. */
+  restockOrder(orderId: string) {
+    update((d) => {
+      const o = d.orders.find((x) => x.id === orderId);
+      const st = o && findStore(d, o.storeId);
+      if (!o || !st || o.restocked) return;
+      moveStock(st.products, o.lines, 1);
+      o.restocked = true;
+    });
+  },
+  /** The store opened a new order: the ringing and the top message stop for it. */
+  markOpened(orderId: string) {
+    const o = state.db.orders.find((x) => x.id === orderId);
+    if (!o || o.openedAt || o.status !== 'new') return;
+    update((d) => {
+      const x = d.orders.find((y) => y.id === orderId);
+      if (x) x.openedAt = clockNow();
     });
   },
   /** Store offers another time; the customer must agree (or gets all the money back). Within 10 days of the payment. */
@@ -169,8 +270,7 @@ export const shopRepo = {
         notify(d, s.ownerId, { en: `The customer agreed to the new time: ${pr.day} ${pr.time}.`, ar: `وافق العميل على الوقت الجديد: ${pr.day} ${pr.time}.` }, { screen: 'storeOrder', params: { orderId } });
       } else {
         Object.assign(x, { status: 'cancelled', cancelledBy: 'store', fee: 0 });
-        if (isHeld(x)) releasePayment(d, x);
-        else createRefund(d, x, 'store_cancelled');
+        returnMoney(d, x, 'store_cancelled');
         notify(d, s.ownerId, { en: 'The customer did not agree to the new time. The booking was cancelled with all the money back.', ar: 'لم يوافق العميل على الوقت الجديد. أُلغي الحجز مع إعادة كامل المبلغ.' }, { screen: 'storeOrder', params: { orderId } });
       }
     });
@@ -200,8 +300,8 @@ export const shopRepo = {
     update((d) => {
       const x = d.orders.find((y) => y.id === orderId)!;
       Object.assign(x, { status: 'cancelled', cancelledBy: 'buyer', updatedAt: clockNow(), proposal: undefined });
-      if (held) releasePayment(d, x);
-      else if (free) createRefund(d, x, 'buyer_cancelled');
+      if (free) returnMoney(d, x, 'buyer_cancelled');
+      giveBackStock(d, x);
       notify(d, s.ownerId, { en: 'A customer cancelled. The time is free again.', ar: 'ألغى عميل. الوقت متاح مرة أخرى.' }, { screen: 'storeOrder', params: { orderId } });
     });
     return held ? 'released' : free ? 'refund' : 'norefund';
@@ -251,6 +351,8 @@ export const shopRepo = {
       Object.assign(r, { status: 'choose', reason: r.reason === 'return' ? 'return' : 'admin', note: reason, approvedBy: adminId, createdAt: clockNow() });
       const o = d.orders.find((x) => x.id === r.orderId);
       if (o) o.fee = 0;
+      if (o && reversePayment(d, o)) Object.assign(r, { status: 'card_done', choice: 'card', choiceAt: clockNow(), doneAt: clockNow(), note: `${reason} · reversed in full` });
+      else if (o?.pay) o.pay.state = 'refunded';
       notify(d, r.userId, { en: 'Your refund was approved. Choose where it goes.', ar: 'تمت الموافقة على الاسترداد. اختر وجهته.' }, { screen: 'refund', params: { refundId } });
       logAdmin(d, adminId, 'approve_refund', `${r.amount} SAR · ${reason}`);
     });
@@ -515,9 +617,30 @@ export const shopRepo = {
     });
     const refundsLate = db.refunds.some((r) => r.status === 'choose' && now - r.createdAt > st.refundChoiceDays * DAY);
     const oldLocks = (db.locks ?? []).some((l) => l.until <= now);
-    if (!late && !remind && !refundsLate && !oldLocks && !db.orders.some((o) => unanswered(o) || nudge(o) || captureDue(o) || releaseRetry(o) || dueReminder(o))) return;
+    const today0 = dayKey(now);
+    const warnDays = (p: Paper) => (p.expiry ? Math.ceil((dateOf(p.expiry).getTime() - dateOf(today0).getTime()) / DAY) : 999);
+    const paperDue = db.stores.some((st) => st.status === 'approved' && (st.papers ?? []).some((p) => (warnDays(p) <= 30 && !(p.warned ?? []).includes(30)) || (warnDays(p) <= 7 && !(p.warned ?? []).includes(7)) || (warnDays(p) <= 0 && !(p.warned ?? []).includes(0))));
+    if (!late && !remind && !refundsLate && !oldLocks && !paperDue && !db.orders.some((o) => unanswered(o) || nudge(o) || captureDue(o) || releaseRetry(o) || dueReminder(o))) return;
     update((d) => {
       d.locks = (d.locks ?? []).filter((l) => l.until > now);
+      d.stores.forEach((st) => {
+        if (st.status !== 'approved') return;
+        for (const p of st.papers ?? []) {
+          const left = warnDays(p);
+          const w = (p.warned = p.warned ?? []);
+          const name = PAPER_NAMES[p.kind];
+          if (left <= 0 && !w.includes(0)) {
+            w.push(0, 7, 30);
+            notify(d, st.ownerId, { en: `${name.en} expired. New orders are paused until you renew it. Existing orders continue.`, ar: `انتهت ${name.ar}. أُوقفت الطلبات الجديدة حتى تجددها. الطلبات الحالية مستمرة.` }, { screen: 'wizard' });
+          } else if (left <= 7 && !w.includes(7)) {
+            w.push(7, 30);
+            notify(d, st.ownerId, { en: `${name.en} expires in ${left} days. Please renew it.`, ar: `تنتهي ${name.ar} خلال ${left} أيام. يرجى تجديدها.` }, { screen: 'wizard' });
+          } else if (left <= 30 && !w.includes(30)) {
+            w.push(30);
+            notify(d, st.ownerId, { en: `${name.en} expires in ${left} days. Please renew it.`, ar: `تنتهي ${name.ar} خلال ${left} يومًا. يرجى تجديدها.` }, { screen: 'wizard' });
+          }
+        }
+      });
       d.sales.forEach((s) => {
         if (s.buyerStatus === 'pending' && now - s.at > d.settings.confirmDays * DAY) s.buyerStatus = 'auto';
       });
@@ -539,8 +662,8 @@ export const shopRepo = {
         if (unanswered(o)) {
           Object.assign(o, { status: 'cancelled', cancelledBy: 'system', fee: 0 });
           const s = findStore(d, o.storeId);
-          if (isHeld(o)) releasePayment(d, o);
-          else createRefund(d, o, 'no_answer');
+          returnMoney(d, o, 'no_answer');
+          giveBackStock(d, o);
           if (s) notify(d, s.ownerId, { en: 'An order was cancelled because nobody answered in time.', ar: 'أُلغي طلب لأنه لم يُرد عليه في الوقت المحدد.' }, { screen: 'storeOrder', params: { orderId: o.id } });
         } else if (nudge(o)) {
           const s = findStore(d, o.storeId);

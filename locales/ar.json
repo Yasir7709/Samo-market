@@ -1,7 +1,8 @@
 {
   "ios": {
     "NSCameraUsageDescription": "يستخدم سوق القرية الكاميرا لتصوير الأغراض التي تبيعها.",
-    "NSPhotoLibraryUsageDescription": "يستخدم سوق القرية صورك لإضافة صور الأغراض التي تبيعها."
+    "NSPhotoLibraryUsageDescription": "يستخدم سوق القرية صورك لإضافة صور الأغراض التي تبيعها.",
+    "NSLocationWhenInUseUsageDescription": "يستخدم سوق القرية موقعك فقط عندما تضغط «استخدم موقعي الحالي» لوضع متجرك على الخريطة."
   },
   "android": {}
 }

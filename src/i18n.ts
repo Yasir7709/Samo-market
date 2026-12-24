@@ -4,6 +4,7 @@ import { S2 } from './strings';
 import { S3 } from './strings3';
 import { S4 } from './strings4';
 import { S5 } from './strings5';
+import { S6 } from './strings6';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -513,8 +514,8 @@ export const S = {
   holdForMe: { en: 'Hold it for me', ar: 'احجزه لي' },
   holdForMeSub: { en: 'We hold it for you for {t}. Nobody else can buy it then.', ar: 'نحجزه لك لمدة {t}. لا يمكن لأحد غيرك شراؤه خلالها.' },
   feeLine: { en: 'App fee after it sells, {r}: {p}', ar: 'رسوم التطبيق بعد البيع {r}: {p}' },
-  closePost: { en: 'Close post', ar: 'إغلاق الإعلان' },
-  didntSell: { en: "Didn't sell, remove post", ar: 'لم يُبع، احذف الإعلان' },
+  closePost: { en: 'Remove post', ar: 'إزالة المنشور' },
+  didntSell: { en: "Didn't sell, remove post", ar: 'لم يُبع، أزل المنشور' },
   postRemoved: { en: 'Post removed', ar: 'تم حذف الإعلان' },
   undo: { en: 'Undo', ar: 'تراجع' },
   postBack: { en: 'Your post is back.', ar: 'عاد إعلانك.' },
@@ -590,11 +591,13 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-const ALL = { ...S, ...S2, ...S3, ...S4, ...S5 };
+const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6 };
 export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {
   let s = (ALL as Record<string, L10n>)[key][lang];
   if (vars) for (const k of Object.keys(vars)) s = s.split(`{${k}}`).join(String(vars[k]));
+  // Safety net: never show an unfilled {...} part (scripts/check-strings.js finds them before release).
+  if (s.includes('{')) s = s.replace(/\s*\{[a-zA-Z]\w*\}/g, '').replace(/\s+([,،.])/g, '$1');
   return s;
 }

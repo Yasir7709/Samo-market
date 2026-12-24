@@ -91,12 +91,23 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(p5.cardCost === 1.53 && p5.appKeeps === 4.47 && p5.cardType === 'mada', 'mada card cost on 33 = (1% + SAR 1) + VAT = 1.53; app keeps 4.47');
   ok(bal('u_new') === 0, 'the SAR 3 counts as paid now that the money was taken');
   ok(pay.paymentsCsv(db(), [p5]).split('\n').length === 2, 'export: one CSV line per payment');
-  // g) The store cancels after the money was taken: the customer gets a full refund.
+  // (3rd update) b) Cancel just after the money is taken: reversed in full by itself; the old sale fee goes back to "you owe".
+  ok(pay.cancelPreview(db(), o5(), false).kind === 'reverse', 'before Cancel the store sees: payment reversed in full');
   repo.setOrderStatus(b5, 'cancelled', 'Barber is sick');
-  const rf5 = db().refunds.find((r) => r.id === o5().refundId);
-  ok(!!rf5 && rf5.amount === 30 && rf5.status === 'choose' && o5().pay.state === 'refunded', 'g) store cancels after the money was taken: full refund (SAR 30; the earlier SAR 3 fee was a separate sale)');
+  ok(o5().pay.state === 'released' && o5().pay.reversed === true && !o5().refundId && bal('u_new') === 3, '3rd b) cancelled within 2 hours of taking the money: reversed in full (33 back), no balance/card question, owes SAR 3 again');
+  // (3rd update) c) Too late to reverse: refund to app balance, or to the card (the customer chooses).
+  repo.moveTime(0);
+  const slotC = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
+  const bC = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slotC.time, 'sf_ahmed', 'apple', true, undefined, 'mada');
+  const oC = () => db().orders.find((o) => o.id === bC);
+  repo.moveTime(oC().pay.captureAt - Date.now() + 60000);
+  repo.moveTime(2.5 * 3600 * 1000);
+  ok(oC().pay.state === 'paid' && pay.cancelPreview(db(), oC(), false).kind === 'refund', 'more than 2 hours after taking the money: too late to reverse');
+  repo.setOrderStatus(bC, 'cancelled', 'Barber is sick');
+  const rf5 = db().refunds.find((r) => r.id === oC().refundId);
+  ok(!!rf5 && rf5.amount === 30 && rf5.status === 'choose' && oC().pay.state === 'refunded', '3rd c / g) store cancels too late to reverse: full refund of SAR 30 (the earlier SAR 3 fee stays paid); the customer chooses');
   repo.chooseRefund(rf5.id, 'balance');
-  ok(bal('u_new') === -30, 'chose app balance → SAR 30 credit');
+  ok(bal('u_new') === -30, '3rd c) refund kept in app balance → SAR 30 credit, available now');
   repo.moveTime(0);
 
   // f) A booking less than 2 hours away: the money is taken at once (the warning shows before Pay).
@@ -131,7 +142,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   repo.reportProblem(ok2, 'u_user3', 'Cake was not ready');
   const req = db().refunds.find((r) => r.orderId === ok2);
   repo.adminApproveRefund('u_admin', req.id, 'Store confirmed');
-  ok(db().refunds.find((r) => r.id === req.id).status === 'choose', 'Admin can approve a refund with a reason');
+  ok(db().refunds.find((r) => r.id === req.id).status === 'card_done' && db().orders.find((o) => o.id === ok2).pay.reversed === true, 'Admin approves a problem report soon after the money was taken: reversed in full automatically (no balance/card question)');
   ok(db().adminLog.some((a) => a.action === 'approve_refund'), 'admin action recorded');
   ok(db().refunds.some((r) => r.status === 'card_pending' && Date.now() - (r.choiceAt || r.createdAt) > 10 * D), 'Admin warning: a card refund older than 10 days (sample data)');
 
@@ -226,6 +237,16 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(!!repo.cachedTranslation('ar>en|لابتوب للبيع ماك ١٦ جيجا'), 'translation saved so it is not repeated');
   ok((await translateText('كلمات غير معروفة تمامًا هنا', 'ar', 'en')) === null, 'unknown text: no translation → the original is shown (never empty)');
 
+  // ---------- (3rd update) SAR 6 under one item: two sales, not a double fee ----------
+  repo.reset();
+  ok(bal('u_user1') === 3, 'User 1 (demo) already owes SAR 3 from the sample microwave sale (SAR 100)');
+  const lampId = repo.postItem('u_user1', { title: 'Lamp', price: 100, condition: 'good', category: 'home', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] });
+  repo.placeHold(lampId, 'u_user3');
+  repo.recordSale(lampId, 'u_user3', 100);
+  const us = pay.unpaidSales(db(), 'u_user1');
+  ok(bal('u_user1') === 6 && us.length === 2 && us.every((x) => x.fee === 3 && x.price === 100), `owes SAR 6 = two sales of SAR 100 × 3% (${us.map((x) => (x.itemTitle.en || x.itemTitle.ar) + ' ' + x.fee).join(', ')}), each shown on its own line`);
+  ok(db().ledger.filter((l) => l.kind === 'fee' && l.saleId === db().items.find((x) => x.id === lampId).saleId).length === 1, 'the new sale is charged once (one 3% fee entry)');
+
   // ---------- small order fee and card costs ----------
   repo.reset();
   const fees = require(path.join(dir, 'data', 'fees.js'));
@@ -269,7 +290,9 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(ord(oRel).pay.state === 'released' && row(oRel).appEarns === 0 && row(oRel).cardCost === 0, 'released hold: nothing taken (fee included), release cost SAR 0 by default');
   const oRef = repo.placeOrder('st_cafe1', 'u_user3', line(8), 'pickup', 'apple', false, 'mada');
   repo.setOrderStatus(oRef, 'accepted');
+  repo.moveTime(3 * 3600 * 1000); // too late to reverse
   repo.setOrderStatus(oRef, 'cancelled', 'Machine broken');
+  repo.moveTime(0);
   const rr = db().refunds.find((r) => r.id === ord(oRef).refundId);
   ok(rr.amount === 8.75 && row(oRef).loss === 'refunded' && row(oRef).appKeeps === -1.25, 'refund after the money was taken: full 8.75 back (fee too); the card cost 1.25 is a loss (shown in brown)');
   ok(fees.cardCost(S0, 8.75, 'mada') === 1.25 && fees.cardCost(S0, 8.75, 'visa') === 1.4 && fees.cardCost(S0, 8.75, 'foreign') === 1.53, 'card cost = (rate × amount paid + SAR 1) + 15% VAT');
@@ -350,6 +373,133 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   const migrated = people.migrateFromV4({ version: 4, items: [{ id: 'i_old_1', sellerId: 'u_seller', title: { en: 'Old post', ar: 'Old post' }, price: 50, status: 'active', photos: [] }] });
   ok(migrated.items.some((x) => x.id === 'i_old_1' && x.sellerId === 'u_user1'), 'a v4 post moves to the new structure (seller → User 1)');
   ok(people.migrateFromV4({ items: 'garbage' }).items.length > 0, 'broken old data does not crash (fresh sample data)');
+
+  // ---------- third update: checks a–i ----------
+  repo.reset();
+  {
+    // a) cancel while held → all released, no question
+    const d3 = dayNot([4, 5]);
+    const s3 = freeTimes('st_barber1', 'p_br_cut', d3, 'sf_ahmed')[0];
+    const ba = repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', d3, s3.time, 'sf_ahmed', 'apple', true, undefined, 'mada');
+    const oa = () => db().orders.find((o) => o.id === ba);
+    const pv = pay.cancelPreview(db(), oa(), true);
+    ok(pv.kind === 'release' && pv.amount === 33, `3rd a) before Cancel: "Nothing is taken: the SAR ${pv.amount} hold is released"`);
+    ok(repo.buyerCancel(ba) === 'released' && oa().pay.state === 'released' && !oa().refundId && bal('u_user1') === 3, '3rd a) cancel while held: released by itself, no balance/card question; still owes the earlier SAR 3 (that was not paid either)');
+    // c) refund later to the card
+    const s4 = freeTimes('st_barber1', 'p_br_cut', d3, 'sf_saeed')[0];
+    const bc = repo.placeBooking('st_barber1', 'u_user3', 'p_br_cut', d3, s4.time, 'sf_saeed', 'apple', false, undefined, 'mada');
+    const oc = () => db().orders.find((o) => o.id === bc);
+    repo.moveTime(oc().pay.captureAt - Date.now() + 60000);
+    repo.moveTime(3 * 3600 * 1000);
+    repo.setOrderStatus(bc, 'cancelled', 'Closed');
+    const rfc = db().refunds.find((r) => r.id === oc().refundId);
+    repo.chooseRefund(rfc.id, 'card');
+    ok(rfc.amount === 30 && db().refunds.find((r) => r.id === rfc.id).status === 'card_pending', '3rd c) too late to reverse → refund to the card (card refund pending in Admin)');
+    repo.moveTime(0);
+  }
+  {
+    // d) stock 6, order 2 → only 4 can be ordered; e) reject gives back stock and money
+    const st = core.state.db.stores.find((x) => x.id === 'st_cafe1');
+    repo.upsertProduct('st_cafe1', { ...st.products.find((p) => p.id === 'p_c1_croissant'), stock: 6 });
+    const cro = () => db().stores.find((x) => x.id === 'st_cafe1').products.find((p) => p.id === 'p_c1_croissant');
+    const L2 = (n) => [{ productId: 'p_c1_croissant', name: { en: 'Croissant', ar: 'كرواسون' }, qty: n, price: 9 }];
+    const od = repo.placeOrder('st_cafe1', 'u_user3', L2(2), 'pickup', 'apple', false, 'mada');
+    const menuM = require(path.join(dir, 'data', 'menu.js'));
+    ok(!!od && menuM.stockLeft(cro()) === 4, `3rd d) stock 6, order 2 (held) → available ${menuM.stockLeft(cro())}`);
+    ok(repo.placeOrder('st_cafe1', 'u_user2', L2(5), 'pickup', 'apple', false) === null && !!menuM.stockProblem(db().stores.find((x) => x.id === 'st_cafe1').products, L2(5)), '3rd d) asking for 5 is refused at payment (no money taken): "Only 4 left"');
+    const last = repo.placeOrder('st_cafe1', 'u_user2', L2(4), 'pickup', 'apple', false);
+    ok(!!last && menuM.stockLeft(cro()) === 0 && repo.placeOrder('st_cafe1', 'u_noura', L2(1), 'pickup', 'apple', false) === null, '3rd d) the last items can be bought only once; then Sold out');
+    repo.setOrderStatus(od, 'cancelled', 'Busy');
+    const odO = db().orders.find((o) => o.id === od);
+    ok(menuM.stockLeft(cro()) === 2 && odO.pay.state === 'released', '3rd e) reject → the 2 go back into stock and the money is released');
+    // size stock
+    const fries = db().stores.find((x) => x.id === 'st_bakery1').products.find((p) => p.id === 'p_b1_fries');
+    const sz = fries.options.find((g) => g.kind === 'size');
+    const f2 = JSON.parse(JSON.stringify(fries));
+    f2.options.find((g) => g.kind === 'size').choices[2].stock = 1;
+    repo.upsertProduct('st_bakery1', f2);
+    const lineF = [{ productId: fries.id, name: fries.name, qty: 2, price: 14, sizeId: sz.choices[2].id }];
+    ok(repo.placeOrder('st_bakery1', 'u_user3', lineF, 'pickup', 'apple', false) === null, '3rd d) separate stock per size: only 1 Large left, 2 refused');
+  }
+  {
+    // f) 8:00 AM – 12:00 AM on every day, and two shifts
+    const week = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, { ranges: [{ from: 8 * 60, to: 1440 }] }]));
+    repo.updateStore('st_barber1', { week });
+    const anyDay = dayNot([]);
+    const all = R.allTimes('st_barber1', 'p_br_cut', anyDay, 'sf_ahmed');
+    ok(all[0].time === '08:00' && all[all.length - 1].time === '23:30', `3rd f) 8:00 AM – 12:00 AM: first time 8:00 AM, last 11:30 PM (ends at midnight)`);
+    const two = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, { ranges: [{ from: 9 * 60, to: 12 * 60 }, { from: 16 * 60, to: 1440 }] }]));
+    repo.updateStore('st_barber1', { week: two });
+    const t2 = R.allTimes('st_barber1', 'p_br_cut', anyDay, 'sf_ahmed').map((x) => x.time);
+    ok(t2.includes('11:30') && !t2.includes('12:00') && !t2.includes('14:00') && t2.includes('16:00'), '3rd f) two shifts (9–12, 4 PM–12 AM): nobody can book between shifts');
+    const hhd = require(path.join(dir, 'data', 'core.js'));
+    const noon = new Date(hhd.dateOf(anyDay).getTime() + 13 * 3600000).getTime();
+    ok(!R.isOpenNow(db().stores.find((x) => x.id === 'st_barber1'), noon) && R.isOpenNow(db().stores.find((x) => x.id === 'st_barber1'), noon + 4 * 3600000), '3rd f) "Open now" follows the shifts (closed at 1 PM, open at 5 PM)');
+  }
+  {
+    // g) a store with a missing paper cannot be approved
+    const pp = require(path.join(dir, 'data', 'papers.js'));
+    const b2 = () => db().stores.find((x) => x.id === 'st_barber2');
+    const missing = pp.requiredPapers(b2(), db().settings).filter((n) => pp.paperIssues(n, pp.paperFor(b2(), n)).length);
+    ok(missing.length === 1 && missing[0].kind === 'health', `3rd g) Barber 2 is missing ${missing.map((n) => n.kind + (n.who ? ' (' + n.who + ')' : '')).join(', ')}`);
+    for (const p of b2().papers) repo.adminViewPaper('st_barber2', p.id);
+    for (const p of b2().papers) repo.adminReviewPaper('u_admin', 'st_barber2', p.id, 'ok');
+    ok(repo.adminDecideStore('u_admin', 'st_barber2', 'approved') === false && b2().status === 'pending', '3rd g) Approve is refused while a required paper is missing');
+    const p0 = b2().papers[0];
+    repo.savePaper('st_barber2', p0.kind, p0.who, { number: '7005512345' });
+    ok(repo.adminReviewPaper('u_admin', 'st_barber2', b2().papers[0].id, 'ok') === false, 'Admin must open a paper before marking it OK (a changed paper waits again)');
+    repo.savePaper('st_barber2', 'health', 'sf_b2_1', { number: 'HC-77', expiry: dayKey(Date.now() + 200 * D), file: 'art:comb' });
+    for (const p of b2().papers) { repo.adminViewPaper('st_barber2', p.id); repo.adminReviewPaper('u_admin', 'st_barber2', p.id, 'ok'); }
+    ok(repo.adminDecideStore('u_admin', 'st_barber2', 'approved') === true && b2().status === 'approved' && b2().reviewLog.some((r) => r.action === 'approved' && r.by === 'u_admin'), 'all papers OK → approved, with a record of who approved and when');
+    ok(pp.okCr('7001234567') && !pp.okCr('70012345') && pp.okVat('300000000000003') && pp.okIban('SA0380000000608010167519') && !pp.okIban('SA03') && pp.okPhone('0555111222') && !pp.okPhone('05551112hy'), 'CR 10 digits, VAT 15 digits, IBAN SA + 22 digits, phone valid ("h", "y", "g" refused)');
+    // expired paper pauses new orders, keeps existing ones
+    const b1 = () => db().stores.find((x) => x.id === 'st_bakery1');
+    const bal1 = b1().papers.find((p) => p.kind === 'balady');
+    repo.moveTime(24 * D);
+    ok(db().notices.some((n) => n.userId === 'u_bakery' && /expires in/.test(n.text.en)), 'warning before a paper expires (Balady in 25 days → reminder)');
+    repo.moveTime(2 * D);
+    ok(!R.storeAccepting(b1()) && /expired/.test(db().notices.filter((n) => n.userId === 'u_bakery').slice(-1)[0].text.en), 'a required paper expired: new orders pause');
+    repo.moveTime(0);
+    void bal1;
+  }
+  {
+    // h) 20% discount on SAR 50: 40, app 4, store 36; i) customers never see the 10%
+    const dsc = require(path.join(dir, 'data', 'discounts.js'));
+    const ex = dsc.discountExample(50, { kind: 'pct', value: 20 }, 10);
+    ok(ex.final === 40 && ex.fee === 4 && ex.receive === 36, '3rd h) SAR 50 − 20% = 40 · app 10% = 4 · store receives 36 (shown to the store before saving)');
+    repo.reset();
+    const cherry = () => db().stores.find((x) => x.id === 'st_bakery1').products.find((p) => p.id === 'p_b1_cherry');
+    const mn = require(path.join(dir, 'data', 'menu.js'));
+    ok(mn.unitPriceOf(cherry(), {}) === 68 && mn.listPriceOf(cherry(), {}) === 85, 'approved discount: Cherry cake SAR 85 crossed out, SAR 68 now');
+    const lines68 = mn.toOrderLines(db().stores.find((x) => x.id === 'st_bakery1').products, [{ key: 'k', productId: 'p_b1_cherry', qty: 1, picks: {} }]);
+    const od = repo.placeOrder('st_bakery1', 'u_user3', lines68, 'pickup', 'apple', false, 'mada');
+    const odo = db().orders.find((o) => o.id === od);
+    ok(odo.total === 68 && odo.fee === 6.8 && odo.lines[0].listPrice === 85, 'the app 10% is on the final price (6.80 of 68); the order keeps both prices');
+    const did = repo.submitDiscount('st_bakery1', { kind: 'sar', value: 2, productIds: ['p_b1_bread'], start: dayKey(Date.now()), end: dayKey(Date.now() + 3 * D), licence: { number: 'DL-1', photo: 'art:bread', from: dayKey(Date.now()), to: dayKey(Date.now() + 5 * D) } });
+    const bread = () => db().stores.find((x) => x.id === 'st_bakery1').products.find((p) => p.id === 'p_b1_bread');
+    ok(mn.unitPriceOf(bread(), {}) === 12, 'a new discount does not show before Admin approves it');
+    repo.adminDecideDiscount('u_admin', 'st_bakery1', did, true);
+    ok(mn.unitPriceOf(bread(), {}) === 10, 'after approval: SAR 12 → SAR 10');
+    repo.moveTime(4 * D);
+    ok(mn.unitPriceOf(bread(), {}) === 12 && odo.total === 68, 'the discount ends by itself; old orders never change');
+    repo.moveTime(0);
+    const fs2 = require('fs');
+    const src = (p) => fs2.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8');
+    const customerFiles = ['screens/store.tsx', 'screens/productpage.tsx', 'screens/booking.tsx', 'screens/paybits.tsx', 'screens/terms.tsx'];
+    const feeWords = customerFiles.filter((p) => /appFee5|storeFee|feeRate|infoStoreLine.*10/.test(src(p)));
+    const tbl = require('./check-strings.js').loadTable(dir);
+    const custKeys = ['infoStoreLine', 'infoFeeLine', 'infoTotalLine', 'refundBox', 'refundBoxOrder', 'heldInfo', 'paidInfo', 'storeGets', 'holdNoteBooking', 'holdNoteOrder', 'smallFeeInfo', 'releasedOwe', 'youGetBackChoose'];
+    const leak = custKeys.filter((k) => tbl[k] && /10\s*%|10٪|١٠/.test(tbl[k].en + tbl[k].ar));
+    const userTerms = require(path.join(dir, 'strings3.js')).USER_TERMS.concat(require(path.join(dir, 'strings4.js')).REFUND_RULES_V2);
+    const termLeak = userTerms.filter((x) => /10\s*%|10٪/.test(x.en + x.ar));
+    ok(!feeWords.length && !leak.length && !termLeak.length, `3rd i) no customer screen, "!" text, user terms or refund rules shows the app's 10% (${[...feeWords, ...leak].join(', ') || 'none found'})`);
+  }
+
+  // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------
+  const cs = require('./check-strings.js');
+  const cr = cs.check(cs.loadTable(dir), path.join(__dirname, '..', 'src'));
+  cr.problems.forEach((p) => console.log('  ' + p));
+  ok(cr.problems.length === 0, `j) ${cr.texts} texts and ${cr.uses} uses: no unfilled {...} parts`);
 
   console.log(fails ? `\n${fails} FAILED` : '\nAll flows passed.');
   process.exit(fails ? 1 : 0);

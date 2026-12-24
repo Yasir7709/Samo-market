@@ -13,6 +13,8 @@ const dist = (e: GestureResponderEvent) => {
 export function PhotoViewer({ pics, start = 0, onClose, width, height }: { pics: string[]; start?: number; onClose: () => void; width: number; height: number }) {
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(Math.min(start, pics.length - 1));
+  // The real size of the screen area (so the photo is never cut, whatever the phone size).
+  const [box, setBox] = useState({ w: width, h: height });
   const scale = useRef(new Animated.Value(1)).current;
   const tx = useRef(new Animated.Value(0)).current;
   const ty = useRef(new Animated.Value(0)).current;
@@ -104,9 +106,9 @@ export function PhotoViewer({ pics, start = 0, onClose, width, height }: { pics:
   );
 
   return (
-    <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, zIndex: 200, backgroundColor: '#000' }}>
+    <View onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, zIndex: 300, elevation: 30, backgroundColor: '#000' }}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }} {...responder.panHandlers}>
-        <Animated.View style={{ width, height: Math.min(height, width * 1.2), transform: [{ translateX: tx }, { translateY: ty }, { scale }] }}>
+        <Animated.View style={{ width: box.w, height: Math.max(200, box.h - insets.top - insets.bottom - 70), transform: [{ translateX: tx }, { translateY: ty }, { scale }] }}>
           <Pic pic={pics[index]} w="100%" h="100%" contain />
         </Animated.View>
       </View>

@@ -2,11 +2,11 @@ import { clockNow } from '../core/clock';
 import { dayKey } from '../i18n';
 import { TEMPLATES } from './menu';
 import type {
-  AreaId, Chat, Condition, DayHours, DB, Item, ItemCategory, L10n, LedgerEntry, Product, Refund, Review, Sale, Staff, Store, StoreOrder, User,
+  AreaId, Chat, Condition, DayHours, DB, Item, ItemCategory, L10n, LedgerEntry, Paper, Product, Refund, Review, Sale, Staff, Store, StoreOrder, User,
 } from './types';
 
 export const DB_VERSION = 5;
-export const PATCH = 7;
+export const PATCH = 8;
 
 /** Demo accounts shown in the account switcher. */
 export const DEMO_ACCOUNTS: { id: string; label: L10n; mode: 'user' | 'store' | 'admin' }[] = [
@@ -131,7 +131,7 @@ function stores(now: number): Store[] {
       id: 'st_bakery1', ownerId: 'u_bakery', type: 'bakery', sells: 'products', name: { en: 'Bakery 1', ar: 'مخبز 1' },
       about: { en: 'Cakes and fresh bread baked every morning.', ar: 'كيك وخبز طازج يُخبز كل صباح.' }, cover: 'art:cake', area: 'rsi',
       locationText: 'Airport road, next to the fuel station', week: wk([[hm(6), hm(23)]]), delivery: true, deliveryAreas: ['rsi'], deliveryFee: 10, prepMinutes: 30,
-      offers: [{ id: 'of_b1', title: { en: '10% off cakes this week', ar: 'خصم 10% على الكيك هذا الأسبوع' }, percent: 10, until: dayKey(now + 5 * D), active: true }],
+      offers: [{ id: 'of_b1', title: { en: '10% off cakes this week', ar: 'خصم 10% على الكيك هذا الأسبوع' }, percent: 10, until: dayKey(now + 5 * D), active: false }],
       products: [
         prod('p_b1_cherry', 'Cherry cake', 'كيكة الكرز', 85, 'cake', 'product', { category: 'Cakes', description: desc('Vanilla sponge, fresh cream and cherries. Serves 8.', 'كيك فانيلا مع كريمة طازجة وكرز. تكفي 8 أشخاص.'), prepMinutes: 40, allergy: desc('Contains milk, eggs and gluten.', 'يحتوي على الحليب والبيض والجلوتين.') }),
         prod('p_b1_choc', 'Chocolate cake', 'كيكة الشوكولاتة', 110, 'cakeChoc', 'product', { category: 'Cakes', description: desc('Rich chocolate cake with ganache.', 'كيكة شوكولاتة غنية مع الغاناش.') }),
@@ -384,6 +384,14 @@ export function makeSeed(now = clockNow()): DB {
     { id: 'rv4', target: 'user', targetId: 'u_user1', byUserId: 'u_user2', ref: 's_tv', stars: 5, text: { orig: 'en', en: 'Honest seller, the TV is as described.' }, at: now - 3 * D + 2 * H },
   ];
   seedPayments(orders, ledger, now, settings.answerMinutes);
+  demoPapers(st, now);
+  // A licensed, Admin-approved discount: Cherry cake SAR 85 − 20% = SAR 68 (the store pays for it; the app's 10% is on 68).
+  const b1 = st.find((x) => x.id === 'st_bakery1')!;
+  const cherry = b1.products.find((x) => x.id === 'p_b1_cherry')!;
+  const dStart = dayKey(now - D);
+  const dEnd = dayKey(now + 9 * D);
+  b1.discounts = [{ id: 'dc_demo', kind: 'pct', value: 20, productIds: [cherry.id], start: dStart, end: dEnd, licence: { number: 'DL-2026-104582', photo: 'art:cake', from: dStart, to: dEnd }, status: 'approved', createdAt: now - D, decidedBy: 'u_admin', decidedAt: now - D + H }];
+  cherry.sale = { id: 'dc_demo', kind: 'pct', value: 20, start: dStart, end: dEnd, base: cherry.price };
 
   return {
     version: DB_VERSION,
@@ -429,5 +437,37 @@ export function seedPayments(orders: StoreOrder[], ledger: LedgerEntry[], now: n
         if (l.orderId === o.id && (l.kind === 'payment' || l.kind === 'credit_used')) l.held = true;
       });
     } else o.pay = { state: 'paid', ref, heldAt: o.at, captureAt, capturedAt: Math.min(now, captureAt ?? o.at) };
+  }
+}
+
+/**
+ * Demo papers (fake numbers, sample pictures — do not upload real documents):
+ * Bakery 1 and Barber 1 are complete and approved (Bakery 1's Balady licence expires in 25 days → reminder);
+ * Barber 2 is waiting for Admin and is missing Yousef's health certificate, so it cannot be approved yet.
+ */
+export function demoPapers(stores: Store[], now: number) {
+  const day = (n: number) => dayKey(now + n * D);
+  const P = (kind: Paper['kind'], number: string | undefined, exp: string | undefined, file: string, who?: string, review?: 'ok'): Paper => ({ id: `pp_${kind}_${who ?? 'x'}`, kind, who, number, expiry: exp, file, review, viewedAt: review ? now - 3 * D : undefined, warned: [] });
+  for (const st of stores) {
+    if (st.papers) continue;
+    if (st.id === 'st_bakery1') {
+      st.bizKind = 'shop';
+      st.mapPin = { lat: 25.6312, lng: 36.5514 };
+      st.pinConfirmed = true;
+      st.papers = [P('cr', '7001234567', day(500), 'art:bread', undefined, 'ok'), P('balady', 'BL-449120', day(25), 'art:cake', undefined, 'ok'), P('signPhoto', undefined, undefined, 'art:bread', undefined, 'ok'), P('health', 'HC-20391', day(200), 'art:croissant', 'owner', 'ok')];
+    }
+    if (st.id === 'st_barber1') {
+      st.bizKind = 'shop';
+      st.mapPin = { lat: 25.6271, lng: 36.5588 };
+      st.pinConfirmed = true;
+      st.papers = [P('cr', '7009988776', day(400), 'art:barberChair', undefined, 'ok'), P('balady', 'BL-552301', day(300), 'art:scissors', undefined, 'ok'), P('signPhoto', undefined, undefined, 'art:barberChair', undefined, 'ok'),
+        ...st.staff.map((x) => P('health', 'HC-' + x.id.slice(3, 9).toUpperCase(), day(180), 'art:comb', x.id, 'ok'))];
+    }
+    if (st.id === 'st_barber2') {
+      st.bizKind = 'shop';
+      st.papers = [P('cr', '7005512345', day(600), 'art:barberChair'), P('balady', 'BL-771200', day(250), 'art:scissors'), P('signPhoto', undefined, undefined, 'art:barberChair')];
+      st.mapPin = { lat: 25.0224, lng: 37.2688 };
+      st.pinConfirmed = true;
+    }
   }
 }

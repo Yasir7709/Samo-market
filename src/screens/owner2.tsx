@@ -66,7 +66,7 @@ export function StaffEdit({ params }: ScreenProps) {
   return (
     <Screen header={<Header title={existing ? staffName(next, L.lang) : L.t('addStaff')} />} footer={affected ? <Btn title={L.t('done')} onPress={app.pop} /> : (
       <View style={{ flexDirection: L.row, gap: 10 }}>
-        {existing ? <Btn flex v="danger" title={L.t('removeStaff')} onPress={() => save(true)} /> : null}
+        {existing ? <Btn flex v="danger" title={L.t('removeStaff')} onPress={async () => { if (await app.confirm({ title: L.t('deleteStaffQ', { n: staffName(st, L.lang) }), text: L.t('deleteStaffText'), yes: L.t('yesRemove'), danger: true })) save(true); }} /> : null}
         <Btn flex title={L.t('save')} onPress={() => save(false)} />
       </View>
     )}>

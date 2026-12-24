@@ -102,7 +102,7 @@ export function StoreProducts(_: ScreenProps) {
                 <Chip title={L.t('moveDown')} onPress={() => { moveTo(menu, 'down'); setMenu(null); }} />
                 <Chip title={L.t('moveBottom')} onPress={() => { moveTo(menu, 'bottom'); setMenu(null); }} />
               </View>
-              <Btn v="danger" icon="trash" title={L.t('delete')} onPress={() => { repo.deleteProduct(s.id, menu.id); setMenu(null); app.toast(L.t('deletedX')); }} />
+              <Btn v="danger" icon="trash" title={L.t('delete')} onPress={async () => { const m = menu; setMenu(null); if (!(await app.confirm({ title: L.t('deleteProductQ', { n: L.tr(m.name) }), text: L.t('deleteProductText'), yes: L.t('yesDelete'), danger: true }))) return; repo.deleteProduct(s.id, m.id); app.toast(L.t('deletedX')); }} />
             </View>
           ) : null}
         </Sheet>

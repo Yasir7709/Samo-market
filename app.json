@@ -17,7 +17,8 @@
         "CFBundleAllowMixedLocalizations": true,
         "NSCameraUsageDescription": "Village Marketplace uses the camera so you can take photos of the items you sell.",
         "NSPhotoLibraryUsageDescription": "Village Marketplace uses your photos so you can add pictures of the items you sell.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "Village Marketplace uses your location only when you tap “Use my current location” to place your store on the map."
       }
     },
     "locales": {
@@ -68,6 +69,16 @@
         {
           "icon": "./assets/brand/notification.png",
           "color": "#5C6B3C"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Village Marketplace uses your location only when you tap “Use my current location” to place your store on the map.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false
         }
       ],
       "expo-font",

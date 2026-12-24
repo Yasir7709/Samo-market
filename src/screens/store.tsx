@@ -3,20 +3,22 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
-import { cart, lineLabel, picksText, priceFrom, soldNow, toOrderLines, unitPriceOf, useCart } from '../data/menu';
+import { cart, stockLeft, stockProblem, lineLabel, picksText, priceFrom, soldNow, toOrderLines, unitPriceOf, useCart } from '../data/menu';
 import { feeSettings, fromH, toH } from '../data/fees';
+import { unpaidSales } from '../data/payments';
 import { isOpenNow, nextOpening, quote, rating, repo, staffName, startMs, storeAccepting, useDB } from '../data/repo';
 import type { CardType, OrderLine, PayMethod, Product } from '../data/types';
-import { clockOf, dayKey, dayKeyLabel, round2, timeLabel } from '../i18n';
+import { clockOf, dateLabel, dayKey, dayKeyLabel, round2, timeLabel } from '../i18n';
 import { C, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Btn, Chip, Choice, Divider, Gap, Header, IconBtn, KV, Notice, Pic, Screen, Stepper, SwitchRow, T, useInterval } from '../ui/kit';
 import { storeStatusLine } from './home';
+import { StoreMap } from '../ui/map';
 import { InfoLine, RefundBox, Stars, TText } from './bits';
 import type { ScreenProps } from './registry';
 import { PayMethods } from './shared';
 
-const unitPrice = (p: Product) => p.salePrice ?? p.price;
+const unitPrice = (p: Product) => unitPriceOf(p, {});
 
 export function StorePage({ params }: ScreenProps) {
   const app = useApp();
@@ -76,6 +78,7 @@ export function StorePage({ params }: ScreenProps) {
         </T>
         {!open && storeAccepting(s) && items.length ? <T size={13} color={C.sub}>{L.t('readyAfterOpening')}</T> : null}
         {!storeAccepting(s) ? <Notice style={{ marginTop: 12 }} text={storeStatusLine(s, L)} /> : null}
+        {s.mapPin ? <View style={{ marginTop: 12 }}><StoreMap pin={s.mapPin} /></View> : null}
         {offer ? <Notice style={{ marginTop: 12 }} title={L.tr(offer.title)} /> : null}
 
         {services.length ? (
@@ -95,7 +98,8 @@ export function StorePage({ params }: ScreenProps) {
           <>
             <T size={18} w="b" style={{ marginTop: 22, marginBottom: 4 }}>{L.t('menu')}</T>
             {items.map((p) => {
-              const soldOut = p.soldOutToday === today || p.stock === 0 || !soldNow(p);
+              const leftAll = stockLeft(p) - lines.filter((l) => l.productId === p.id).reduce((a, l) => a + l.qty, 0);
+              const soldOut = p.soldOutToday === today || stockLeft(p) <= 0 || !soldNow(p);
               const f = priceFrom(p);
               const line = simpleLine(p);
               const inCart = lines.filter((l) => l.productId === p.id).reduce((a, l) => a + l.qty, 0);
@@ -107,11 +111,11 @@ export function StorePage({ params }: ScreenProps) {
                       <TText l={p.name} store size={16} w="s" />
                       {p.description.en || p.description.ar ? <T size={13} color={C.sub} style={{ marginTop: 2 }}>{L.tr(p.description).slice(0, 70)}</T> : null}
                       <T size={14} w="s" color={C.primary}>
-                        {f.from ? L.t('fromPrice', { p: L.m(f.price) }) : L.m(f.price)}{soldOut ? ` · ${L.t('soldOutToday')}` : ''}{inCart ? ` · ✓ ${inCart}` : ''}
+                        {f.from ? L.t('fromPrice', { p: L.m(f.price) }) : L.m(f.price)}{f.was ? '  ' : ''}{f.was ? <T size={13} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(f.was)}</T> : null}{soldOut ? ` · ${L.t('soldOutToday')}` : ''}{inCart ? ` · ✓ ${inCart}` : ''}
                       </T>
                     </View>
                     {accepting && !soldOut && simple(p) ? (
-                      line ? <Stepper value={line.qty} onChange={(n) => cart.setQty(s.id, line.key, n)} max={p.stock ?? 99} />
+                      line ? <Stepper value={line.qty} onChange={(n) => cart.setQty(s.id, line.key, n)} max={Number.isFinite(leftAll) ? line.qty + Math.max(0, leftAll) : 99} />
                         : <IconBtn name="plus" label={L.t('addToOrder', { p: L.m(unitPrice(p)) })} bg={C.primary} color={C.white} onPress={() => cart.add(s.id, { productId: p.id, qty: 1, picks: {} })} />
                     ) : <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />}
                   </View>
@@ -179,6 +183,9 @@ export function Checkout({ params }: ScreenProps) {
   const holdNote = q.charged <= 0 ? null : b ? (takeNow ? L.t('takeNowBooking', { p: L.m(q.charged) }) : L.t('holdNoteBooking', { p: L.m(q.charged), h: s.cancelHours, t: untilText ?? '' })) : L.t('holdNoteOrder', { p: L.m(q.charged) });
   const pay = async () => {
     if (!lines.length) return;
+    // Stock is checked again at payment: if it changed, take no money and show the new number.
+    const sp = !b ? stockProblem(s.products, lines) : null;
+    if (sp) return app.toast(L.t('stockChanged', { n: sp.left, i: L.tr(sp.name) }), { ms: 5000 });
     let lk = lock;
     if (b) {
       // Check again at the moment of payment: if the time was just taken, take no money.
@@ -222,7 +229,9 @@ export function Checkout({ params }: ScreenProps) {
         {q.discount ? <InfoLine k={L.tr(q.offerTitle ?? { en: L.t('discountLine'), ar: L.t('discountLine') })} v={L.m(-q.discount)} info={L.t('infoDiscountLine')} minus /> : null}
         {!b && q.deliveryFee ? <InfoLine k={L.t('delivery')} v={L.m(q.deliveryFee)} info={L.t('infoDeliveryLine')} /> : null}
         {q.smallFee ? <InfoLine k={L.t('smallFeeLine')} v={L.m(q.smallFee)} info={L.t('smallFeeInfo', { p: L.m(feeSettings(db.settings).freeFrom) })} /> : null}
-        {q.extraFee ? <InfoLine k={L.t('earlierSaleFee')} v={L.m(q.extraFee)} info={`${L.tr(q.extraFeeNote ?? { en: L.t('unpaidFeeLine'), ar: L.t('unpaidFeeLine') })}. ${L.t('infoFeeLine')}`} /> : null}
+        {q.extraFee ? unpaidSales(db, me).map((u) => (
+          <InfoLine key={u.saleId} k={`${L.t('earlierSaleFee')}: ${L.t('saleFeeRow', { i: u.itemTitle[L.lang] || u.itemTitle.en || u.itemTitle.ar || '', s: L.m(u.price), d: dateLabel(u.at, L.lang) })}`} v={L.m(u.fee)} info={L.t('infoFeeLine')} />
+        )) : null}
         {q.creditUsed ? <InfoLine k={L.t('balanceUsed')} v={L.m(-q.creditUsed)} info={L.t('infoCreditLine')} minus /> : null}
         <InfoLine k={L.t('total')} v={L.m(q.charged)} bold size={18} info={L.t('infoTotalLine')} />
         {holdNote ? <View style={{ backgroundColor: takeNow ? '#F8EDE6' : C.notice, borderRadius: 10, padding: 8 }}><T size={12} lh={17} w="s" color={takeNow ? C.brown : C.ink}>{holdNote}</T></View> : null}
@@ -301,7 +310,10 @@ export function Cart({ params }: ScreenProps) {
                 <T size={13} w="s" color={C.primary} onPress={() => app.push('product', { storeId: s.id, productId: p.id, editKey: cl.key })}>{L.t('editLine')}</T>
               </View>
             </View>
-            <Stepper value={cl.qty} onChange={(n) => cart.setQty(s.id, cl.key, n)} min={0} max={p.stock ?? 50} />
+            <View style={{ alignItems: 'center' }}>
+              <Stepper value={cl.qty} onChange={(n) => cart.setQty(s.id, cl.key, n)} min={0} max={Number.isFinite(stockLeft(p)) ? Math.max(cl.qty, stockLeft(p) - cartLines.filter((x) => x.productId === p.id && x.key !== cl.key).reduce((a, x) => a + x.qty, 0)) : 50} />
+              {Number.isFinite(stockLeft(p)) ? <T size={12} color={C.sub}>{L.t('onlyLeft', { n: stockLeft(p) })}</T> : null}
+            </View>
           </View>
         );
       }) : <T color={C.sub}>{L.t('noneHere')}</T>}

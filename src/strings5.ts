@@ -9,7 +9,7 @@ export const S5 = {
   addMoreToOrder: { en: 'Add {p} more to order', ar: 'أضف {p} لإتمام الطلب' },
   continueBtn: { en: 'Continue', ar: 'متابعة' },
   continueOrder: { en: 'Continue · {n} · {p}', ar: 'متابعة · {n} · {p}' },
-  continueBooking: { en: 'Continue: {n}, {d} {t}', ar: 'متابعة: {n}، {d} {t}' },
+  continueBooking: { en: 'Continue: {n}, {d}', ar: 'متابعة: {n}، {d}' },
   viewOrder2: { en: 'View order · {n} · {p}', ar: 'عرض الطلب · {n} · {p}' },
   // ---- TEST payment sheet ----
   testCard: { en: 'Card used (test)', ar: 'البطاقة المستخدمة (تجربة)' },

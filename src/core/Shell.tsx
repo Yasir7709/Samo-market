@@ -11,8 +11,8 @@ import { C, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Btn, Mark, T } from '../ui/kit';
 import { PhotoViewer } from '../ui/PhotoViewer';
-import { DoneBar } from '../ui/keyboard';
-import { AppCtx, Ctx, makeL, PayRequest, Route, Session, ToastOpts } from './ctx';
+import { DoneBar, dismissThen } from '../ui/keyboard';
+import { AppCtx, ConfirmRequest, Ctx, makeL, PayRequest, Route, Session, ToastOpts } from './ctx';
 import { playChime } from './sound';
 
 let keyN = 0;
@@ -198,7 +198,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   const myStore = me?.storeId ? db.stores.find((s) => s.id === me.storeId) : undefined;
   const storeMode = session?.role === 'store' && !!myStore;
   useKeepAwake(storeMode);
-  const newOrders = storeMode ? db.orders.filter((o) => o.storeId === myStore!.id && o.status === 'new' && o.kind !== 'block').length : 0;
+  // Rings until the store opens, accepts or rejects each new order.
+  const newOrders = storeMode ? db.orders.filter((o) => o.storeId === myStore!.id && o.status === 'new' && o.kind !== 'block' && !o.openedAt).length : 0;
   useEffect(() => {
     if (!storeMode || !newOrders || !myStore?.sounds || !session?.sound) return;
     playChime(true);
@@ -206,6 +207,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     return () => clearInterval(h);
   }, [storeMode, newOrders > 0, myStore?.sounds, session?.sound]);
   const online = useOnline();
+  // Store messages (new order, offline, sound off) get their own row at the top: the page moves down, nothing is covered.
+  const topBar = storeMode && (!online || !myStore!.sounds || !session?.sound || newOrders > 0) ? 34 : 0;
 
   // Phones stay in portrait; tablets can turn.
   useEffect(() => {
@@ -219,9 +222,13 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     }
   }, [width, height]);
 
+  const [confirmReq, setConfirmReq] = useState<(ConfirmRequest & { resolve: (ok: boolean) => void }) | null>(null);
+  const confirm = useCallback((c: ConfirmRequest) => new Promise<boolean>((resolve) => setConfirmReq({ ...c, resolve })), []);
   const pay = useCallback((r: PayRequest) => new Promise<false | CardType>((resolve) => setPayReq({ ...r, resolve })), []);
   const viewPhotos = useCallback((pics: string[], index = 0) => {
-    if (pics.length) setViewer({ pics, index });
+    if (!pics.length) return;
+    // The keyboard closes first and never stays on top of the photo.
+    dismissThen(() => setViewer({ pics, index }));
   }, []);
   const openLink = useCallback((link?: { screen: string; params?: Record<string, string> }) => {
     if (!link || !session) return;
@@ -232,7 +239,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   }, [session?.role, myStore?.id, push, resetTo]);
 
   const ctx: AppCtx | null = useMemo(() => (session ? {
-    instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide,
+    instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide, confirm,
   } : null), [session, stack, tab, width, instanceId, wide]);
 
   if (!ctx || !session) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
@@ -245,18 +252,18 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
           const Comp = r.name === 'main' ? MainTabs : SCREENS[r.name];
           if (!Comp) return null;
           return (
-            <View key={r.key} style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, i !== stack.length - 1 && { display: 'none' }]}>
+            <View key={r.key} style={[{ position: 'absolute', left: 0, right: 0, top: topBar, bottom: 0 }, i !== stack.length - 1 && { display: 'none' }]}>
               <Comp params={r.params ?? {}} route={r} />
             </View>
           );
         })}
         {storeMode && (!online || !myStore!.sounds || !session.sound || newOrders > 0) ? (
-          <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 72, alignItems: 'center', zIndex: 80 }}>
-            <View style={{ backgroundColor: !online ? C.brown : newOrders ? C.primary : C.notice, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8, maxWidth: '92%' }}>
+          <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: insets.top, height: 34, justifyContent: 'center', alignItems: 'center', zIndex: 80, backgroundColor: C.bg }}>
+            <Pressable onPress={() => { const first = db.orders.find((o) => o.storeId === myStore!.id && o.status === 'new' && o.kind === 'order' && !o.openedAt); if (first) push('storeOrder', { orderId: first.id }); }} style={{ backgroundColor: !online ? C.brown : newOrders ? C.primary : C.notice, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 4, maxWidth: '92%' }}>
               <T size={13} w="s" color={!online || newOrders ? C.white : C.ink} center>
-                {!online ? L.t('offlineWarn') : newOrders && myStore!.sounds && session.sound ? L.t('newOrderRinging') : L.t('soundOffWarn')}
+                {!online ? L.t('offlineWarn') : newOrders && myStore!.sounds && session.sound ? L.t('newOrderTop') : L.t('soundOffWarn')}
               </T>
-            </View>
+            </Pressable>
           </View>
         ) : null}
         {!online && !storeMode ? (
@@ -297,6 +304,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
             ) : null}
           </Pressable>
         ) : null}
+        {confirmReq ? <ConfirmSheet req={confirmReq} onDone={(ok) => { confirmReq.resolve(ok); setConfirmReq(null); }} /> : null}
         {payReq ? <TestPaySheet req={payReq} onDone={(ok, card) => { payReq.resolve(ok ? card : false); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}
         <DoneBar label={L.t('done')} rtl={L.rtl} />
         {viewer ? <PhotoViewer pics={viewer.pics} start={viewer.index} onClose={() => setViewer(null)} width={width} height={height} /> : null}
@@ -444,6 +452,24 @@ function TestPaySheet({ req, onDone }: { req: PayRequest; onDone: (ok: boolean, 
           <Btn flex v="outline" title={L.t('fail')} onPress={() => finish(false)} busy={busy === false} disabled={busy === true} />
           <Btn flex title={L.t('success')} onPress={() => finish(true)} busy={busy === true} disabled={busy === false} />
         </View>
+      </View>
+    </View>
+  );
+}
+
+/** "Are you sure?": the real amount and two clear buttons (inside the phone, not a system dialog). */
+function ConfirmSheet({ req, onDone }: { req: ConfirmRequest; onDone: (ok: boolean) => void }) {
+  const app = useAppSafe();
+  const L = makeL(app.session.lang);
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 150 }}>
+      <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={() => onDone(false)} />
+      <View style={{ backgroundColor: C.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: PAD, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 10 }}>
+        <T size={20} w="b">{req.title}</T>
+        {req.text ? <T size={15} color={C.sub} lh={22}>{req.text}</T> : null}
+        <Btn v={req.danger ? 'danger' : 'ink'} title={req.yes} onPress={() => onDone(true)} style={{ marginTop: 6 }} />
+        <Btn v="outline" title={req.no ?? L.t('goBack')} onPress={() => onDone(false)} />
       </View>
     </View>
   );

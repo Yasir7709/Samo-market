@@ -8,7 +8,8 @@ import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
-import { cart, defaultPicks, missingGroup, NO_RETURN, Picks, soldNow, unitPriceOf, useCart } from '../data/menu';
+import { cart, defaultPicks, listPriceOf, missingGroup, NO_RETURN, Picks, soldNow, stockLeft, unitPriceOf, useCart } from '../data/menu';
+import { activeSale } from '../data/discounts';
 import { hhmm, storeAccepting, useDB } from '../data/repo';
 import type { OptGroup, Product } from '../data/types';
 import { dayKey, round2, timeLabel } from '../i18n';
@@ -37,8 +38,16 @@ export function ProductPage({ params }: ScreenProps) {
   const preview = !!params.preview;
   const groups = (p.options ?? []).filter((g) => g.choices.some((c) => c.available));
   const unit = unitPriceOf(p, picks);
+  const list = listPriceOf(p, picks);
+  const sale = activeSale(p);
+  const disc = sale ? s.discounts?.find((x) => x.id === sale.id) : undefined;
   const total = round2(unit * qty);
-  const soldOut = p.soldOutToday === dayKey(clockNow()) || p.stock === 0 || !soldNow(p);
+  // Stock: what is left minus what is already in my cart (other lines of the same product / size).
+  const sz = (p.options ?? []).find((g) => g.kind === 'size');
+  const sizeId = sz ? picks[sz.id]?.[0] : undefined;
+  const inCart = lines.filter((l) => l.productId === p.id && l.key !== editing?.key && (!sizeId || !sz || l.picks[sz.id]?.[0] === sizeId)).reduce((a, l) => a + l.qty, 0);
+  const left = Math.max(0, stockLeft(p, sizeId) - inCart);
+  const soldOut = p.soldOutToday === dayKey(clockNow()) || left <= 0 || !soldNow(p);
   const canAdd = preview || (storeAccepting(s) && s.ownerId !== app.session.userId && !soldOut && p.available);
   const toggle = (g: OptGroup, id: string) => {
     const cur = picks[g.id] ?? [];
@@ -58,6 +67,7 @@ export function ProductPage({ params }: ScreenProps) {
       return app.toast(L.t('pleaseChoose', { g: L.tr(miss.name) }));
     }
     if (preview) return app.toast(L.t('previewTitle'));
+    if (qty > left) return app.toast(left <= 0 ? L.t('soldOutWord') : L.t('onlyLeft', { n: left }));
     cart.add(s.id, { productId: p.id, qty, picks, note: note.trim() || undefined }, editing?.key);
     app.toast(editing ? L.t('savedChanges') : L.t('addedToOrder'));
     app.pop();
@@ -70,7 +80,10 @@ export function ProductPage({ params }: ScreenProps) {
       refScroll={sv}
       footer={
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 12 }}>
-          <Stepper value={qty} onChange={setQty} min={1} max={p.stock ?? 50} />
+          <View style={{ alignItems: 'center' }}>
+            <Stepper value={Math.min(qty, Math.max(1, left))} onChange={setQty} min={1} max={Number.isFinite(left) ? Math.max(1, left) : 50} />
+            {Number.isFinite(left) ? <T size={12} w="s" color={left <= 0 ? C.brown : C.sub}>{left <= 0 ? L.t('soldOutWord') : L.t('onlyLeft', { n: left })}</T> : null}
+          </View>
           <Btn flex title={soldOut && !preview ? L.t('soldOutToday') : L.t(editing ? 'updateLine' : 'addToOrder', { p: L.m(total) })} disabled={!canAdd} onPress={add} />
         </View>
       }
@@ -85,9 +98,14 @@ export function ProductPage({ params }: ScreenProps) {
       <View style={{ paddingHorizontal: PAD, paddingTop: 16 }}>
         <TText l={p.name} store size={24} w="b" />
         <T size={18} w="b" color={C.primary} style={{ marginTop: 2 }}>
-          {L.m(unit)}{p.salePrice && !groups.some((g) => g.kind === 'size') ? `  ` : ''}
-          {p.salePrice && !groups.some((g) => g.kind === 'size') ? <T size={14} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(p.price)}</T> : null}
+          {L.m(unit)}{list !== unit ? '  ' : ''}
+          {list !== unit ? <T size={15} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(list)}</T> : null}
         </T>
+        {sale && disc ? (
+          <Pressable onPress={() => disc.licence.photo && app.viewPhotos([disc.licence.photo])} hitSlop={6}>
+            <T size={13} w="s" color={C.primary}>{`${L.t('seeLicence')} · ${L.t('licenceValid', { n: disc.licence.number, a: disc.licence.from, b: disc.licence.to })}`}</T>
+          </Pressable>
+        ) : null}
         {p.description.en || p.description.ar ? <View style={{ marginTop: 6 }}><TText l={p.description} store size={15} color={C.sub} lh={23} /></View> : null}
         <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 12, marginTop: 6 }}>
           {p.calories ? <T size={13} color={C.sub}>{L.t('kcal', { n: p.calories })}</T> : null}

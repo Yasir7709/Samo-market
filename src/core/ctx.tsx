@@ -20,6 +20,7 @@ export type Session = {
   storeId?: string; // which of my stores I am managing
 };
 
+export type ConfirmRequest = { title: string; text?: string; yes: string; no?: string; danger?: boolean };
 export type PayRequest = { amount: number; method: PayMethod; label: string };
 export type ToastOpts = { link?: { screen: string; params?: Record<string, string> }; action?: { label: string; onPress: () => void }; ms?: number };
 
@@ -41,6 +42,8 @@ export type AppCtx = {
   openLink: (link?: { screen: string; params?: Record<string, string> }) => void;
   /** Opens photos full screen (pinch, double tap, swipe, swipe down to close). */
   viewPhotos: (pics: string[], index?: number) => void;
+  /** "Are you sure?" before important actions: the real amount and two clear buttons. Resolves true for Yes. */
+  confirm: (c: ConfirmRequest) => Promise<boolean>;
   /** Wide screen (Android tablet) layout. */
   wide: boolean;
 };
