@@ -24,10 +24,16 @@ import { HoldHelp } from './paybits';
 import { StoreDiscounts } from './discounts';
 import { AdminStoreReview, AdminStoresV2 } from './adminreview';
 import { Wizard } from './wizard';
+import { MarketHome } from './mhome';
+import { ComingSoon } from './msoon';
+import { PostEdit2 } from './mpost';
+import { MyPost2, MyPosts2, NiceSale, SoldPrice2, WhoBought2 } from './msell';
+import { Help2, MarketTerms, Me2, Privacy, Purchases2, SavedSearches, SellerProfile } from './mme';
+import { AdminDash2, AdminInterest, AdminPosts, AdminReports2, AdminSettings, AdminUser, AdminUsers2 } from './madmin';
 
 export type ScreenProps = { params: Record<string, any>; route?: any };
 
-export const SCREENS: Record<string, React.ComponentType<ScreenProps>> = {
+const BASE: Record<string, React.ComponentType<ScreenProps>> = {
   welcome: Welcome, otp: Otp, signup: Signup, terms: UserTerms, storeTerms: StoreTerms,
   home: Home, item: ItemPage, pay: HoldAsk, hold: HoldScreen, chats: Chats, chat: ChatThread,
   orders: Orders, orderDetail: OrderDetail, storeOrder: OrderDetail, confirmSale: ConfirmSale, refund: RefundChoice,
@@ -39,13 +45,20 @@ export const SCREENS: Record<string, React.ComponentType<ScreenProps>> = {
   wizard: Wizard,
   adminHome: AdminHome, adminStores: AdminStoresV2, adminStoreReview: AdminStoreReview, adminRefunds: AdminRefunds, adminReports: AdminReports, adminUsers: AdminUsers, adminPayments: AdminPayments, adminPayment: AdminPayment,
 };
+/** Marketplace first: these replace the older pages with the same names (the older ones stay in the code). */
+const MARKET: Record<string, React.ComponentType<ScreenProps>> = {
+  home: MarketHome, postEdit: PostEdit2, myPosts: MyPosts2, myPost: MyPost2, whoBought: WhoBought2, soldPrice: SoldPrice2, niceSale: NiceSale,
+  me: Me2, sellerProfile: SellerProfile, savedSearches: SavedSearches, purchases: Purchases2, help: Help2, terms: MarketTerms, privacy: Privacy, comingSoon: ComingSoon,
+  adminDash: AdminDash2, adminPosts: AdminPosts, adminUsers: AdminUsers2, adminUser: AdminUser, adminReports: AdminReports2, adminInterest: AdminInterest, adminSettings: AdminSettings,
+};
+export const SCREENS: Record<string, React.ComponentType<ScreenProps>> = { ...BASE, ...MARKET };
 
 export type TabDef = { id: string; title: L10n; icon: IconName; plus?: string };
 const me: TabDef = { id: 'me', title: { en: 'Me', ar: 'حسابي' }, icon: 'user' };
 
 /** Bottom tabs (side menu on store tablets). */
-export function tabsFor(role: Role, store?: Store): TabDef[] {
-  if (role === 'store' && store) {
+export function tabsFor(role: Role, store?: Store, open = false): TabDef[] {
+  if (role === 'store' && store && open) {
     const t: TabDef[] = [
       { id: 'storeToday', title: { en: 'Today', ar: 'اليوم' }, icon: 'home' },
       { id: 'storeOrders', title: { en: 'Orders', ar: 'الطلبات' }, icon: 'receipt' },
@@ -55,21 +68,35 @@ export function tabsFor(role: Role, store?: Store): TabDef[] {
     t.push({ id: 'storeMore', title: { en: 'More', ar: 'المزيد' }, icon: 'list' });
     return t;
   }
+  if (role === 'admin' && !open) {
+    // Stores locked: Dashboard, Posts, Users, Reports, Store interest, Settings.
+    return [
+      { id: 'adminDash', title: { en: 'Dashboard', ar: 'اللوحة' }, icon: 'chart' },
+      { id: 'adminPosts', title: { en: 'Posts', ar: 'المنشورات' }, icon: 'grid' },
+      { id: 'adminUsers', title: { en: 'Users', ar: 'المستخدمون' }, icon: 'user' },
+      { id: 'adminReports', title: { en: 'Reports', ar: 'البلاغات' }, icon: 'flag' },
+      { id: 'adminInterest', title: { en: 'Stores', ar: 'المتاجر' }, icon: 'store' },
+      { id: 'adminSettings', title: { en: 'Settings', ar: 'الإعدادات' }, icon: 'settings' },
+    ];
+  }
   if (role === 'admin') {
     return [
+      { id: 'adminDash', title: { en: 'Dashboard', ar: 'اللوحة' }, icon: 'chart' },
+      { id: 'adminPosts', title: { en: 'Posts', ar: 'المنشورات' }, icon: 'grid' },
       { id: 'adminHome', title: { en: 'Dashboard', ar: 'اللوحة' }, icon: 'chart' },
       { id: 'adminStores', title: { en: 'Stores', ar: 'المتاجر' }, icon: 'store' },
       { id: 'adminPayments', title: { en: 'Payments', ar: 'المدفوعات' }, icon: 'tag' },
       { id: 'adminRefunds', title: { en: 'Refunds', ar: 'الاسترداد' }, icon: 'receipt' },
       { id: 'adminReports', title: { en: 'Reports', ar: 'البلاغات' }, icon: 'flag' },
-      me,
+      { id: 'adminSettings', title: { en: 'Settings', ar: 'الإعدادات' }, icon: 'settings' },
     ];
   }
   return [
     { id: 'home', title: { en: 'Home', ar: 'الرئيسية' }, icon: 'home' },
     { id: 'chats', title: { en: 'Chats', ar: 'المحادثات' }, icon: 'chat' },
-    { id: 'sell', title: { en: 'Post', ar: 'نشر' }, icon: 'plus', plus: 'postEdit' },
-    { id: 'orders', title: { en: 'Orders', ar: 'طلباتي' }, icon: 'receipt' },
+    { id: 'sell', title: { en: 'Sell', ar: 'بيع' }, icon: 'plus', plus: 'postEdit' },
+    { id: 'myPosts', title: { en: 'My posts', ar: 'منشوراتي' }, icon: 'grid' },
+    ...(open ? [{ id: 'orders', title: { en: 'Orders', ar: 'طلباتي' }, icon: 'receipt' as IconName }] : []),
     me,
   ];
 }

@@ -161,7 +161,7 @@ export const S3 = {
   // ---- translation ----
   seeOriginal: { en: 'See original', ar: 'عرض الأصل' },
   autoTranslate: { en: 'Auto translate', ar: 'الترجمة التلقائية' },
-  autoTranslateSub: { en: 'Posts, stores, products and chats in the app language.', ar: 'الإعلانات والمتاجر والمنتجات والمحادثات بلغة التطبيق.' },
+  autoTranslateSub: { en: "Posts and chats in the app language.", ar: "الإعلانات والمحادثات بلغة التطبيق." },
   trStatusLbl: { en: 'Status: {s}', ar: 'الحالة: {s}' },
   trReady: { en: 'Ready', ar: 'جاهزة' },
   trNotDownloaded: { en: 'Languages not downloaded', ar: 'اللغات غير محمّلة' },

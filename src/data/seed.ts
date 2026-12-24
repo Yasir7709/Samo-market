@@ -1,21 +1,22 @@
 import { clockNow } from '../core/clock';
 import { dayKey } from '../i18n';
 import { TEMPLATES } from './menu';
+import { clearSaleFees } from './nofees';
 import type {
   AreaId, Chat, Condition, DayHours, DB, Item, ItemCategory, L10n, LedgerEntry, Paper, Product, Refund, Review, Sale, Staff, Store, StoreOrder, User,
 } from './types';
 
 export const DB_VERSION = 5;
-export const PATCH = 8;
+export const PATCH = 9;
 
 /** Demo accounts shown in the account switcher. */
 export const DEMO_ACCOUNTS: { id: string; label: L10n; mode: 'user' | 'store' | 'admin' }[] = [
-  { id: 'u_user1', label: { en: 'User 1 (owes SAR 3)', ar: 'المستخدم 1 (عليه 3 ريال)' }, mode: 'user' },
-  { id: 'u_user2', label: { en: 'User 2 (SAR 30 credit)', ar: 'المستخدم 2 (رصيد 30 ريال)' }, mode: 'user' },
+  { id: 'u_user1', label: { en: 'User 1 (has sold items)', ar: 'المستخدم 1 (باع أغراضًا)' }, mode: 'user' },
+  { id: 'u_user2', label: { en: 'User 2', ar: 'المستخدم 2' }, mode: 'user' },
   { id: 'u_user3', label: { en: 'User 3', ar: 'المستخدم 3' }, mode: 'user' },
   { id: 'u_bakery', label: { en: 'Bakery owner', ar: 'صاحب المخبز' }, mode: 'store' },
   { id: 'u_barber', label: { en: 'Barber owner (3 barbers)', ar: 'صاحب الحلاقة (3 حلاقين)' }, mode: 'store' },
-  { id: 'u_new', label: { en: 'New user (no store)', ar: 'مستخدم جديد (بلا متجر)' }, mode: 'user' },
+  { id: 'u_new', label: { en: 'New user', ar: 'مستخدم جديد' }, mode: 'user' },
   { id: 'u_admin', label: { en: 'Admin', ar: 'المشرف' }, mode: 'admin' },
 ];
 /** Old (v4) demo ids → new ids, used when moving saved data to the new structure. */
@@ -393,7 +394,7 @@ export function makeSeed(now = clockNow()): DB {
   b1.discounts = [{ id: 'dc_demo', kind: 'pct', value: 20, productIds: [cherry.id], start: dStart, end: dEnd, licence: { number: 'DL-2026-104582', photo: 'art:cake', from: dStart, to: dEnd }, status: 'approved', createdAt: now - D, decidedBy: 'u_admin', decidedAt: now - D + H }];
   cherry.sale = { id: 'dc_demo', kind: 'pct', value: 20, start: dStart, end: dEnd, base: cherry.price };
 
-  return {
+  const db0 = {
     version: DB_VERSION,
     patch: PATCH,
     users: users(now),
@@ -407,7 +408,9 @@ export function makeSeed(now = clockNow()): DB {
     adminLog: [{ id: 'al1', at: now - 2 * D, adminId: 'u_admin', action: 'approve_store', detail: 'Café 1' }],
     announcements: [],
     settings,
-  };
+  } as DB;
+  clearSaleFees(db0); // marketplace first: no sale fees
+  return db0;
 }
 
 /**

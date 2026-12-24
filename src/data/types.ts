@@ -5,11 +5,12 @@ export type Text = { en?: string; ar?: string; orig: Lang };
 /** App modes: one person account can buy and sell (user), run a store (store), or be an admin. */
 export type Role = 'user' | 'store' | 'admin';
 export type AreaId = 'umluj' | 'rsi' | 'wajh' | 'amaala';
-export type Condition = 'new' | 'good' | 'fair';
+export type Condition = 'new' | 'like_new' | 'good' | 'fair' | 'repair' | 'parts';
 export type PayMethod = 'apple' | 'google' | 'card' | 'mada' | 'visa' | 'cash';
 /** The card behind a payment (Apple Pay / Google Pay use the card inside them). Admin uses it for card costs. */
 export type CardType = 'mada' | 'visa' | 'mastercard' | 'foreign';
-export type ItemCategory = 'furniture' | 'electronics' | 'appliances' | 'home' | 'sports' | 'kids' | 'other';
+/** Category id (Admin can add more, so any string; see data/market.ts for the list). */
+export type ItemCategory = string;
 
 /** A picture: a bundled illustration ("art:sofa") or a photo file uri. */
 export type Pic = string;
@@ -28,6 +29,7 @@ export interface User {
   createdAt: number;
   acceptedTermsAt?: number;
   deleted?: boolean;
+  warnings?: { at: number; note: string; by: string }[];
 }
 
 export interface Hold {
@@ -55,6 +57,14 @@ export interface Item {
   createdAt: number;
   savedBy: string[];
   saleId?: string;
+  issue?: string; // "What is wrong with it?" (needs repair / not working)
+  whatsapp?: boolean; // seller allows WhatsApp contact (off by default; the number is never shown)
+  prevPrice?: number; // price before the last price drop (shown crossed out)
+  askedAt?: number; // "Is it still available?" asked (after 14 days)
+  confirmedAt?: number; // seller answered "Yes, still available"
+  hidden?: boolean; // hidden after 21 days with no answer, or by Admin (kept in My posts)
+  hiddenBy?: 'stale' | 'admin';
+  offer?: { buyerId: string; price: number }; // accepted offer (fills the sold price)
 }
 
 export interface Message {
@@ -64,6 +74,7 @@ export interface Message {
   at: number;
   photo?: Pic;
   photos?: Pic[]; // several photos in one message
+  offer?: { amount: number; status: 'pending' | 'accepted' | 'declined' | 'countered' }; // "Make an offer"
 }
 
 export interface Chat {
@@ -398,7 +409,9 @@ export interface Report {
   reason: string;
   note?: string;
   at: number;
-  status: 'open' | 'removed' | 'dismissed' | 'refunded';
+  status: 'open' | 'removed' | 'dismissed' | 'refunded' | 'closed';
+  chatId?: string; // reported from a chat (Admin may read that chat)
+  closedNote?: string;
 }
 
 export interface Notice {
@@ -440,14 +453,35 @@ export interface Settings {
   cardVatPct?: number; // 15
   releaseCost?: number;
   paperRules?: { shop?: PaperKind[]; home?: PaperKind[]; self?: PaperKind[]; healthTypes?: string[] }; // required papers (Admin can change) // cost of releasing a hold (SAR 0 by default)
+  demoStoresOpen?: boolean; // demo-only: test stores open while STORES_ENABLED is false
   demoFailCapture?: boolean; // demo: the next "take the money" fails
   demoFailRelease?: boolean; // demo: the next "release the hold" fails once
+}
+
+/** "Tell me when a bike under SAR 300 is posted." */
+export interface SavedSearch {
+  id: string;
+  userId: string;
+  q: string;
+  cat?: string;
+  min?: number;
+  max?: number;
+  cond?: Condition;
+  area?: AreaId;
+  at: number;
+  hits?: string[]; // items already alerted
 }
 
 export interface DB {
   version: number;
   patch?: number;
   locks?: SlotLock[];
+  savedSearches?: SavedSearch[];
+  storeInterest?: { id: string; userId: string; name: string; type: string; area: string; phone: string; at: number }[];
+  storeWaitlist?: string[]; // users who tapped "Tell me when it opens"
+  drafts?: Record<string, { title: string; price: string; category?: string; condition?: Condition; issue?: string; description: string; area?: AreaId; leavingSoon: boolean; photos: Pic[]; whatsapp?: boolean; at: number }>;
+  recentSearches?: Record<string, string[]>;
+  catList?: { id: string; name: L10n; emoji: string; hidden?: boolean }[]; // categories (Admin can edit)
   clockOffset?: number; // demo: Admin moved time forward by this many ms // small data updates applied once (keeps saved stores, orders and balances)
   users: User[];
   items: Item[];

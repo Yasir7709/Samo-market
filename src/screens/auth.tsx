@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
+import { storesOn } from '../config/features';
 import { repo } from '../data/repo';
 import { DEMO_ACCOUNTS } from '../data/seed';
 import type { AreaId, Lang, Role } from '../data/types';
@@ -56,6 +57,7 @@ export function useDemoLogin() {
 }
 
 export function DemoAccounts() {
+  // store owner accounts only while stores are open
   const app = useApp();
   const L = useL();
   const login = useDemoLogin();
@@ -69,7 +71,7 @@ export function DemoAccounts() {
         {L.t('demoAccountsHint')}
       </T>
       <View style={{ gap: 8, marginTop: 10 }}>
-        {DEMO_ACCOUNTS.map((a) => (
+        {DEMO_ACCOUNTS.filter((a) => a.mode !== 'store' || storesOn(repo.get().settings)).map((a) => (
           <Choice key={a.id} title={L.tr(a.label)} selected={app.session.userId === a.id} onPress={() => login(a.id, a.mode)} style={{ minHeight: 48, paddingVertical: 8 }} />
         ))}
       </View>

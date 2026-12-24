@@ -1,0 +1,237 @@
+/**
+ * My posts (Active, On hold, Sold) and removing a post: "Who bought it?" (people who messaged + "Someone else",
+ * small "Didn't sell, remove") → "How much did you sell it for?" (filled in) → "Nice sale!" with a small animation.
+ * No fees and no buyer approval. The seller can correct their own sold price later; both can rate each other.
+ */
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, View } from 'react-native';
+import { clockNow } from '../core/clock';
+import { useApp, useL } from '../core/ctx';
+import { marketRepo, totalSold } from '../data/market';
+import { repo, useDB } from '../data/repo';
+import { ago, cleanPriceInput, dateLabel, parsePrice } from '../i18n';
+import { C } from '../theme';
+import { Icon } from '../ui/Icon';
+import { Avatar, Btn, Card, Chip, ChipRow, Empty, Field, Header, LinkBtn, Notice, Pic, Screen, Sheet, T, useInterval } from '../ui/kit';
+import { Stars, useTitle } from './bits';
+import { sharePost } from './mpost';
+import type { ScreenProps } from './registry';
+import { ItemRow, statusLabel } from './shared';
+
+export function MyPosts2(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const [, tick] = useState(0);
+  useInterval(() => tick((n) => n + 1), 1000);
+  const me = app.session.userId!;
+  const [seg, setSeg] = useState<'active' | 'hold' | 'sold'>('active');
+  const mine = db.items.filter((x) => x.sellerId === me);
+  const shown = mine.filter((x) => x.status === seg).sort((a, b) => b.createdAt - a.createdAt);
+  const labels = { active: L.t('active'), hold: L.t('onHold'), sold: L.t('sold') };
+  return (
+    <Screen header={<Header title={L.t('mMyPosts')} right={<Btn small icon="plus" title={L.t('mSell')} onPress={() => app.push('postEdit')} />} />}>
+      <ChipRow>
+        {(['active', 'hold', 'sold'] as const).map((s) => <Chip key={s} selected={seg === s} onPress={() => setSeg(s)} title={`${labels[s]} (${mine.filter((x) => x.status === s).length})`} />)}
+      </ChipRow>
+      <View style={{ marginTop: 8 }}>
+        {shown.length ? shown.map((it) => {
+          const sale = it.saleId ? db.sales.find((s) => s.id === it.saleId) : undefined;
+          return (
+            <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('myPost', { itemId: it.id })}
+              line={<T size={15} w="b" color={C.primary}>{sale ? L.m(sale.price) : L.m(it.price)}</T>}
+              line2={it.hidden ? (it.hiddenBy === 'admin' ? L.t('mHiddenAdmin') : L.t('mHiddenStale')) : sale ? dateLabel(sale.at, L.lang) : ago(it.createdAt, L.lang)}
+              tag={it.askedAt && !it.hidden ? L.t('mStillQ') : statusLabel(it, L)} />
+          );
+        }) : <Empty text={L.t('noneHere')} />}
+      </View>
+    </Screen>
+  );
+}
+
+export function MyPost2({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const it = db.items.find((x) => x.id === params.itemId);
+  const title = useTitle(it?.title);
+  const [fix, setFix] = useState(false);
+  if (!it) return null;
+  const sale = it.saleId ? db.sales.find((s) => s.id === it.saleId) : undefined;
+  const buyer = sale?.buyerId ? repo.user(sale.buyerId) : undefined;
+  const open = it.status === 'active' || it.status === 'hold';
+  return (
+    <Screen header={<Header title={title} sub={statusLabel(it, L) ?? ''} />} footer={open ? (
+      <View style={{ gap: 8 }}>
+        <View style={{ flexDirection: L.row, gap: 10 }}>
+          <Btn flex v="outline" icon="edit" title={L.t('edit')} onPress={() => app.push('postEdit', { itemId: it.id })} />
+          <Btn flex title={L.t('mRemovePost')} onPress={() => app.push('whoBought', { itemId: it.id })} />
+        </View>
+        <Btn v="ghost" icon="send" title={L.t('mShareWhatsApp')} onPress={() => sharePost(it, L)} />
+      </View>
+    ) : null}>
+      <Pressable onPress={() => app.viewPhotos(it.photos)}><Pic pic={it.photos[0]} w="100%" h={220} radius={12} /></Pressable>
+      <View style={{ flexDirection: L.row, alignItems: 'baseline', gap: 8, marginTop: 10 }}>
+        <T size={22} w="b" color={C.primary}>{L.m(sale ? sale.price : it.price)}</T>
+        {it.prevPrice && !sale ? <T size={15} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(it.prevPrice)}</T> : null}
+      </View>
+      {(it.askedAt || it.hidden) && open ? (
+        <Notice style={{ marginTop: 12 }} title={L.t('mStillQ')} text={it.hidden ? (it.hiddenBy === 'admin' ? L.t('mHiddenAdmin') : L.t('mHiddenStale')) : undefined}>
+          {it.hiddenBy !== 'admin' ? (
+            <View style={{ flexDirection: L.row, gap: 8, marginTop: 10 }}>
+              <Btn flex small title={L.t('mYes')} onPress={() => marketRepo.answerStill(it.id, 'yes')} />
+              <Btn flex small v="outline" title={L.t('mSold')} onPress={() => app.push('whoBought', { itemId: it.id })} />
+              <Btn flex small v="ghost" title={L.t('mRemove')} onPress={async () => { if (await app.confirm({ title: L.t('removePostQ'), text: L.t('removePostText'), yes: L.t('yesRemove'), danger: true })) marketRepo.answerStill(it.id, 'remove'); }} />
+            </View>
+          ) : null}
+        </Notice>
+      ) : null}
+      {sale ? (
+        <Card style={{ marginTop: 12 }}>
+          <T size={16} w="b">{L.t('mSoldFor', { p: L.m(sale.price), d: dateLabel(sale.at, L.lang) })}</T>
+          {buyer ? <T size={14} color={C.sub}>{L.t('mSoldTo', { n: buyer.name })}</T> : null}
+          <Btn small v="outline" style={{ marginTop: 10, alignSelf: L.rtl ? 'flex-end' : 'flex-start' }} title={L.t('mCorrectPrice')} onPress={() => setFix(true)} />
+          {buyer && repo.canReview(app.session.userId!, sale.id) ? <RateBox targetId={buyer.id} name={buyer.name} refId={sale.id} /> : null}
+        </Card>
+      ) : null}
+      {sale ? <FixPriceSheet open={fix} saleId={sale.id} price={sale.price} onClose={() => setFix(false)} /> : null}
+      {it.status === 'removed' || it.status === 'sold' ? <Btn style={{ marginTop: 16 }} v="outline" title={L.t('repost')} onPress={() => { const id = repo.repost(it.id); if (id) app.replace('myPost', { itemId: id }); }} /> : null}
+    </Screen>
+  );
+}
+
+function FixPriceSheet({ open, saleId, price, onClose }: { open: boolean; saleId: string; price: number; onClose: () => void }) {
+  const app = useApp();
+  const L = useL();
+  const [v, setV] = useState(String(price));
+  useEffect(() => setV(String(price)), [open]);
+  return (
+    <Sheet visible={open} onClose={onClose}>
+      <T size={20} w="b">{L.t('mCorrectPrice')}</T>
+      <Field style={{ marginTop: 12 }} value={v} onChangeText={(t) => setV(cleanPriceInput(t))} keyboardType="decimal-pad" dir="ltr" suffix={L.t('riyals')} big />
+      <Btn style={{ marginTop: 14 }} title={L.t('save')} disabled={!(parsePrice(v) > 0)} onPress={() => { repo.editSalePrice(saleId, parsePrice(v)); app.toast(L.t('savedChanges')); onClose(); }} />
+    </Sheet>
+  );
+}
+(FixPriceSheet as any).isSheet = true;
+
+/** Rate the other person (seller ↔ buyer, only when the buyer is an app user). */
+export function RateBox({ targetId, name, refId }: { targetId: string; name: string; refId: string }) {
+  const app = useApp();
+  const L = useL();
+  const [stars, setStars] = useState(0);
+  const [text, setText] = useState('');
+  return (
+    <View style={{ marginTop: 12, gap: 8 }}>
+      <T size={15} w="s">{L.t('mRateX', { n: name })}</T>
+      <Stars value={stars} onChange={setStars} size={30} />
+      {stars ? <Field value={text} onChangeText={setText} placeholder={L.t('yourReview')} /> : null}
+      {stars ? <Btn small title={L.t('send')} onPress={() => { repo.addReview('user', targetId, app.session.userId!, refId, stars, text); app.toast(L.t('mRated')); }} /> : null}
+    </View>
+  );
+}
+
+/** "Who bought it?" — people who messaged (and the one holding it), "Someone else", and a small "Didn't sell, remove". */
+export function WhoBought2({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const it = db.items.find((x) => x.id === params.itemId);
+  if (!it) return null;
+  const people: { id: string; sub: string }[] = [];
+  if (it.hold) people.push({ id: it.hold.buyerId, sub: L.t('hasHold') });
+  db.chats.filter((c) => c.itemId === it.id && c.messages.length).sort((a, b) => b.messages[b.messages.length - 1].at - a.messages[a.messages.length - 1].at).forEach((c) => {
+    if (!people.some((p) => p.id === c.buyerId)) people.push({ id: c.buyerId, sub: L.t('messagedAgo', { t: ago(c.messages[c.messages.length - 1].at, L.lang) }) });
+  });
+  const remove = async () => {
+    if (!(await app.confirm({ title: L.t('removePostQ'), text: L.t('removePostText'), yes: L.t('yesRemove'), danger: true }))) return;
+    repo.removeItem(it.id);
+    app.resetTo('myPosts');
+    app.toast(L.t('postRemoved'));
+  };
+  const row = (id: string, name: string, sub: string) => (
+    <Pressable key={id} onPress={() => app.push('soldPrice', { itemId: it.id, buyerId: id })} style={({ pressed }) => ({ flexDirection: L.row, alignItems: 'center', gap: 14, padding: 14, borderRadius: 12, backgroundColor: pressed ? C.selBg : C.card, borderWidth: 1, borderColor: C.border })}>
+      <Avatar name={name} />
+      <View style={{ flex: 1 }}><T size={16} w="s">{name}</T>{sub ? <T size={13} color={C.sub}>{sub}</T> : null}</View>
+      <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
+    </Pressable>
+  );
+  return (
+    <Screen header={<Header title={L.t('mWhoBought')} />} footer={<LinkBtn title={L.t('mDidntSell')} onPress={remove} style={{ alignSelf: 'center' }} />}>
+      <View style={{ gap: 10 }}>
+        {people.map((p) => row(p.id, repo.user(p.id)?.name ?? '', p.sub))}
+        {row('other', L.t('mSomeoneElse'), '')}
+      </View>
+    </Screen>
+  );
+}
+
+/** "How much did you sell it for?" — filled in (an accepted offer's price first), can be changed. */
+export function SoldPrice2({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const it = db.items.find((x) => x.id === params.itemId);
+  const buyerId = params.buyerId === 'other' ? null : (params.buyerId as string);
+  const [v, setV] = useState(() => String(it?.offer && it.offer.buyerId === buyerId ? it.offer.price : it?.price ?? ''));
+  if (!it) return null;
+  const p = parsePrice(v);
+  const save = () => {
+    const saleId = repo.recordSale(it.id, buyerId, p);
+    app.resetTo('myPosts', { name: 'niceSale', params: { saleId } });
+  };
+  return (
+    <Screen header={<Header title={L.t('mHowMuch')} />} footer={<Btn title={L.t('save')} disabled={!(p > 0)} onPress={save} />}>
+      <T size={16} color={C.sub}>{it.title[L.lang] ?? it.title.en ?? it.title.ar}</T>
+      <Field style={{ marginTop: 12 }} value={v} onChangeText={(t) => setV(cleanPriceInput(t))} keyboardType="decimal-pad" dir="ltr" suffix={L.t('riyals')} big autoFocus />
+    </Screen>
+  );
+}
+
+/** "Nice sale!" — happy, with a small simple animation. */
+export function NiceSale({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const sale = db.sales.find((s) => s.id === params.saleId);
+  const it = sale ? db.items.find((x) => x.id === sale.itemId) : undefined;
+  const pop = useRef(new Animated.Value(0)).current;
+  const float = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.spring(pop, { toValue: 1, friction: 4, tension: 80, useNativeDriver: true }).start();
+    Animated.loop(Animated.sequence([Animated.timing(float, { toValue: 1, duration: 900, useNativeDriver: true }), Animated.timing(float, { toValue: 0, duration: 900, useNativeDriver: true })])).start();
+  }, []);
+  if (!sale || !it) return null;
+  const t = totalSold(db, sale.sellerId);
+  const buyer = sale.buyerId ? repo.user(sale.buyerId) : undefined;
+  const name = it.title[L.lang] ?? it.title.en ?? it.title.ar ?? '';
+  return (
+    <Screen header={<Header title="" />} footer={
+      <View style={{ flexDirection: L.row, gap: 10 }}>
+        <Btn flex v="outline" title={L.t('mDone')} onPress={() => app.resetTo('myPosts')} />
+        <Btn flex title={L.t('mSellAnother')} onPress={() => app.replace('postEdit')} />
+      </View>
+    }>
+      <View style={{ alignItems: 'center', paddingTop: 20, gap: 12 }}>
+        <Animated.View style={{ transform: [{ scale: pop }, { translateY: float.interpolate({ inputRange: [0, 1], outputRange: [0, -8] }) }] }}>
+          <View style={{ width: 120, height: 120, borderRadius: 60, backgroundColor: C.selBg, alignItems: 'center', justifyContent: 'center' }}>
+            <T size={56} center lh={70}>🎉</T>
+          </View>
+        </Animated.View>
+        {['✨', '🌿', '✨'].map((e, i) => (
+          <Animated.View key={i} style={{ position: 'absolute', top: 10 + i * 30, [i % 2 ? 'left' : 'right']: 40 + i * 10, opacity: float, transform: [{ translateY: float.interpolate({ inputRange: [0, 1], outputRange: [6, -6] }) }] } as any}>
+            <T size={22}>{e}</T>
+          </Animated.View>
+        ))}
+        <T size={30} w="b" color={C.primary} center>{L.t('mNiceSale')}</T>
+        <T size={18} center>{L.t('mYouSold', { i: name, p: L.m(sale.price) })}</T>
+        <Card style={{ alignSelf: 'stretch', alignItems: 'center' }}>
+          <T size={16} w="b" center>{L.t('mTotalSoldX', { p: L.m(t.total) })}</T>
+          <T size={13} color={C.sub} center>{L.t('mPrivateNote')}</T>
+        </Card>
+        {buyer ? <View style={{ alignSelf: 'stretch' }}><RateBox targetId={buyer.id} name={buyer.name} refId={sale.id} /></View> : null}
+      </View>
+    </Screen>
+  );
+}
+export const _c = clockNow;

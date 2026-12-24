@@ -5,6 +5,7 @@ import { S3 } from './strings3';
 import { S4 } from './strings4';
 import { S5 } from './strings5';
 import { S6 } from './strings6';
+import { S7 } from './strings7';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -165,8 +166,8 @@ export const STATUS_NAMES: Record<OrderStatus, L10n> = {
 export const S = {
   appName: { en: 'Village Marketplace', ar: 'سوق القرية' },
   // welcome / sign up
-  welcomeTitle: { en: 'Buy, sell and order near you', ar: 'اشترِ وبِع واطلب بالقرب منك' },
-  welcomeSub: { en: 'Used things from neighbours, plus local bakeries, barbers and cafés.', ar: 'أغراض مستعملة من جيرانك، ومخابز وحلاقون ومقاهٍ قريبة.' },
+  welcomeTitle: { en: "Buy and sell near you", ar: "اشترِ وبِع بالقرب منك" },
+  welcomeSub: { en: "Used things from your neighbours.", ar: "أغراض مستعملة من جيرانك." },
   phoneLabel: { en: 'Your phone number', ar: 'رقم جوالك' },
   phoneHint: { en: 'We send you a code to sign in.', ar: 'نرسل لك رمزًا لتسجيل الدخول.' },
   continue: { en: 'Continue', ar: 'متابعة' },
@@ -459,7 +460,7 @@ export const S = {
   myArea: { en: 'My area', ar: 'منطقتي' },
   useAs: { en: 'Use the app as', ar: 'استخدم التطبيق كـ' },
   demoMode: { en: 'Demo mode', ar: 'الوضع التجريبي' },
-  demoModeSub: { en: 'Test payments and sample data. No real charges.', ar: 'دفع تجريبي وبيانات نموذجية. بلا رسوم حقيقية.' },
+  demoModeSub: { en: "Sample data for testing.", ar: "بيانات نموذجية للتجربة." },
   demoSwitchHint: { en: 'In demo mode each role is its own sample account, and they all share the same data on this phone.', ar: 'في الوضع التجريبي لكل دور حساب نموذجي، وكلها تشارك البيانات نفسها على هذا الجوال.' },
   resetDemo: { en: 'Reset demo data', ar: 'إعادة ضبط البيانات التجريبية' },
   resetDone: { en: 'Demo data reset.', ar: 'تمت إعادة ضبط البيانات.' },
@@ -591,7 +592,7 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6 };
+const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6, ...S7 };
 export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {

@@ -68,8 +68,8 @@ export const S4 = {
   // ---- stuck translation download ----
   trSlow: { en: 'Download is taking long', ar: 'التحميل يستغرق وقتًا طويلًا' },
   tryAgain: { en: 'Try again', ar: 'حاول مرة أخرى' },
-  trHelpIos: { en: 'Check Wi-Fi and free space on the phone. You can also open Apple\'s Translate app, download Arabic and English there (Downloaded Languages), then come back. The app keeps showing the original text meanwhile.', ar: 'تحقق من الواي فاي والمساحة الفارغة في الجوال. يمكنك أيضًا فتح تطبيق الترجمة من Apple وتحميل العربية والإنجليزية فيه (اللغات المحمّلة) ثم العودة. يستمر التطبيق في عرض النص الأصلي خلال ذلك.' },
-  trHelpAndroid: { en: 'Check Wi-Fi and free space on the phone. The languages come from Google and download over Wi-Fi; keep the app open for a minute. The app keeps showing the original text meanwhile.', ar: 'تحقق من الواي فاي والمساحة الفارغة في الجوال. اللغات من Google وتُحمّل عبر الواي فاي؛ أبقِ التطبيق مفتوحًا دقيقة. يستمر التطبيق في عرض النص الأصلي خلال ذلك.' },
+  trHelpIos: { en: "Check Wi-Fi and storage space on the phone. You can also open Apple's Translate app, download Arabic and English there (Downloaded Languages), then come back. The app keeps showing the original text meanwhile.", ar: "تحقق من الواي فاي والمساحة في الجوال. يمكنك أيضًا فتح تطبيق الترجمة من Apple وتحميل العربية والإنجليزية فيه (اللغات المحمّلة) ثم العودة. يستمر التطبيق في عرض النص الأصلي خلال ذلك." },
+  trHelpAndroid: { en: "Check Wi-Fi and storage space on the phone. The languages come from Google and download over Wi-Fi; keep the app open for a minute. The app keeps showing the original text meanwhile.", ar: "تحقق من الواي فاي والمساحة في الجوال. اللغات من Google وتُحمّل عبر الواي فاي؛ أبقِ التطبيق مفتوحًا دقيقة. يستمر التطبيق في عرض النص الأصلي خلال ذلك." },
 } satisfies Record<string, L10n>;
 
 /** Refund rules (customers), updated for holding money first. Written by hand in both languages. */

@@ -116,9 +116,11 @@ async function selfTest(win, base, file) {
     }
     steps.push({ step, passed: missing.length === 0, detail: missing.length ? 'missing: ' + missing.join(', ') : 'shows ' + words.join(', ') });
   };
-  await check('move', 'as=u_user2&lang=en', ['New near you', 'Used items', 'Stores', 'SAR 450']);
-  await check('act', 'as=u_user2&lang=en&screen=pay&itemId=i_sofa', ['Buy in cash', 'Pay the seller in cash when you meet. Check the item first.', 'Hold it for me']);
-  await check('hud', 'as=u_bakery&mode=store&lang=ar', ['مفتوح', 'طلبات جديدة', 'قبول', 'هذا الأسبوع']);
+  // Marketplace first: stores are locked behind "Coming soon".
+  await check('move', 'as=u_user2&lang=en', ['New near you', 'Items', 'Stores', 'Soon', 'SAR 450']);
+  await check('act', 'as=u_user1&lang=en&screen=whoBought&itemId=i_sofa', ['Who bought it?', 'Someone else', "Didn't sell, remove"]);
+  await check('hud', 'as=u_user1&lang=ar&tab=me', ['إجمالي المبيعات', 'لا يرى المستخدمون الآخرون هذا.']);
+  await check('soon', 'as=u_user2&lang=ar&screen=comingSoon', ['المتاجر قريبًا', 'أخبرني عند الافتتاح']);
   const out = path.resolve(process.cwd(), file || 'shots/self-test.json');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify({ version: 1, steps }, null, 2));

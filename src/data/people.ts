@@ -6,8 +6,9 @@ import {
 } from './core';
 import { DB_VERSION, makeSeed, OLD_IDS } from './seed';
 import type { AreaId, Condition, DB, Item, ItemCategory, PayMethod, Pic } from './types';
+import { alertSavedSearches } from './market';
 
-export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[] };
+export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[]; issue?: string; whatsapp?: boolean };
 
 /** Moves saved Samorai (v4) data: keeps posts people made; the rest is fresh sample data. Never throws. */
 export function migrateFromV4(old: any): DB {
@@ -94,13 +95,15 @@ export const peopleRepo = {
 
   // ---------- items ----------
   postItem(sellerId: string, f: ItemForm): string | null {
-    if (dueInfo(state.db, sellerId).blocked) return null;
     const id = uid('i');
     update((d) => {
-      d.items.unshift({
+      const it: Item = {
         id, sellerId, title: textOf(f.title), description: textOf(f.description || ' '), price: f.price, condition: f.condition, category: f.category, area: f.area,
         leavingSoon: f.leavingSoon, leaveBy: f.leavingSoon ? clockNow() + 10 * DAY : undefined, photos: f.photos, status: 'active', createdAt: clockNow(), savedBy: [],
-      });
+        issue: f.issue?.trim() || undefined, whatsapp: !!f.whatsapp,
+      };
+      d.items.unshift(it);
+      alertSavedSearches(d, it);
     });
     return id;
   },
@@ -123,7 +126,12 @@ export const peopleRepo = {
         drop(it.description.ar);
         it.description = textOf(f.description || ' ');
       }
-      Object.assign(it, { price: f.price, condition: f.condition, category: f.category, area: f.area, photos: f.photos });
+      // A price drop: people who saved it get an alert, and the old price is shown crossed out.
+      if (f.price < it.price) {
+        it.prevPrice = it.price;
+        it.savedBy.filter((u) => u !== it.sellerId).forEach((u) => notify(d, u, { en: `Price dropped: ${itemName(it, 'en')} now SAR ${f.price} (was ${it.price})`, ar: `انخفض السعر: ${itemName(it, 'ar')} الآن ${f.price} ريال (كان ${it.price})` }, { screen: 'item', params: { itemId: it.id } }));
+      } else if (f.price > it.price) it.prevPrice = undefined;
+      Object.assign(it, { price: f.price, condition: f.condition, category: f.category, area: f.area, photos: f.photos, issue: f.issue?.trim() || undefined, whatsapp: !!f.whatsapp });
       if (f.leavingSoon && !it.leavingSoon) it.leaveBy = clockNow() + 10 * DAY;
       it.leavingSoon = f.leavingSoon;
     });
@@ -156,9 +164,9 @@ export const peopleRepo = {
     });
     return saved;
   },
-  report(kind: 'item' | 'user' | 'store' | 'order', targetId: string, by: string, reason: string, note?: string) {
+  report(kind: 'item' | 'user' | 'store' | 'order', targetId: string, by: string, reason: string, note?: string, chatId?: string) {
     update((d) => {
-      d.reports.unshift({ id: uid('r'), kind, targetId, by, reason, note, at: clockNow(), status: 'open' });
+      d.reports.unshift({ id: uid('r'), kind, targetId, by, reason, note, at: clockNow(), status: 'open', chatId });
       notifyAdmins(d, { en: 'New report to check.', ar: 'بلاغ جديد للمراجعة.' }, { screen: 'adminReports' });
     });
   },
@@ -214,6 +222,7 @@ export const peopleRepo = {
       x.status = 'hold';
       x.hold = { buyerId, until: now + d.settings.holdMinutes * MIN, startedAt: now };
       placed = x;
+      x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} is now on hold.`, ar: `${itemName(x, 'ar')} محجوز الآن.` }, { screen: 'item', params: { itemId } }));
       const b = d.users.find((u) => u.id === buyerId);
       notify(d, x.sellerId, { en: `${b?.name} put your ${itemName(x, 'en')} on hold and will pay cash when you meet.`, ar: `حجز ${b?.name} ${itemName(x, 'ar')} وسيدفع نقدًا عند اللقاء.` }, { screen: 'myPost', params: { itemId } });
       if (!d.chats.find((c) => c.itemId === itemId && c.buyerId === buyerId)) d.chats.push({ id: uid('c'), itemId, buyerId, sellerId: x.sellerId, messages: [], readBy: {} });
@@ -267,37 +276,25 @@ export const peopleRepo = {
     const id = uid('s');
     update((d) => {
       const x = d.items.find((y) => y.id === itemId)!;
-      const f = fee(price, d.settings.sellFee);
-      d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: d.settings.sellFee, fee: f, at: clockNow(), history: [], buyerStatus: buyerId ? 'pending' : 'none' });
-      d.ledger.push({ id: uid('l'), userId: x.sellerId, at: clockNow(), kind: 'fee', amount: f, saleId: id });
+      // No fee and no buyer approval: the seller's own record of the sale (the buyer never sees the price).
+      d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: 0, fee: 0, at: clockNow(), history: [], buyerStatus: 'none' });
       if (x.hold && x.hold.buyerId !== buyerId) notify(d, x.hold.buyerId, { en: `${itemName(x, 'en')} was sold to someone else.`, ar: `بيع ${itemName(x, 'ar')} لشخص آخر.` });
-      if (buyerId) notify(d, buyerId, { en: `Did you buy ${itemName(x, 'en')} for SAR ${price}? Tap to answer.`, ar: `هل اشتريت ${itemName(x, 'ar')} بمبلغ ${price} ريال؟ اضغط للرد.` }, { screen: 'confirmSale', params: { saleId: id } });
-      Object.assign(x, { status: 'sold', hold: undefined, saleId: id });
-      updateDue(d, x.sellerId);
+      if (buyerId) notify(d, buyerId, { en: `You bought ${itemName(x, 'en')}. You can rate the seller in My purchases.`, ar: `اشتريت ${itemName(x, 'ar')}. يمكنك تقييم البائع في مشترياتي.` }, { screen: 'purchases' });
+      x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} was sold.`, ar: `بيع ${itemName(x, 'ar')}.` }, { screen: 'item', params: { itemId } }));
+      Object.assign(x, { status: 'sold', hold: undefined, saleId: id, offer: undefined });
     });
     hooks.holdCleared?.(itemId);
     return id;
   },
-  canEditSale: (saleId: string) => {
-    const s = state.db.sales.find((x) => x.id === saleId);
-    return !!s && clockNow() - s.at <= state.db.settings.editDays * DAY;
-  },
+  /** The seller can correct their own sold price any time (My posts > Sold). */
+  canEditSale: (saleId: string) => !!state.db.sales.find((x) => x.id === saleId),
   editSalePrice(saleId: string, price: number, by: 'seller' | 'buyer' = 'seller'): boolean {
     const s0 = state.db.sales.find((x) => x.id === saleId);
     if (!s0 || !(price > 0) || price === s0.price || (by === 'seller' && !peopleRepo.canEditSale(saleId))) return false;
     update((d) => {
       const s = d.sales.find((x) => x.id === saleId)!;
-      const newFee = fee(price, s.feeRate);
-      s.history.push({ at: clockNow(), by, from: s.price, to: price, feeFrom: s.fee, feeTo: newFee });
-      const diff = Math.round((newFee - s.fee) * 100) / 100;
-      if (diff) d.ledger.push({ id: uid('l'), userId: s.sellerId, at: clockNow(), kind: 'change', amount: diff, saleId });
+      s.history.push({ at: clockNow(), by, from: s.price, to: price, feeFrom: 0, feeTo: 0 });
       s.price = price;
-      s.fee = newFee;
-      if (by === 'seller' && s.buyerId && (s.buyerStatus === 'pending' || s.buyerStatus === 'confirmed')) {
-        s.buyerStatus = 'pending';
-        notify(d, s.buyerId, { en: `The seller changed the price to SAR ${price}. Is that right?`, ar: `غيّر البائع السعر إلى ${price} ريال. هل هذا صحيح؟` }, { screen: 'confirmSale', params: { saleId } });
-      }
-      updateDue(d, s.sellerId);
     });
     return true;
   },

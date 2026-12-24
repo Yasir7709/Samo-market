@@ -29,16 +29,16 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
 (async () => {
   // ---------- money: hold first, take later (checks a–h from the second update) ----------
   repo.reset();
-  ok(bal('u_user1') === 3 && bal('u_user2') === -30, 'demo: User 1 owes SAR 3, User 2 has SAR 30 credit');
+  ok(bal('u_user1') === 0 && bal('u_user2') === -30, 'demo: nobody owes anything for used items; User 2 has SAR 30 store credit from a refund');
   const item = repo.postItem('u_new', { title: 'Lamp', price: 100, condition: 'good', category: 'home', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] });
   ok(!repo.placeHold(item, 'u_new'), 'a user cannot hold (buy) their own item');
   ok(repo.placeHold(item, 'u_user3'), 'another user holds it (cash)');
   repo.recordSale(item, 'u_user3', 100);
-  ok(bal('u_new') === 3, 'sold for SAR 100 → owes SAR 3');
+  ok(bal('u_new') === 0 && db().sales[0].fee === 0, 'sold for SAR 100 → no fee, nothing owed');
   const day = dayNot([4, 5]);
   const slot = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
   const q = quote('u_new', 'st_barber1', [{ productId: 'p_br_cut', name: { en: 'Haircut', ar: 'قص شعر' }, qty: 1, price: 30 }], 'pickup', true);
-  ok(q.total === 30 && q.extraFee === 3 && q.charged === 33, `payment: Haircut SAR 30 + unpaid fee SAR 3 = SAR ${q.charged}`);
+  ok(q.total === 30 && q.extraFee === 0 && q.charged === 30, `payment: Haircut SAR ${q.charged} (no old sale fee added)`);
 
   // a) User 1 pays for a barber's time; User 2 cannot select it, but can book another barber then.
   const lk1 = repo.lockSlot('st_barber1', 'p_br_cut', day, slot.time, 'sf_ahmed', 'u_new');
@@ -47,7 +47,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   const b1 = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slot.time, 'sf_ahmed', 'apple', true, lk1.lockId);
   const o1 = () => db().orders.find((o) => o.id === b1);
   ok(!!b1 && o1().status === 'accepted' && o1().pay.state === 'held', 'a) booking confirmed at once (no Accept); the money is only held');
-  ok(bal('u_new') === 0, 'paid 30 + 3: the SAR 3 is reserved inside the hold (balance 0)');
+  ok(bal('u_new') === 0, 'paid 30: nothing owed');
   ok(o1().total === 30 && o1().fee === 3, 'the store sees SAR 30; its 10% fee is on SAR 30 only');
   const grey = R.allTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed').find((x) => x.time === slot.time);
   ok(!!grey && grey.free === false, 'a) User 2 sees that time greyed out for Ahmed and cannot select it');
@@ -74,8 +74,8 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(R.allTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed').find((x) => x.time === slot.time).free, 'c) the time is open again');
   const pr1 = pay.paymentRows(db()).find((r) => r.orderId === b1);
   ok(pr1.status === 'released' && pr1.storeReceives === 0 && pr1.appEarns === 0 && R.storeStats(db(), 'st_barber1', 1).orders.every((o) => o.id !== b1), 'c) store earns SAR 0 and the app earns SAR 0');
-  // d) Pay 30 + 3, then cancel: the customer owes SAR 3 again.
-  ok(bal('u_new') === 3, 'd) after the release, the customer owes SAR 3 again');
+  // d) (old 3% rule removed) cancelling leaves nothing owed.
+  ok(bal('u_new') === 0, 'd) after the release, nothing is owed');
 
   // e) Money taken on 30 + 3: the store receives SAR 27 and the app earns SAR 6.
   const slot5 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
@@ -86,15 +86,15 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   repo.moveTime(takeAt - Date.now() + 60 * 1000);
   ok(o5().pay.state === 'paid', 'e) when free cancellation ends, the money is taken by itself (Admin moved time forward)');
   const p5 = pay.paymentRows(db()).find((r) => r.orderId === b5);
-  ok(p5.customerPaid === 33 && p5.storeOrder === 30 && p5.saleFee === 3 && p5.storeReceives === 27 && p5.appEarns === 6, 'e) taken 33 = 30 + 3: store receives SAR 27, app earns SAR 6 (10% fee 3 + sale fee 3)');
-  ok(p5.saleId && db().sales.find((x) => x.id === p5.saleId).itemId === item, 'the unpaid sale fee links to that sale');
-  ok(p5.cardCost === 1.53 && p5.appKeeps === 4.47 && p5.cardType === 'mada', 'mada card cost on 33 = (1% + SAR 1) + VAT = 1.53; app keeps 4.47');
-  ok(bal('u_new') === 0, 'the SAR 3 counts as paid now that the money was taken');
+  ok(p5.customerPaid === 30 && p5.storeOrder === 30 && p5.saleFee === 0 && p5.storeReceives === 27 && p5.appEarns === 3, 'e) taken 30: store receives SAR 27, app earns SAR 3 (10% fee; no sale fee any more)');
+  ok(!p5.saleId, 'no sale fee is linked to store payments any more');
+  ok(p5.cardCost === 1.5 && p5.appKeeps === 1.5 && p5.cardType === 'mada', 'mada card cost on 30 = (1% + SAR 1) + VAT = 1.50; app keeps 1.50');
+  ok(bal('u_new') === 0, 'nothing owed');
   ok(pay.paymentsCsv(db(), [p5]).split('\n').length === 2, 'export: one CSV line per payment');
   // (3rd update) b) Cancel just after the money is taken: reversed in full by itself; the old sale fee goes back to "you owe".
   ok(pay.cancelPreview(db(), o5(), false).kind === 'reverse', 'before Cancel the store sees: payment reversed in full');
   repo.setOrderStatus(b5, 'cancelled', 'Barber is sick');
-  ok(o5().pay.state === 'released' && o5().pay.reversed === true && !o5().refundId && bal('u_new') === 3, '3rd b) cancelled within 2 hours of taking the money: reversed in full (33 back), no balance/card question, owes SAR 3 again');
+  ok(o5().pay.state === 'released' && o5().pay.reversed === true && !o5().refundId && bal('u_new') === 0, '3rd b) cancelled within 2 hours of taking the money: reversed in full (30 back), no balance/card question, nothing owed');
   // (3rd update) c) Too late to reverse: refund to app balance, or to the card (the customer chooses).
   repo.moveTime(0);
   const slotC = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
@@ -239,13 +239,14 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
 
   // ---------- (3rd update) SAR 6 under one item: two sales, not a double fee ----------
   repo.reset();
-  ok(bal('u_user1') === 3, 'User 1 (demo) already owes SAR 3 from the sample microwave sale (SAR 100)');
+  ok(bal('u_user1') === 0, 'User 1 (demo) owes nothing (old sale fees were cleared)');
   const lampId = repo.postItem('u_user1', { title: 'Lamp', price: 100, condition: 'good', category: 'home', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] });
   repo.placeHold(lampId, 'u_user3');
   repo.recordSale(lampId, 'u_user3', 100);
   const us = pay.unpaidSales(db(), 'u_user1');
-  ok(bal('u_user1') === 6 && us.length === 2 && us.every((x) => x.fee === 3 && x.price === 100), `owes SAR 6 = two sales of SAR 100 × 3% (${us.map((x) => (x.itemTitle.en || x.itemTitle.ar) + ' ' + x.fee).join(', ')}), each shown on its own line`);
-  ok(db().ledger.filter((l) => l.kind === 'fee' && l.saleId === db().items.find((x) => x.id === lampId).saleId).length === 1, 'the new sale is charged once (one 3% fee entry)');
+  const ts = require(path.join(dir, 'data', 'market.js')).totalSold(db(), 'u_user1');
+  ok(bal('u_user1') === 0 && us.length === 0 && ts.count >= 2, `two sales count in Total sold (${ts.count} items, SAR ${ts.total}); no fee is owed`);
+  ok(db().ledger.filter((l) => l.kind === 'fee').length === 0, 'no sale fee entries at all');
 
   // ---------- small order fee and card costs ----------
   repo.reset();
@@ -274,13 +275,13 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   repo.setOrderStatus(o20, 'accepted');
   ok(q20.smallFee === 0 && q20.charged === 20 && row(o20).storeReceives === 18 && row(o20).appEarns === 2, 'SAR 20 order: no small order fee, store receives 18, app fee 2');
   // SAR 8 order + SAR 3 old sale fee: customer pays 11.75; the store sees only its SAR 8 order.
-  ok(bal('u_user1') === 3, 'User 1 owes an earlier SAR 3 sale fee');
+  ok(bal('u_user1') === 0, 'User 1 owes nothing');
   const q83 = quote('u_user1', 'st_cafe1', line(8), 'pickup', true);
-  ok(q83.smallFee === 0.75 && q83.extraFee === 3 && q83.charged === 11.75, `SAR 8 + small fee 0.75 + earlier sale fee 3 = ${q83.charged} (the small fee is not charged on the old 3)`);
+  ok(q83.smallFee === 0.75 && q83.extraFee === 0 && q83.charged === 8.75, `SAR 8 + small fee 0.75 = ${q83.charged} (no old sale fee)`);
   const o83 = repo.placeOrder('st_cafe1', 'u_user1', line(8), 'pickup', 'apple', true, 'mada');
   repo.setOrderStatus(o83, 'accepted');
-  ok(ord(o83).total === 8 && ord(o83).fee === 0.8 && row(o83).storeReceives === 7.2 && ord(o83).charged === 11.75, 'the store sees its SAR 8 order, its 10% fee (0.80) and 7.20; Pay, bank and receipt all show 11.75');
-  ok(row(o83).appEarns === 4.55, 'app earns 10% 0.80 + small fee 0.75 + sale fee 3 = 4.55');
+  ok(ord(o83).total === 8 && ord(o83).fee === 0.8 && row(o83).storeReceives === 7.2 && ord(o83).charged === 8.75, 'the store sees its SAR 8 order, its 10% fee (0.80) and 7.20; Pay, bank and receipt all show 8.75');
+  ok(row(o83).appEarns === 1.55, 'app earns 10% 0.80 + small fee 0.75 = 1.55');
   // SAR 4 order: cannot continue; add SAR 1.
   const q4 = quote('u_user3', 'st_cafe1', line(4), 'pickup', false);
   ok(q4.belowMin === 1 && repo.placeOrder('st_cafe1', 'u_user3', line(4), 'pickup', 'apple', false) === null, 'SAR 4 order: cannot continue, "Add SAR 1 more to order"');
@@ -346,7 +347,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(R.hoursOn(night, mon).some((r) => r.to === 1440) && R.hoursOn(night, tue).some((r) => r.from === 0 && r.to === 120), '4:00 PM - 2:00 AM: open until midnight, then until 2 AM the next day');
 
   // ---------- owing SAR 10+ for 14 days blocks posting; reminders after 3 and 7 days ----------
-  ok(R.dueInfo(db(), 'u_faisal').blocked && repo.postItem('u_faisal', { title: 'x', price: 5, condition: 'good', category: 'other', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] }) === null, 'owes SAR 10+ for 14 days: cannot post until paid');
+  ok(!R.dueInfo(db(), 'u_faisal').blocked && !!repo.postItem('u_faisal', { title: 'Old account post', price: 5, condition: 'good', category: 'other', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] }), 'an old account that owed money (Faisal) can post normally');
   core.state.db.dueSince.u_user3 = Date.now() - 4 * D;
   core.state.db.ledger.push({ id: 'l_t', userId: 'u_user3', at: Date.now() - 4 * D, kind: 'fee', amount: 12 });
   repo.runChecks();
@@ -383,8 +384,8 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     const ba = repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', d3, s3.time, 'sf_ahmed', 'apple', true, undefined, 'mada');
     const oa = () => db().orders.find((o) => o.id === ba);
     const pv = pay.cancelPreview(db(), oa(), true);
-    ok(pv.kind === 'release' && pv.amount === 33, `3rd a) before Cancel: "Nothing is taken: the SAR ${pv.amount} hold is released"`);
-    ok(repo.buyerCancel(ba) === 'released' && oa().pay.state === 'released' && !oa().refundId && bal('u_user1') === 3, '3rd a) cancel while held: released by itself, no balance/card question; still owes the earlier SAR 3 (that was not paid either)');
+    ok(pv.kind === 'release' && pv.amount === 30, `3rd a) before Cancel: "Nothing is taken: the SAR ${pv.amount} hold is released"`);
+    ok(repo.buyerCancel(ba) === 'released' && oa().pay.state === 'released' && !oa().refundId && bal('u_user1') === 0, '3rd a) cancel while held: released by itself, no balance/card question; nothing owed');
     // c) refund later to the card
     const s4 = freeTimes('st_barber1', 'p_br_cut', d3, 'sf_saeed')[0];
     const bc = repo.placeBooking('st_barber1', 'u_user3', 'p_br_cut', d3, s4.time, 'sf_saeed', 'apple', false, undefined, 'mada');
@@ -493,6 +494,100 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     const userTerms = require(path.join(dir, 'strings3.js')).USER_TERMS.concat(require(path.join(dir, 'strings4.js')).REFUND_RULES_V2);
     const termLeak = userTerms.filter((x) => /10\s*%|10٪/.test(x.en + x.ar));
     ok(!feeWords.length && !leak.length && !termLeak.length, `3rd i) no customer screen, "!" text, user terms or refund rules shows the app's 10% (${[...feeWords, ...leak].join(', ') || 'none found'})`);
+  }
+
+  // ---------- marketplace first (stores locked) ----------
+  repo.reset();
+  {
+    const mk = require(path.join(dir, 'data', 'market.js'));
+    const feat = require(path.join(dir, 'config', 'features.js'));
+    ok(feat.STORES_ENABLED === false && feat.SHOW_STORES_SOON === true && !feat.storesOn(db().settings), 'stores are locked by STORES_ENABLED = false (Stores tab shows "Soon")');
+    repo.setSettings({ demoStoresOpen: true });
+    ok(feat.storesOn(db().settings), 'the Admin demo switch opens stores for testing');
+    repo.setSettings({ demoStoresOpen: false });
+    ok(feat.STORE_ROUTES.has('checkout') && feat.STORE_ROUTES.has('orders') && feat.STORE_ROUTES.has('balance'), 'old store links (orders, checkout, balance) open "Coming soon"');
+    // post (fast: photos, title, price, category, condition, area)
+    ok(mk.suggestCategory('City bike 26 inch') === 'sports' && mk.suggestCategory('دراجة هوائية') === 'sports' && mk.suggestCategory('iPhone 13') === 'phones', 'category suggested from the title (English and Arabic)');
+    const pid = repo.postItem('u_user1', { title: 'Mountain bike', price: 250, condition: 'repair', issue: 'Back brake is loose', category: 'sports', description: 'Red, 26 inch', area: 'rsi', leavingSoon: true, photos: ['art:bike'] });
+    const P = () => db().items.find((x) => x.id === pid);
+    ok(!!pid && P().issue === 'Back brake is loose' && P().whatsapp === false, 'posted with condition "Needs repair" + what is wrong; WhatsApp contact off by default');
+    ok(mk.CONDITIONS2.length === 6 && mk.CONDITIONS2.filter((c) => c.needsIssue).map((c) => c.id).join() === 'repair,parts', 'six conditions; the last two require "What is wrong with it?"');
+    // search in both languages, letter forms, small mistakes
+    const F = (p) => mk.searchItems(db(), { ...mk.NO_FILTERS, ...p }, 'u_user3');
+    ok(F({ q: 'bike' }).some((x) => x.id === 'i_bike') && F({ q: 'دراجة' }).some((x) => x.id === pid), '"bike" finds the Arabic "دراجة" post and "دراجة" finds the English "bike" post');
+    ok(F({ q: 'دراجه' }).length === F({ q: 'دراجة' }).length && mk.norm('أإآ ة ى') === 'ااا ه ي', 'أ إ آ ا, ة ه and ى ي are treated the same');
+    ok(F({ q: 'bicyle' }).some((x) => x.category === 'sports') && F({ q: 'sofaa' }).some((x) => x.id === 'i_sofa'), 'small spelling mistakes still find items ("sofaa", "bicyle")');
+    ok(F({ cat: 'sports' }).every((x) => x.category === 'sports') && F({ min: '200', max: '300' }).every((x) => x.price >= 200 && x.price <= 300) && F({ cond: 'repair' }).every((x) => x.condition === 'repair'), 'filters: category, price from-to, condition');
+    ok(F({ area: 'umluj' }).every((x) => x.area === 'umluj') && F({ days: 1 }).every((x) => Date.now() - x.createdAt <= D) && F({ leaving: true }).every((x) => x.leavingSoon) && F({ photos: true }).length > 0, 'filters: area, date posted, leaving soon, with photos');
+    const low = F({ sort: 'low' });
+    const high = F({ sort: 'high' });
+    ok(low[0].price <= low[low.length - 1].price && high[0].price >= high[high.length - 1].price, 'sort: lowest and highest price');
+    ok(F({}).every((x) => x.status !== 'sold' && x.status !== 'removed' && !x.hidden), 'removed, sold and hidden items never show in search');
+    // saved search → alert when a new post matches
+    const sid = mk.marketRepo.saveSearch('u_user3', { q: 'bike', max: 300 });
+    const nb = repo.postItem('u_user2', { title: 'Kids bike', price: 120, condition: 'good', category: 'sports', description: '', area: 'rsi', leavingSoon: false, photos: ['art:bike'] });
+    ok(db().notices.some((n) => n.userId === 'u_user3' && /saved search/.test(n.text.en) && n.link?.params?.itemId === nb), '"Tell me when a bike under SAR 300 is posted": the alert arrives');
+    mk.marketRepo.deleteSearch(sid);
+    // make an offer → accept → held 2 hours → sold at that price (changed later by the seller)
+    const chat = repo.openChat('i_sofa', 'u_user3');
+    mk.marketRepo.makeOffer(chat, 'u_user3', 400);
+    const offerMsg = () => db().chats.find((c) => c.id === chat).messages.find((m) => m.offer);
+    mk.marketRepo.answerOffer(chat, offerMsg().id, 'u_user1', 'accepted');
+    const sofa = () => db().items.find((x) => x.id === 'i_sofa');
+    ok(sofa().status === 'hold' && sofa().hold.buyerId === 'u_user3' && sofa().hold.until - Date.now() > 119 * 60000 && sofa().offer.price === 400, 'offer SAR 400 accepted → held for the buyer for 2 hours');
+    const before = mk.totalSold(db(), 'u_user1');
+    const saleId = repo.recordSale('i_sofa', 'u_user3', sofa().offer.price);
+    ok(db().sales.find((x) => x.id === saleId).price === 400 && mk.totalSold(db(), 'u_user1').total === before.total + 400, 'sold at the offer price; Total sold goes up by SAR 400');
+    repo.editSalePrice(saleId, 380);
+    ok(mk.totalSold(db(), 'u_user1').total === before.total + 380 && mk.totalSold(db(), 'u_user1').count === before.count + 1, 'correcting the sold price (380) updates Total sold');
+    ok(db().sales.find((x) => x.id === saleId).buyerStatus === 'none' && !db().notices.some((n) => n.userId === 'u_user3' && /380/.test(n.text.en)), 'no buyer approval, no price dispute; the buyer never gets the sold price');
+    // didn't sell → removed, does not count
+    const t0 = mk.totalSold(db(), 'u_user2');
+    repo.removeItem(nb);
+    ok(db().items.find((x) => x.id === nb).status === 'removed' && mk.totalSold(db(), 'u_user2').count === t0.count, '"Didn\'t sell, remove": removed and not counted');
+    // rate each other
+    repo.addReview('user', 'u_user3', 'u_user1', saleId, 5, 'Quick pickup');
+    repo.addReview('user', 'u_user1', 'u_user3', saleId, 4, 'Good sofa');
+    ok(R.rating(db(), 'user', 'u_user3').n === 1 && !repo.canReview('u_user1', saleId) && !repo.canReview('u_user3', saleId), 'seller and buyer rated each other (once each)');
+    // report and block
+    repo.report('item', pid, 'u_user3', 'rBanned');
+    repo.toggleBlock('u_user3', 'u_user1');
+    ok(db().reports.some((r) => r.targetId === pid) && F({}).every((x) => x.sellerId !== 'u_user1'), 'report sent; after blocking, that seller\'s posts are hidden');
+    repo.toggleBlock('u_user3', 'u_user1');
+    // price drop alert to people who saved it, old price crossed out
+    repo.toggleSave('i_lamp', 'u_user3');
+    const lamp = db().items.find((x) => x.id === 'i_lamp');
+    repo.editItem('i_lamp', { title: lamp.title.en, price: 45, condition: lamp.condition, category: lamp.category, description: lamp.description.en, area: lamp.area, leavingSoon: false, photos: lamp.photos });
+    ok(db().items.find((x) => x.id === 'i_lamp').prevPrice === 60 && db().notices.some((n) => n.userId === 'u_user3' && /Price dropped/.test(n.text.en)), 'price drop: saved-item alert, old price SAR 60 crossed out');
+    // 14 days → "Is it still available?", 21 days → hidden but kept in My posts
+    repo.moveTime(15 * D);
+    ok(db().items.find((x) => x.id === 'i_guitar').askedAt > 0 && db().notices.some((n) => n.userId === 'u_omar' && /still available/.test(n.text.en)), 'after 14 days the seller is asked "Is it still available?"');
+    repo.moveTime(7 * D);
+    ok(db().items.find((x) => x.id === 'i_guitar').hidden === true && db().items.find((x) => x.id === 'i_guitar').status === 'active', 'after 21 days with no answer the post is hidden (kept in My posts)');
+    mk.marketRepo.answerStill('i_guitar', 'yes');
+    ok(!db().items.find((x) => x.id === 'i_guitar').hidden, 'answering Yes shows it again');
+    repo.moveTime(0);
+    // similar items, quick questions, store interest
+    ok(mk.similar(db(), db().items.find((x) => x.id === 'i_bike')).length > 0, '"You may also like" finds similar items');
+    ok(mk.quickQuestions(db().items.find((x) => x.id === 'i_lamp'), true, false).length === 4 && mk.quickQuestions(sofa(), true, false).length === 0, 'quick questions fit the item (none once sold)');
+    mk.marketRepo.joinStoreWaitlist('u_user2');
+    mk.marketRepo.addStoreInterest('u_user2', { name: 'Fresh Bakery', type: 'bakery', area: 'rsi', phone: '0555000111' });
+    ok(db().storeWaitlist.includes('u_user2') && db().storeInterest[0].name === 'Fresh Bakery', '"Tell me when it opens" and "I own a store" reach Admin\'s list');
+    // privacy: sale amounts only for that user and Admin (pages check this)
+    const src = (p) => require('fs').readFileSync(path.join(__dirname, '..', 'src', 'screens', p), 'utf8');
+    ok(/const mine = app\.session\.userId === u\.id \|\| app\.session\.role === 'admin'/.test(src('mme.tsx')) && /mine \? <TotalSoldCard/.test(src('mme.tsx')) && !/totalSold\(|TotalSoldCard/.test(src('item.tsx')) && !/sale\.price|s\.price/.test(src('mme.tsx').split('export function Purchases2')[1].split('export function Help2')[0]), 'User 2 never sees User 1\'s sold amounts (seller page shows only the number of items; purchases show no price); Admin can');
+    // old data: fees cleared, posts, sales and chats kept
+    const old = JSON.parse(JSON.stringify(core.state.db));
+    old.patch = 8;
+    old.ledger.push({ id: 'l_old', userId: 'u_user1', at: Date.now(), kind: 'fee', amount: 3, saleId: old.sales[0].id });
+    old.dueSince = { u_user1: Date.now() - 20 * D };
+    const n0 = { items: old.items.length, sales: old.sales.length, chats: old.chats.length };
+    const fixed = core.normalize(old);
+    ok(fixed.ledger.every((l) => l.kind !== 'fee') && !Object.keys(fixed.dueSince).length && fixed.items.length === n0.items && fixed.sales.length === n0.sales && fixed.chats.length === n0.chats, 'saved data: old unpaid sale fees cleared; posts, sales and chats kept');
+    // locked text scan
+    const lk = require('./check-locked.js').scan(dir);
+    lk.bad.forEach((b) => console.log('  ' + b));
+    ok(lk.bad.length === 0, `stores locked: ${lk.keys} texts on the marketplace pages have no store, order, booking, balance, payment, fee or "free" words`);
   }
 
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------

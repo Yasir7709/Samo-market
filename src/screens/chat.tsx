@@ -10,7 +10,8 @@ import { ago, clockOf, countdown, timeLabel } from '../i18n';
 import { C, F, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { closeOnTap, dismissThen, useKbInset } from '../ui/keyboard';
-import { Choice, Chip, ChipRow, Empty, Header, IconBtn, Pic, Screen, Sheet, T, useInterval } from '../ui/kit';
+import { Btn, Choice, Chip, ChipRow, Empty, Header, IconBtn, Pic, Screen, Sheet, T, useInterval } from '../ui/kit';
+import { marketRepo, quickQuestions } from '../data/market';
 import { TrLink, useTitle } from './bits';
 import type { ScreenProps } from './registry';
 import { PhotoSheet } from './shared';
@@ -108,6 +109,7 @@ function Bubble({ m, mine }: { m: Message; mine: boolean }) {
 }
 
 export function ChatThread({ params }: ScreenProps) {
+  const readOnly = params.readOnly === '1';
   const app = useApp();
   const L = useL();
   const db = useDB();
@@ -117,13 +119,15 @@ export function ChatThread({ params }: ScreenProps) {
   const [attach, setAttach] = useState<string[]>([]);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [offer, setOffer] = useState('');
   const sv = useRef<ScrollView>(null);
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
   const c = db.chats.find((x) => x.id === params.chatId);
   const me = app.session.userId!;
   useEffect(() => {
-    if (c) repo.markRead(c.id, me);
+    if (c && !readOnly) repo.markRead(c.id, me);
     setTimeout(() => sv.current?.scrollToEnd({ animated: false }), 50);
   }, [c?.messages.length]);
   useEffect(() => {
@@ -144,7 +148,8 @@ export function ChatThread({ params }: ScreenProps) {
   };
   const onHold = it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
   const holdLine = onHold ? `${L.t('onHold')} · ${countdown(it!.hold!.until - clockNow())}` : it?.status === 'sold' ? L.t('sold') : null;
-  const quick = onHold ? [L.t('quickOnWay'), L.t('quickWhere'), L.t('quickChangeTime')] : [L.t('quick1'), L.t('quick2'), L.t('quick3')];
+  const quick = quickQuestions(it, c.buyerId === me, !!onHold).map((x) => L.tr(x));
+  const canOffer = c.buyerId === me && it?.status === 'active';
   const rtlText = /[؀-ۿ]/.test(text) || (!text && L.rtl);
   const can = !!text.trim() || attach.length > 0;
   return (
@@ -168,10 +173,14 @@ export function ChatThread({ params }: ScreenProps) {
           </View>
         ) : null}
         <ScrollView ref={sv} style={{ flex: 1 }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
-          {c.messages.map((m) => <Bubble key={m.id} m={m} mine={m.from === me} />)}
+          {c.messages.map((m) => (m.offer ? <OfferBubble key={m.id} m={m} mine={m.from === me} chatId={c.id} /> : <Bubble key={m.id} m={m} mine={m.from === me} />))}
         </ScrollView>
+        {readOnly ? <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 14) }}><T size={14} w="s" color={C.sub} center>{L.t('mReadOnly')}</T></View> : null}
+        {readOnly ? null : (
+        <>
         <View style={{ paddingTop: 10, paddingBottom: 8, paddingHorizontal: PAD, borderTopWidth: 1, borderTopColor: C.border }}>
           <ChipRow>
+            {canOffer ? <Chip title={`${L.t('mMakeOffer')} ＋`} selected onPress={() => setOfferOpen(true)} /> : null}
             {quick.map((q) => <Chip key={q} title={q} onPress={() => send(q)} />)}
           </ChipRow>
         </View>
@@ -209,12 +218,20 @@ export function ChatThread({ params }: ScreenProps) {
             <Icon name="send" size={22} color={can ? C.white : C.sub} rtl={L.rtl} />
           </Pressable>
         </View>
+        </>
+        )}
       </View>
       <PhotoSheet visible={photoOpen} onClose={() => setPhotoOpen(false)} onPicked={(ps) => setAttach((a) => [...a, ...ps].slice(0, 6))} max={Math.max(1, 6 - attach.length)} />
+      <Sheet visible={offerOpen} onClose={() => setOfferOpen(false)}>
+        <T size={20} w="b">{L.t('mMakeOffer')}</T>
+        {it ? <T size={14} color={C.sub}>{`${itemTitle} · ${L.m(it.price)}`}</T> : null}
+        <TextInput value={offer} onChangeText={(t) => setOffer(t.replace(/[^\d.٠-٩]/g, ''))} keyboardType="decimal-pad" placeholder={L.t('mYourPrice')} placeholderTextColor="#8C8C7A" style={{ marginTop: 12, height: 56, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 14, fontFamily: F.bold, fontSize: 22, color: C.ink, textAlign: 'left' }} />
+        <Btn style={{ marginTop: 14 }} title={L.t('mSendOffer')} disabled={!(Number(offer) > 0)} onPress={() => { marketRepo.makeOffer(c.id, me, Number(offer)); setOffer(''); setOfferOpen(false); }} />
+      </Sheet>
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         <View style={{ gap: 10 }}>
-          <Choice title={iBlocked ? L.t('unblockUser') : L.t('blockUser')} left={<Icon name="shield" />} onPress={() => { repo.toggleBlock(me, otherId); setMenu(false); if (!iBlocked) app.toast(L.t('blockedNote')); }} />
-          <Choice title={L.t('reportUser')} left={<Icon name="flag" color={C.brown} />} onPress={() => { repo.report('user', otherId, me, 'chat'); setMenu(false); app.toast(L.t('reportSent')); }} />
+          <Choice title={iBlocked ? L.t('unblockUser') : L.t('blockUser')} left={<Icon name="shield" />} onPress={async () => { setMenu(false); if (!iBlocked && !(await app.confirm({ title: L.t('mBlockQ', { n: other?.name ?? '' }), text: L.t('mBlockText'), yes: L.t('mYesBlock'), danger: true }))) return; repo.toggleBlock(me, otherId); if (!iBlocked) app.toast(L.t('blockedNote')); }} />
+          <Choice title={L.t('reportUser')} left={<Icon name="flag" color={C.brown} />} onPress={() => { repo.report('user', otherId, me, 'chat', undefined, c.id); setMenu(false); app.toast(L.t('reportSent')); }} />
         </View>
       </Sheet>
     </View>
@@ -223,3 +240,33 @@ export function ChatThread({ params }: ScreenProps) {
 
 export const _s = Screen;
 
+
+/** An offer in the chat: the other person taps Accept, Decline or Other price. */
+function OfferBubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string }) {
+  const app = useApp();
+  const L = useL();
+  const [counter, setCounter] = useState('');
+  const [asking, setAsking] = useState(false);
+  const o = m.offer!;
+  const side = mine ? (L.rtl ? 'flex-start' : 'flex-end') : L.rtl ? 'flex-end' : 'flex-start';
+  const label = o.status === 'accepted' ? L.t('mOfferAccepted', { p: L.m(o.amount) }) : o.status === 'declined' ? `${L.t('mOfferX', { p: L.m(o.amount) })} · ${L.t('mOfferDeclined')}` : o.status === 'countered' ? `${L.t('mOfferX', { p: L.m(o.amount) })} · ${L.t('mOfferCountered')}` : L.t('mOfferX', { p: L.m(o.amount) });
+  return (
+    <View style={{ alignSelf: side, maxWidth: '86%', backgroundColor: o.status === 'accepted' ? C.selBg : C.notice, borderRadius: 14, padding: 12, borderWidth: 1.5, borderColor: o.status === 'accepted' ? C.primary : '#E5D9A8' }}>
+      <T size={17} w="b">{label}</T>
+      {!mine && o.status === 'pending' ? (
+        <View style={{ gap: 8, marginTop: 8 }}>
+          <View style={{ flexDirection: L.row, gap: 8 }}>
+            <Btn flex small title={L.t('mAccept')} onPress={() => marketRepo.answerOffer(chatId, m.id, app.session.userId!, 'accepted')} />
+            <Btn flex small v="outline" title={L.t('mDecline')} onPress={() => marketRepo.answerOffer(chatId, m.id, app.session.userId!, 'declined')} />
+          </View>
+          {asking ? (
+            <View style={{ flexDirection: L.row, gap: 8 }}>
+              <TextInput value={counter} onChangeText={(t) => setCounter(t.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" placeholder={L.t('mYourPrice')} placeholderTextColor="#8C8C7A" style={{ flex: 1, height: 40, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 10, fontFamily: F.regular, fontSize: 16, color: C.ink }} />
+              <Btn small title={L.t('mSend')} disabled={!(Number(counter) > 0)} onPress={() => { marketRepo.answerOffer(chatId, m.id, app.session.userId!, 'countered', Number(counter)); setAsking(false); }} />
+            </View>
+          ) : <Btn small v="ghost" title={L.t('mOtherPrice')} onPress={() => setAsking(true)} />}
+        </View>
+      ) : null}
+    </View>
+  );
+}

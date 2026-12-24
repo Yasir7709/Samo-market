@@ -15,7 +15,7 @@ import { PhotoGrid } from '../ui/photos';
 import { AreaSheet, BALANCE_METHODS, ItemRow, PayMethods, PhotoSheet, statusLabel } from './shared';
 
 const feeOf = (price: number, rate: number) => (isNaN(price) || price <= 0 ? 0 : round2((price * rate) / 100));
-const titleOf = (t: any, lang: 'en' | 'ar') => t?.[lang] ?? t?.en ?? t?.ar ?? '';
+export const titleOf = (t: any, lang: 'en' | 'ar') => t?.[lang] ?? t?.en ?? t?.ar ?? '';
 
 export function FeeLine({ price }: { price: number }) {
   const L = useL();

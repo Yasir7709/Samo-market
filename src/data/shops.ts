@@ -8,6 +8,7 @@ import {
 } from './core';
 import type { AreaId, CardType, DB, DayHours, Discount, Paper, L10n, OrderLine, PayMethod, Product, Refund, Settings, Staff, Store, StoreOrder } from './types';
 import { addSar } from './fees';
+import { marketRepo } from './market';
 import { expiredRequired, PAPER_NAMES, paperFor, papersAllOk, requiredPapers } from './papers';
 import { listPriceOf, moveStock, stockProblem, unitPriceOf } from './menu';
 
@@ -313,6 +314,7 @@ export const shopRepo = {
       d.clockOffset = clock.offset();
     });
     shopRepo.runChecks();
+    marketRepo.runMarketChecks();
   },
   reportProblem(orderId: string, userId: string, note: string, kind: 'not_provided' | 'return' = 'not_provided') {
     update((d) => {

@@ -1,7 +1,10 @@
 import { clockNow } from '../core/clock';
 import React, { useEffect, useState } from 'react';
+import { catOf, condOf, firstName, NOT_ALLOWED, similar } from '../data/market';
+import { sharePost } from './mpost';
+import { Grid } from './mhome';
 import { trActions } from '../core/translate';
-import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from 'react-native';
+import { Linking, NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
 import { itemsSold, rating, repo, useDB } from '../data/repo';
@@ -103,15 +106,24 @@ export function ItemPage({ params }: ScreenProps) {
         </View>
       </View>
       <View style={{ paddingHorizontal: PAD, paddingTop: 18 }}>
-        <T size={28} w="b" color={C.primary}>
-          {L.m(it.price)}
-        </T>
+        <View style={{ flexDirection: L.row, alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+          <T size={28} w="b" color={C.primary}>{L.m(it.price)}</T>
+          {it.prevPrice ? <T size={17} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(it.prevPrice)}</T> : null}
+        </View>
         <TText t={it.title} size={20} />
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6, marginTop: 6 }}>
           <Icon name="pin" size={16} color={C.sub} />
           <T size={14} color={C.sub} style={{ flexShrink: 1 }}>
-            {areaName(it.area, L.lang)} · {L.tr(CONDITIONS.find((c) => c.id === it.condition)?.name)}
+            {areaName(it.area, L.lang)} · {L.tr(catOf(db, it.category).name)}
           </T>
+        </View>
+        <View style={{ marginTop: 8, alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: condOf(it.condition).needsIssue ? '#F3E3DA' : C.selBg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
+          <T size={14} w="b" color={condOf(it.condition).needsIssue ? C.brown : C.primary}>{`${L.tr(condOf(it.condition).name)} · ${L.tr(condOf(it.condition).sub)}`}</T>
+        </View>
+        {it.issue ? <T size={14} color={C.brown} style={{ marginTop: 6 }}>{`${L.t('mWhatWrong')} ${it.issue}`}</T> : null}
+        <View style={{ flexDirection: L.row, gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+          <Btn small v="outline" icon="send" title={L.t('mShareWhatsApp')} onPress={() => sharePost(it, L)} />
+          {!mine && it.whatsapp && seller?.phone && (it.status === 'active' || heldForMe) ? <Btn small v="soft" title={L.t('mWhatsApp')} onPress={() => Linking.openURL(`https://wa.me/${seller.phone.replace(/\D/g, '')}?text=${encodeURIComponent((it.title[L.lang] ?? it.title.en ?? it.title.ar ?? '') + ' · ' + L.m(it.price))}`).catch(() => {})} /> : null}
         </View>
         {mine ? <Notice style={{ marginTop: 16 }} text={L.t('ownItem')} /> : null}
         {it.leavingSoon && it.status === 'active' ? (
@@ -129,18 +141,25 @@ export function ItemPage({ params }: ScreenProps) {
           <TText t={it.description} size={16} lh={26} />
         </View>
         <Divider style={{ marginVertical: 18 }} />
-        <View style={{ flexDirection: L.row, alignItems: 'center', gap: 12 }}>
+        <Pressable onPress={() => app.push('sellerProfile', { userId: it.sellerId, exceptId: it.id })} style={{ flexDirection: L.row, alignItems: 'center', gap: 12 }}>
           <Avatar name={seller?.name ?? '?'} />
           <View style={{ flex: 1 }}>
             <T size={16} w="s">
-              {seller?.name}
+              {firstName(seller?.name)}
             </T>
             <T size={13} color={C.sub}>
-              {L.t('phoneVerified')} · {L.t('itemsSoldN', { n: itemsSold(db, it.sellerId) })} · {r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')}
+              {L.t('mItemsSoldN', { n: itemsSold(db, it.sellerId) })} · {r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')}
             </T>
           </View>
-          {!mine ? <LinkBtn title={L.t('report')} onPress={() => setReportOpen(true)} /> : null}
-        </View>
+          {!mine ? <LinkBtn title={L.t('report')} onPress={() => setReportOpen(true)} /> : <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />}
+        </Pressable>
+        <Notice style={{ marginTop: 14 }} text={L.t('mSafety')} />
+        {similar(db, it).length ? (
+          <>
+            <T size={18} w="b" style={{ marginTop: 20, marginBottom: 10 }}>{L.t('mAlsoLike')}</T>
+            <Grid items={similar(db, it, 4)} />
+          </>
+        ) : null}
         <Gap h={10} />
       </View>
       <Sheet visible={reportOpen} onClose={() => setReportOpen(false)}>
@@ -151,10 +170,11 @@ export function ItemPage({ params }: ScreenProps) {
           {L.t('reportSub')}
         </T>
         <View style={{ gap: 10, marginTop: 16 }}>
-          {(['rScam', 'rWrong', 'rBanned', 'rOther'] as const).map((rr) => (
+          <Choice title={L.t('mNotAllowedReason')} sub={NOT_ALLOWED.map((x) => L.tr(x)).join(', ')} onPress={() => { repo.report('item', it.id, me, 'rBanned'); setReportOpen(false); app.toast(L.t('reportSent')); }} />
+          {(['rScam', 'rWrong', 'rOther'] as const).map((rr) => (
             <Choice key={rr} title={L.t(rr)} onPress={() => { repo.report('item', it.id, me, rr); setReportOpen(false); app.toast(L.t('reportSent')); }} />
           ))}
-          <Btn v="outline" title={`${L.t('blockUser')} ${seller?.name ?? ''}`} onPress={() => { repo.toggleBlock(me, it.sellerId); setReportOpen(false); app.toast(L.t('blockedNote')); app.pop(); }} />
+          <Btn v="outline" title={`${L.t('blockUser')} ${seller?.name ?? ''}`} onPress={async () => { setReportOpen(false); if (!(await app.confirm({ title: L.t('mBlockQ', { n: seller?.name ?? '' }), text: L.t('mBlockText'), yes: L.t('mYesBlock'), danger: true }))) return; repo.toggleBlock(me, it.sellerId); app.toast(L.t('blockedNote')); app.pop(); }} />
           <Btn v="ghost" title={L.t('cancel')} onPress={() => setReportOpen(false)} />
         </View>
       </Sheet>

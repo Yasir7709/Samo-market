@@ -1,0 +1,249 @@
+/**
+ * Me (one account for everyone): profile, total sold (only me and Admin see SAR amounts), saved items, saved searches,
+ * my purchases, alerts, language and auto translate, help, terms, privacy, log out, delete account.
+ * Store rows appear only when stores are open. Also: seller profile, saved searches, purchases, help and privacy.
+ */
+import React, { useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { useApp, useL } from '../core/ctx';
+import { firstTab } from '../core/Shell';
+import { storesOn } from '../config/features';
+import { catOf, condOf, firstName, marketRepo, NOT_ALLOWED, totalSold } from '../data/market';
+import { rating, repo, useDB } from '../data/repo';
+import { areaName, dateLabel } from '../i18n';
+import { REFUND_RULES } from '../strings';
+import { MARKET_TERMS } from '../strings7';
+import { C } from '../theme';
+import { Icon, IconName } from '../ui/Icon';
+import { Avatar, Btn, Card, Empty, Gap, Header, Screen, SelectField, SwitchRow, T } from '../ui/kit';
+import { DemoAccounts } from './auth';
+import { Grid } from './mhome';
+import { LangChips } from './me';
+import { RateBox } from './msell';
+import type { ScreenProps } from './registry';
+import { AreaSheet, ItemRow } from './shared';
+
+function Row({ icon, title, sub, onPress }: { icon: IconName; title: string; sub?: string; onPress: () => void }) {
+  const L = useL();
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => ({ flexDirection: L.row, alignItems: 'center', gap: 12, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.border, opacity: pressed ? 0.7 : 1 })}>
+      <Icon name={icon} />
+      <View style={{ flex: 1 }}>
+        <T size={16} w="s">{title}</T>
+        {sub ? <T size={13} color={C.sub}>{sub}</T> : null}
+      </View>
+      <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
+    </Pressable>
+  );
+}
+
+/** "Total sold SAR 1,250 · 8 items · this month" — private (only this user and Admin). */
+export function TotalSoldCard({ userId }: { userId: string }) {
+  const L = useL();
+  const db = useDB();
+  const t = totalSold(db, userId);
+  return (
+    <View style={{ backgroundColor: C.money, borderRadius: 16, padding: 18, marginTop: 12 }}>
+      <T size={14} color="#D8D2C8">{L.t('mTotalSold')}</T>
+      <T size={32} w="b" color={C.white} lh={42}>{L.m(t.total)}</T>
+      <T size={15} w="s" color={C.white}>{`${L.t('mItemsN', { n: t.count })} · ${L.t('mThisMonth', { p: L.m(t.month) })}`}</T>
+      <T size={12} color="#D8D2C8" style={{ marginTop: 6 }}>{L.t('mPrivateNote')}</T>
+    </View>
+  );
+}
+
+export function Me2(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const [areaOpen, setAreaOpen] = useState(false);
+  const s = app.session;
+  const u = repo.user(s.userId);
+  if (!u) return null;
+  const open = storesOn(db.settings);
+  const store = u.storeId ? db.stores.find((x) => x.id === u.storeId) : undefined;
+  const r = rating(db, 'user', u.id);
+  const logout = () => {
+    app.setSession({ userId: null, role: 'user' });
+    app.resetTo();
+    app.replace('welcome');
+  };
+  const del = async () => {
+    if (!(await app.confirm({ title: L.t('mDeleteAccountQ'), text: L.t('mDeleteAccountText'), yes: L.t('mYesDelete'), danger: true }))) return;
+    repo.deleteAccount(u.id);
+    logout();
+  };
+  return (
+    <Screen header={<Header title={L.t('profile')} />}>
+      <Pressable onPress={() => app.push('editProfile')}>
+        <Card>
+          <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>
+            <Avatar name={u.name} size={56} />
+            <View style={{ flex: 1 }}>
+              <T size={18} w="b">{u.name}</T>
+              <T ltr size={14} color={C.sub}>{'‎' + u.phone + '‎'}</T>
+              <T size={13} color={C.sub}>{r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')}</T>
+            </View>
+            <Icon name="edit" size={20} color={C.sub} />
+          </View>
+        </Card>
+      </Pressable>
+      <TotalSoldCard userId={u.id} />
+      {u.suspended ? <T size={14} color={C.brown} style={{ marginTop: 10 }}>{L.t('suspendedMsg', { r: u.suspended.reason })}</T> : null}
+      <Gap h={8} />
+      <Row icon="heart" title={L.t('savedItems')} onPress={() => app.push('saved')} />
+      <Row icon="bell" title={L.t('mSavedSearches')} sub={`${(db.savedSearches ?? []).filter((x) => x.userId === u.id).length}`} onPress={() => app.push('savedSearches')} />
+      <Row icon="tag" title={L.t('mMyPurchases')} onPress={() => app.push('purchases')} />
+      <Row icon="bell" title={L.t('mAlerts')} onPress={() => app.push('notices')} />
+      <Row icon="shield" title={L.t('help')} onPress={() => app.push('help')} />
+      <Row icon="list" title={L.t('termsTitle')} onPress={() => app.push('terms')} />
+      <Row icon="shield" title={L.t('mPrivacy')} onPress={() => app.push('privacy')} />
+      {open ? (
+        <>
+          <Row icon="receipt" title={L.t('myOrders')} onPress={() => app.setTab('orders')} />
+          {store ? (
+            store.status === 'approved' || store.status === 'suspended'
+              ? <Row icon="store" title={L.t('myStore')} sub={`${L.tr(store.name)} · ${L.t('openStoreMode')}`} onPress={() => { app.setSession({ role: 'store' }); app.resetTo(firstTab('store', s.tablet)); }} />
+              : <Row icon="store" title={L.t('myStore')} sub={L.t('continueSetup')} onPress={() => app.push('wizard')} />
+          ) : <Row icon="store" title={L.t('addMyStore')} onPress={() => { repo.createStoreDraft(u.id); app.push('wizard'); }} />}
+        </>
+      ) : null}
+      <Gap h={16} />
+      <LangChips />
+      <View style={{ marginTop: 16 }}><SelectField label={L.t('myArea')} value={areaName(s.area, L.lang)} onPress={() => setAreaOpen(true)} /></View>
+      <Card style={{ marginTop: 16 }}>
+        <SwitchRow title={L.t('sound')} on={s.sound} onChange={(v) => app.setSession({ sound: v })} />
+        <SwitchRow title={L.t('demoMode')} sub={L.t('demoModeSub')} on={s.demo} onChange={(v) => app.setSession({ demo: v })} />
+      </Card>
+      {s.demo ? (
+        <View style={{ marginTop: 16, gap: 10 }}>
+          <DemoAccounts />
+          <Btn v="outline" title={L.t('resetDemo')} onPress={() => { repo.reset(); app.setSession({ seen: repo.get().notices.map((n) => n.id) }); app.toast(L.t('resetDone')); }} />
+        </View>
+      ) : null}
+      <Btn v="ghost" title={L.t('logOut')} style={{ marginTop: 12 }} onPress={logout} />
+      <Btn v="ghost" title={L.t('deleteAccount')} onPress={del} />
+      <T size={12} color={C.sub} center>{L.t('version')}</T>
+      <AreaSheet visible={areaOpen} value={s.area} onPick={(a) => { app.setSession({ area: a }); repo.updateProfile(u.id, { area: a }); }} onClose={() => setAreaOpen(false)} />
+    </Screen>
+  );
+}
+
+/** Seller profile: first name, member since, rating, items sold (count only), other active items. Never the phone number. */
+export function SellerProfile({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const u = repo.user(params.userId);
+  if (!u) return null;
+  const r = rating(db, 'user', u.id);
+  const t = totalSold(db, u.id);
+  const mine = app.session.userId === u.id || app.session.role === 'admin';
+  const items = db.items.filter((x) => x.sellerId === u.id && (x.status === 'active' || x.status === 'hold') && !x.hidden && x.id !== params.exceptId);
+  const reviews = db.reviews.filter((x) => x.target === 'user' && x.targetId === u.id).slice(0, 5);
+  return (
+    <Screen header={<Header title={L.t('mSeller')} />}>
+      <Card>
+        <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>
+          <Avatar name={u.name} size={60} />
+          <View style={{ flex: 1 }}>
+            <T size={20} w="b">{firstName(u.name)}</T>
+            <T size={13} color={C.sub}>{L.t('mMemberSince', { d: dateLabel(u.createdAt, L.lang) + ' ' + new Date(u.createdAt).getFullYear() })}</T>
+            <T size={13} color={C.sub}>{`${r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')} · ${L.t('mItemsSoldN', { n: t.count })}`}</T>
+          </View>
+        </View>
+        <T size={12} color={C.sub} style={{ marginTop: 8 }}>{L.t('mNoPhone')}</T>
+      </Card>
+      {mine ? <TotalSoldCard userId={u.id} /> : null}
+      {reviews.map((rv) => <T key={rv.id} size={14} color={C.sub} style={{ marginTop: 8 }}>{`${'★'.repeat(rv.stars)} ${rv.text.en ?? rv.text.ar ?? ''}`}</T>)}
+      <T size={18} w="b" style={{ marginTop: 18, marginBottom: 10 }}>{L.t('mOtherItems')}</T>
+      {items.length ? <Grid items={items} /> : <Empty text={L.t('noneHere')} />}
+    </Screen>
+  );
+}
+
+export function SavedSearches(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const list = (db.savedSearches ?? []).filter((x) => x.userId === app.session.userId);
+  return (
+    <Screen header={<Header title={L.t('mSavedSearches')} />}>
+      {list.length ? list.map((s) => (
+        <View key={s.id} style={{ flexDirection: L.row, alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
+          <Icon name="bell" color={C.primary} />
+          <View style={{ flex: 1 }}>
+            <T size={16} w="s">{[s.q, s.cat ? L.tr(catOf(db, s.cat).name) : '', s.max ? L.t('mUnder', { p: L.m(s.max) }) : '', s.cond ? L.tr(condOf(s.cond).name) : '', s.area ? areaName(s.area, L.lang) : ''].filter(Boolean).join(' · ') || L.t('mAll')}</T>
+            <T size={13} color={C.sub}>{dateLabel(s.at, L.lang)}</T>
+          </View>
+          <Pressable onPress={() => marketRepo.deleteSearch(s.id)} hitSlop={8}><Icon name="trash" color={C.brown} /></Pressable>
+        </View>
+      )) : <Empty text={L.t('noneHere')} icon="bell" />}
+    </Screen>
+  );
+}
+
+/** My purchases: what I bought (the seller's sold price is never shown to the buyer); rate the seller. */
+export function Purchases2(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const me = app.session.userId!;
+  const mine = db.sales.filter((s) => s.buyerId === me);
+  return (
+    <Screen header={<Header title={L.t('mMyPurchases')} />}>
+      {mine.length ? mine.map((s) => {
+        const it = db.items.find((x) => x.id === s.itemId);
+        const seller = repo.user(s.sellerId);
+        return (
+          <View key={s.id}>
+            <ItemRow pic={it?.photos[0] ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? ''} onPress={() => it && app.push('item', { itemId: it.id })} line={`${seller?.name ?? ''} · ${dateLabel(s.at, L.lang)}`} />
+            {seller && repo.canReview(me, s.id) ? <RateBox targetId={seller.id} name={seller.name} refId={s.id} /> : null}
+          </View>
+        );
+      }) : <Empty text={L.t('noneHere')} icon="tag" />}
+    </Screen>
+  );
+}
+
+export function Help2(_: ScreenProps) {
+  const L = useL();
+  const db = useDB();
+  const open = storesOn(db.settings);
+  return (
+    <Screen header={<Header title={L.t('help')} />}>
+      <T size={18} w="b" style={{ marginBottom: 8 }}>{L.t('termsTitle')}</T>
+      {MARKET_TERMS.map((x, i) => <T key={i} size={15} lh={24} style={{ marginBottom: 10 }}>{`${i + 1}. ${L.tr(x)}`}</T>)}
+      <T size={18} w="b" style={{ marginTop: 8, marginBottom: 8 }}>{L.t('mNotAllowedTitle')}</T>
+      <T size={15} lh={24}>{NOT_ALLOWED.map((x) => L.tr(x)).join(' · ')}</T>
+      {open ? (
+        <>
+          <T size={18} w="b" style={{ marginTop: 16, marginBottom: 8 }}>{L.t('refundsLbl')}</T>
+          {REFUND_RULES.map((x, i) => <T key={i} size={15} lh={24} style={{ marginBottom: 10 }}>{`• ${L.tr(x)}`}</T>)}
+        </>
+      ) : null}
+      <T size={18} w="b" style={{ marginTop: 16, marginBottom: 8 }}>{L.t('mPrivacy')}</T>
+      <T size={15} lh={24}>{L.t('mPrivacyText')}</T>
+    </Screen>
+  );
+}
+
+export function MarketTerms(_: ScreenProps) {
+  const L = useL();
+  return (
+    <Screen header={<Header title={L.t('termsTitle')} />}>
+      {MARKET_TERMS.map((x, i) => <T key={i} size={15} lh={24} style={{ marginBottom: 10 }}>{`${i + 1}. ${L.tr(x)}`}</T>)}
+      <T size={17} w="b" style={{ marginTop: 8, marginBottom: 8 }}>{L.t('mNotAllowedTitle')}</T>
+      <T size={15} lh={24}>{NOT_ALLOWED.map((x) => L.tr(x)).join(' · ')}</T>
+    </Screen>
+  );
+}
+
+export function Privacy(_: ScreenProps) {
+  const L = useL();
+  return (
+    <Screen header={<Header title={L.t('mPrivacy')} />}>
+      <T size={16} lh={26}>{L.t('mPrivacyText')}</T>
+    </Screen>
+  );
+}

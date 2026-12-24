@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { dayKey, round2 } from '../i18n';
 import { addSar, feeSettings, fromH, smallOrderFee, toH } from './fees';
 import { fixOptions } from './menu';
+import { clearSaleFees } from './nofees';
 import { expiredRequired } from './papers';
 import { DEMO_PRODUCTS, demoBookedTimes, demoPapers, makeSeed, PATCH, seedPayments } from './seed';
 import type { DayHours, DB, Item, L10n, Lang, Notice, OrderLine, Range, Refund, RefundReason, Staff, Store, StoreOrder, Text } from './types';
@@ -236,7 +237,8 @@ export function dueInfo(d: DB, userId: string) {
   const balance = balanceOf(d, userId);
   const since = d.dueSince[userId];
   const mustPay = balance >= d.settings.payAt;
-  return { balance, mustPay, days: since ? Math.floor((clockNow() - since) / DAY) : 0, blocked: mustPay && !!since && clockNow() - since >= d.settings.blockDays * DAY };
+  void mustPay;
+  return { balance, mustPay: false, days: since ? Math.floor((clockNow() - since) / DAY) : 0, blocked: false }; // used items have no fees: nothing is owed and posting is never blocked
 }
 export function unpaidFeeNote(d: DB, userId: string): L10n {
   const last = d.ledger.filter((l) => l.userId === userId && l.kind === 'fee' && l.saleId).sort((a, b) => b.at - a.at)[0];
@@ -353,6 +355,7 @@ export function normalize(d: DB): DB {
       d.settings.bookDaysAhead = d.settings.bookDaysAhead ?? 10;
       demoDiscount(d);
       demoPapers(d.stores, clockNow());
+      clearSaleFees(d);
       d.patch = PATCH;
     }
   } catch {
@@ -372,3 +375,4 @@ export function demoDiscount(d: DB) {
   st.discounts = [{ id: 'dc_demo', kind: 'pct', value: 20, productIds: [p.id], start, end, licence: { number: 'DL-2026-104582', photo: 'art:cake', from: start, to: end }, status: 'approved', createdAt: clockNow() - DAY, decidedBy: 'u_admin', decidedAt: clockNow() - DAY + 3600000 }, ...(st.discounts ?? [])];
   p.sale = { id: 'dc_demo', kind: 'pct', value: 20, start, end, base: p.price };
 }
+

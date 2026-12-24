@@ -48,7 +48,7 @@ export const S2 = {
   hChange: { en: 'Price change', ar: 'تعديل سعر' },
   balanceRules: { en: 'App balance does not expire, cannot be sent to other users and cannot be topped up.', ar: 'رصيد التطبيق لا تنتهي صلاحيته، ولا يمكن تحويله لمستخدم آخر ولا شحنه.' },
   // ---- buy page ----
-  cashDirect: { en: 'You pay the seller directly. The app cannot refund cash sales.', ar: 'تدفع للبائع مباشرة. لا يستطيع التطبيق استرداد مبالغ البيع النقدي.' },
+  cashDirect: { en: "You pay the seller directly when you meet.", ar: "تدفع للبائع مباشرة عند اللقاء." },
   // ---- checkout ----
   checkout: { en: 'Review and pay', ar: 'المراجعة والدفع' },
   unpaidFeeLine: { en: 'Unpaid fee', ar: 'رسوم غير مدفوعة' },
@@ -351,8 +351,8 @@ export const S2 = {
   disputes: { en: 'Disputes and reports', ar: 'النزاعات والبلاغات' },
   usersPage: { en: 'Users', ar: 'المستخدمون' },
   // ---- help and terms ----
-  termsTitle: { en: 'Terms and refund rules', ar: 'الشروط وقواعد الاسترداد' },
-  acceptTerms: { en: 'I accept the terms and refund rules', ar: 'أوافق على الشروط وقواعد الاسترداد' },
+  termsTitle: { en: "Terms of use", ar: "شروط الاستخدام" },
+  acceptTerms: { en: "I accept the terms of use", ar: "أوافق على شروط الاستخدام" },
   readTerms: { en: 'Read the terms', ar: 'اقرأ الشروط' },
   // ---- admin payments ----
   paymentsPage: { en: 'Payments', ar: 'المدفوعات' },

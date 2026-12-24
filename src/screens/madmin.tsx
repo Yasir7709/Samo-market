@@ -1,0 +1,235 @@
+/**
+ * Admin while stores are locked: Dashboard, Posts, Users, Reports, Store interest, Settings.
+ * Admin can hide a post, warn or suspend a user, close a report with a note, and read a chat only when it was reported.
+ */
+import React, { useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { clock, clockNow } from '../core/clock';
+import { useApp, useL } from '../core/ctx';
+import { storesOn } from '../config/features';
+import { catList, catOf, marketRepo, totalSold } from '../data/market';
+import { repo, useDB } from '../data/repo';
+import { ago, areaName, clockOf, dateLabel, timeLabel } from '../i18n';
+import { C } from '../theme';
+import { Icon } from '../ui/Icon';
+import { Avatar, Btn, Card, Chip, Empty, Field, Header, KV, MoneyCard, Pic, Screen, Segments, SwitchRow, T } from '../ui/kit';
+import { DemoAccounts } from './auth';
+import { LangChips } from './me';
+import { TotalSoldCard } from './mme';
+import type { ScreenProps } from './registry';
+import { ItemRow, statusLabel } from './shared';
+
+const DAY = 86400000;
+type Period = 'today' | 'week' | 'month' | 'all';
+const since = (p: Period) => {
+  const n = new Date(clockNow());
+  return p === 'today' ? new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() : p === 'week' ? clockNow() - 7 * DAY : p === 'month' ? clockNow() - 30 * DAY : 0;
+};
+
+export function AdminDash2(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const [p, setP] = useState<Period>('week');
+  const from = since(p);
+  const sales = db.sales.filter((s) => s.at >= from);
+  const total = Math.round(sales.reduce((a, s) => a + s.price, 0) * 100) / 100;
+  const active = db.items.filter((x) => (x.status === 'active' || x.status === 'hold') && !x.hidden);
+  const posted = db.items.filter((x) => x.createdAt >= from);
+  const cats: Record<string, number> = {};
+  posted.forEach((x) => (cats[x.category] = (cats[x.category] ?? 0) + 1));
+  const top = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const avg = posted.length ? Math.round(posted.reduce((a, x) => a + x.price, 0) / posted.length) : 0;
+  const chats = db.chats.filter((c) => c.messages.length && c.messages[0].at >= from).length;
+  return (
+    <Screen header={<Header title={L.t('mDashboard')} sub={L.t('admin')} />}>
+      <Segments items={(['today', 'week', 'month', 'all'] as Period[]).map((x) => ({ id: x, title: L.t(x === 'today' ? 'mToday' : x === 'week' ? 'mWeek' : x === 'month' ? 'mMonth' : 'mAllTime') }))} value={p} onChange={(v) => setP(v as Period)} />
+      <View style={{ height: 12 }} />
+      <MoneyCard label={`${L.t('mTotalSoldSar')} · ${L.t('mItemsN', { n: sales.length })}`} amount={L.m(total)} rows={[
+        { k: L.t('mNewUsers'), v: String(db.users.filter((u) => u.createdAt >= from && !u.deleted).length) },
+        { k: L.t('mActivePosts'), v: String(active.length) },
+        { k: L.t('mItemsSold'), v: String(sales.length) },
+        { k: L.t('mAvgPrice'), v: L.m(avg) },
+        { k: L.t('mChatsStarted'), v: String(chats) },
+        { k: L.t('mOpenReports'), v: String(db.reports.filter((r) => r.status === 'open').length) },
+      ]} />
+      <T size={17} w="b" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('mTopCats')}</T>
+      {top.length ? top.map(([c, n]) => <KV key={c} k={`${catOf(db, c).emoji} ${L.tr(catOf(db, c).name)}`} v={String(n)} />) : <T color={C.sub}>—</T>}
+      <Btn v="outline" style={{ marginTop: 16 }} title={L.t('mUsers')} onPress={() => app.push('adminUsers')} />
+    </Screen>
+  );
+}
+
+export function AdminPosts(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const me = app.session.userId!;
+  const [seg, setSeg] = useState<'active' | 'hidden' | 'sold'>('active');
+  const list = db.items.filter((x) => (seg === 'hidden' ? x.hidden : seg === 'sold' ? x.status === 'sold' : (x.status === 'active' || x.status === 'hold') && !x.hidden)).sort((a, b) => b.createdAt - a.createdAt);
+  return (
+    <Screen header={<Header title={L.t('mPosts')} sub={L.t('admin')} />}>
+      <Segments items={[{ id: 'active', title: L.t('active') }, { id: 'hidden', title: L.t('mHidePost') }, { id: 'sold', title: L.t('sold') }]} value={seg} onChange={(v) => setSeg(v as any)} />
+      {list.length ? list.map((it) => (
+        <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })}
+          line={`${L.m(it.price)} · ${repo.user(it.sellerId)?.name ?? ''} · ${ago(it.createdAt, L.lang)}`} tag={statusLabel(it, L)}
+          right={it.status !== 'sold' ? <Btn small v={it.hidden ? 'outline' : 'danger'} title={it.hidden ? L.t('mShowPost') : L.t('mHidePost')} onPress={async () => { if (await app.confirm({ title: it.hidden ? L.t('mShowPost') : L.t('mHidePost'), text: it.title.en ?? it.title.ar, yes: L.t('yesConfirm'), danger: !it.hidden })) marketRepo.adminHidePost(me, it.id, !it.hidden); }} /> : undefined} />
+      )) : <Empty text={L.t('noneHere')} />}
+    </Screen>
+  );
+}
+
+export function AdminUsers2(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  return (
+    <Screen header={<Header title={L.t('mUsers')} sub={L.t('admin')} />}>
+      {db.users.filter((u) => !u.deleted && !u.admin).map((u) => {
+        const t = totalSold(db, u.id);
+        return (
+          <Pressable key={u.id} onPress={() => app.push('adminUser', { userId: u.id })} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
+            <Avatar name={u.name} />
+            <View style={{ flex: 1 }}>
+              <T size={16} w="s">{u.name}{u.suspended ? ` · ${L.t('mSuspended')}` : ''}</T>
+              <T size={13} color={C.sub}>{`${areaName(u.area, L.lang)} · ${L.t('mItemsSoldN', { n: t.count })} · ${L.m(t.total)}`}</T>
+            </View>
+            <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
+          </Pressable>
+        );
+      })}
+    </Screen>
+  );
+}
+
+export function AdminUser({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const me = app.session.userId!;
+  const [note, setNote] = useState('');
+  const u = repo.user(params.userId);
+  if (!u) return null;
+  const posts = db.items.filter((x) => x.sellerId === u.id);
+  const reports = db.reports.filter((r) => r.targetId === u.id || posts.some((p) => p.id === r.targetId));
+  return (
+    <Screen header={<Header title={u.name} sub={`${L.t('mMemberSince', { d: dateLabel(u.createdAt, L.lang) })}`} />}>
+      <TotalSoldCard userId={u.id} />
+      <T size={14} color={C.sub} style={{ marginTop: 8 }}>{`${L.t('mReportsN', { n: reports.length })} · ${L.t('mWarnings', { n: u.warnings?.length ?? 0 })}`}</T>
+      <Field style={{ marginTop: 10 }} value={note} onChangeText={setNote} placeholder={L.t('reasonPh')} />
+      <View style={{ flexDirection: L.row, gap: 8, marginTop: 8 }}>
+        <Btn flex small v="outline" title={L.t('mWarn')} onPress={async () => { if (!note.trim()) return app.toast(L.t('mNoteRequired')); if (await app.confirm({ title: L.t('mWarn'), text: note, yes: L.t('yesConfirm') })) { marketRepo.adminWarn(me, u.id, note.trim()); setNote(''); } }} />
+        <Btn flex small v="danger" title={u.suspended ? L.t('mUnsuspend') : L.t('mSuspend')} onPress={async () => { if (!u.suspended && !note.trim()) return app.toast(L.t('mNoteRequired')); if (await app.confirm({ title: u.suspended ? L.t('mUnsuspend') : L.t('mSuspend'), text: note, yes: L.t('yesConfirm'), danger: !u.suspended })) repo.adminSuspendUser(me, u.id, u.suspended ? null : note.trim()); }} />
+      </View>
+      {(u.warnings ?? []).map((w, i) => <T key={i} size={13} color={C.brown}>{`${dateLabel(w.at, L.lang)} · ${w.note}`}</T>)}
+      <T size={17} w="b" style={{ marginTop: 18, marginBottom: 6 }}>{L.t('mPosts')}</T>
+      {posts.map((it) => <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })} line={L.m(it.price)} tag={it.hidden ? L.t('mHidePost') : statusLabel(it, L)} />)}
+      {reports.length ? <T size={17} w="b" style={{ marginTop: 18, marginBottom: 6 }}>{L.t('mReports')}</T> : null}
+      {reports.map((r) => <T key={r.id} size={14}>{`${r.reason} · ${r.status} · ${ago(r.at, L.lang)}`}</T>)}
+    </Screen>
+  );
+}
+
+export function AdminReports2(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const me = app.session.userId!;
+  const [note, setNote] = useState<Record<string, string>>({});
+  const list = db.reports.filter((r) => r.kind === 'item' || r.kind === 'user').slice().sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || b.at - a.at);
+  return (
+    <Screen header={<Header title={L.t('mReports')} sub={L.t('admin')} />}>
+      {list.length ? list.map((r) => {
+        const it = r.kind === 'item' ? db.items.find((x) => x.id === r.targetId) : undefined;
+        const who = r.kind === 'user' ? repo.user(r.targetId) : it ? repo.user(it.sellerId) : undefined;
+        return (
+          <Card key={r.id} style={{ marginBottom: 10 }}>
+            <View style={{ flexDirection: L.row, gap: 10, alignItems: 'center' }}>
+              {it ? <Pic pic={it.photos[0]} w={52} h={52} radius={8} /> : <Avatar name={who?.name ?? '?'} />}
+              <View style={{ flex: 1 }}>
+                <T size={15} w="s">{it ? it.title[L.lang] ?? it.title.en ?? it.title.ar : who?.name}</T>
+                <T size={13} color={C.sub}>{`${L.t((['rScam', 'rWrong', 'rBanned', 'rOther'] as const).find((x) => x === r.reason) ?? 'rOther')} · ${repo.user(r.by)?.name ?? ''} · ${ago(r.at, L.lang)}`}</T>
+                <T size={12} w="s" color={r.status === 'open' ? C.brown : C.primary}>{r.status}{r.closedNote ? ` · ${r.closedNote}` : ''}</T>
+              </View>
+            </View>
+            {r.status === 'open' ? (
+              <>
+                <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                  {it ? <Btn small v="danger" title={L.t('mHidePost')} onPress={() => marketRepo.adminHidePost(me, it.id, true)} /> : null}
+                  {who ? <Btn small v="outline" title={who.name} onPress={() => app.push('adminUser', { userId: who.id })} /> : null}
+                  {r.chatId ? <Btn small v="ghost" icon="chat" title={L.t('mReadChat')} onPress={() => app.push('chat', { chatId: r.chatId, readOnly: '1' })} /> : null}
+                </View>
+                <Field style={{ marginTop: 8 }} value={note[r.id] ?? ''} onChangeText={(t) => setNote({ ...note, [r.id]: t })} placeholder={L.t('reasonPh')} />
+                <Btn small style={{ marginTop: 8 }} title={L.t('mCloseReport')} disabled={!(note[r.id] ?? '').trim()} onPress={() => marketRepo.adminCloseReport(me, r.id, note[r.id].trim())} />
+              </>
+            ) : null}
+          </Card>
+        );
+      }) : <Empty text={L.t('noneHere')} icon="flag" />}
+    </Screen>
+  );
+}
+
+export function AdminInterest(_: ScreenProps) {
+  const L = useL();
+  const db = useDB();
+  const list = db.storeInterest ?? [];
+  return (
+    <Screen header={<Header title={L.t('mInterest')} sub={L.t('admin')} />}>
+      <Card><T size={15} w="s">{L.t('mWaitlistN', { n: (db.storeWaitlist ?? []).length })}</T></Card>
+      {list.length ? list.map((x) => (
+        <View key={x.id} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
+          <T size={16} w="b">{x.name}</T>
+          <T size={14} color={C.sub}>{`${x.type} · ${areaName(x.area as any, L.lang)} · ${repo.user(x.userId)?.name ?? ''}`}</T>
+          <T size={14} ltr>{x.phone}</T>
+          <T size={12} color={C.sub}>{dateLabel(x.at, L.lang)}</T>
+        </View>
+      )) : <Empty text={L.t('noneHere')} icon="store" />}
+    </Screen>
+  );
+}
+
+export function AdminSettings(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const me = app.session.userId!;
+  const [newCat, setNewCat] = useState('');
+  const cats = catList(db);
+  const logout = () => {
+    app.setSession({ userId: null, role: 'user' });
+    app.resetTo();
+    app.replace('welcome');
+  };
+  return (
+    <Screen header={<Header title={L.t('mSettings')} sub={L.t('admin')} />}>
+      <LangChips />
+      <Card style={{ marginTop: 16 }}>
+        <SwitchRow title={L.t('mDemoStores')} sub={L.t('mDemoStoresSub')} on={storesOn(db.settings)} onChange={(v) => repo.adminSetSettings(me, { demoStoresOpen: v })} />
+      </Card>
+      <Card style={{ marginTop: 12 }}>
+        <T size={16} w="b">{L.t('mDemoTime')}</T>
+        <T size={13} color={C.sub}>{L.t('mDemoTimeSub')}</T>
+        <T size={14} style={{ marginTop: 6 }}>{`${dateLabel(clockNow(), L.lang)} ${timeLabel(clockOf(clockNow()), L.lang)}`}</T>
+        <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+          {([['plus2h', 7200000], ['plus1d', 86400000], ['mPlus7d', 7 * 86400000], ['mPlus14d', 14 * 86400000]] as const).map(([k, ms]) => (
+            <Btn key={k} small v="outline" title={L.t(k)} onPress={() => { repo.moveTime(ms); app.toast(L.t('mDemoTime')); }} />
+          ))}
+          {clock.offset() ? <Btn small v="ghost" title={L.t('realTime')} onPress={() => repo.moveTime(0)} /> : null}
+        </View>
+      </Card>
+      <T size={17} w="b" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('mCategory')}</T>
+      <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8 }}>
+        {cats.map((c) => <Chip key={c.id} title={`${c.emoji} ${L.tr(c.name)}`} selected={!c.hidden} onPress={() => marketRepo.adminSetCats(me, cats.map((x) => (x.id === c.id ? { ...x, hidden: !x.hidden } : x)))} />)}
+      </View>
+      <View style={{ flexDirection: L.row, gap: 8, marginTop: 8, alignItems: 'flex-end' }}>
+        <Field style={{ flex: 1 }} value={newCat} onChangeText={setNewCat} placeholder="Music / موسيقى" />
+        <Btn small title={L.t('mAddCat')} disabled={!newCat.includes('/')} onPress={() => { const [en, ar] = newCat.split('/').map((x) => x.trim()); marketRepo.adminSetCats(me, [...cats.filter((x) => x.id !== 'other'), { id: 'c_' + en.toLowerCase().replace(/\W+/g, '_'), name: { en, ar: ar || en }, emoji: '🏷️' }, ...cats.filter((x) => x.id === 'other')]); setNewCat(''); }} />
+      </View>
+      <View style={{ marginTop: 18 }}><DemoAccounts /></View>
+      <Btn v="outline" title={L.t('resetDemo')} style={{ marginTop: 16 }} onPress={() => { repo.reset(); app.toast(L.t('resetDone')); }} />
+      {storesOn(db.settings) ? <Btn v="outline" title={L.t('adminDash')} style={{ marginTop: 10 }} onPress={() => app.push('adminHome')} /> : null}
+      <Btn v="ghost" title={L.t('logOut')} onPress={logout} />
+    </Screen>
+  );
+}

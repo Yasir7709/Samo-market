@@ -1,0 +1,151 @@
+/**
+ * Fast posting: photos, title, price, category (suggested from the title), condition (with "What is wrong with it?"
+ * for the last two), area, Post. Description, "Leaving soon" and "Allow WhatsApp contact" (off) are optional.
+ * An unfinished post is kept as a draft. After posting: "Share to WhatsApp".
+ */
+import React, { useEffect, useRef, useState } from 'react';
+import { Linking, Platform, Pressable, Share, View } from 'react-native';
+import { useApp, useL } from '../core/ctx';
+import { picUri } from '../core/pics';
+import { WEB_LINK_BASE } from '../config/features';
+import { catList, catOf, condOf, CONDITIONS2, marketRepo, suggestCategory } from '../data/market';
+import { repo, useDB } from '../data/repo';
+import type { AreaId, Condition, Item } from '../data/types';
+import { areaName, cleanPriceInput, parsePrice } from '../i18n';
+import { C } from '../theme';
+import { Btn, Chip, ChipRow, Field, Header, Notice, Screen, SelectField, SwitchRow, T } from '../ui/kit';
+import { PhotoGrid } from '../ui/photos';
+import { titleOf } from './seller';
+import type { ScreenProps } from './registry';
+import { AreaSheet, PhotoSheet } from './shared';
+
+/** Share a post (photo, title, price, area and the app name) — WhatsApp is one tap in the share sheet. */
+export async function sharePost(it: Item, L: ReturnType<typeof useL>) {
+  const title = it.title[L.lang] ?? it.title.en ?? it.title.ar ?? '';
+  const link = WEB_LINK_BASE ? `\n${WEB_LINK_BASE}${it.id}` : '';
+  const message = `${L.t('mShareText', { t: title, p: L.m(it.price), a: areaName(it.area, L.lang) })}${link}`;
+  const photo = it.photos.find((p) => !p.startsWith('art:'));
+  try {
+    if (Platform.OS === 'web') {
+      await Linking.openURL(`https://wa.me/?text=${encodeURIComponent(message)}`);
+      return;
+    }
+    await Share.share(Platform.OS === 'ios' && photo ? { message, url: picUri(photo) } : { message, title });
+  } catch {
+    Linking.openURL(`https://wa.me/?text=${encodeURIComponent(message)}`).catch(() => {});
+  }
+}
+
+export function PostEdit2({ params }: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const db = useDB();
+  const me = app.session.userId!;
+  const editing = params.itemId ? db.items.find((x) => x.id === params.itemId) : undefined;
+  const draft = !editing ? db.drafts?.[me] : undefined;
+  const [photos, setPhotos] = useState<string[]>(editing?.photos ?? draft?.photos ?? []);
+  const [title, setTitle] = useState(editing ? titleOf(editing.title, editing.title.orig) : draft?.title ?? '');
+  const [price, setPrice] = useState(editing ? String(editing.price) : draft?.price ?? '');
+  const [cat, setCat] = useState<string>(editing?.category ?? draft?.category ?? '');
+  const [catTouched, setCatTouched] = useState(!!editing || !!draft?.category);
+  const [cond, setCond] = useState<Condition | ''>(editing?.condition ?? draft?.condition ?? '');
+  const [issue, setIssue] = useState(editing?.issue ?? draft?.issue ?? '');
+  const [desc, setDesc] = useState(editing ? titleOf(editing.description, editing.description.orig).trim() : draft?.description ?? '');
+  const [area, setArea] = useState<AreaId>(editing?.area ?? draft?.area ?? app.session.area);
+  const [leaving, setLeaving] = useState(editing?.leavingSoon ?? draft?.leavingSoon ?? false);
+  const [wa, setWa] = useState(editing?.whatsapp ?? draft?.whatsapp ?? false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [areaOpen, setAreaOpen] = useState(false);
+  const [tried, setTried] = useState(false);
+  const posted = useRef(false);
+  // Suggest a category from the title (the user can change it).
+  const suggested = suggestCategory(title);
+  useEffect(() => {
+    if (!catTouched && suggested) setCat(suggested);
+  }, [suggested]);
+  // Keep an unfinished post as a draft when leaving the page.
+  const snapshot = () => ({ title, price, category: cat || undefined, condition: cond || undefined, issue, description: desc, area, leavingSoon: leaving, photos, whatsapp: wa, at: 0 });
+  const live = useRef(snapshot);
+  live.current = snapshot;
+  useEffect(() => () => {
+    if (editing || posted.current) return;
+    const d = live.current();
+    if (d.title.trim() || d.photos.length || d.price) marketRepo.saveDraft(me, d);
+  }, []);
+  const p = parsePrice(price);
+  const needsIssue = !!cond && !!condOf(cond).needsIssue;
+  const errs = {
+    photo: !photos.length ? L.t('mNeedPhoto') : '',
+    title: !title.trim() ? L.t('mNeedTitle') : '',
+    price: !(p > 0) ? L.t('mNeedPrice') : '',
+    cat: !cat ? L.t('mNeedCategory') : '',
+    cond: !cond ? L.t('mCondition') : '',
+    issue: needsIssue && !issue.trim() ? L.t('mNeedIssue') : '',
+  };
+  const ok = !Object.values(errs).some(Boolean);
+  const submit = async () => {
+    setTried(true);
+    if (!ok) return app.toast(Object.values(errs).find(Boolean)!);
+    const f = { title: title.trim(), price: p, condition: cond as Condition, category: cat, description: desc.trim(), area, leavingSoon: leaving, photos, issue: needsIssue ? issue.trim() : undefined, whatsapp: wa };
+    posted.current = true;
+    if (editing) {
+      repo.editItem(editing.id, f);
+      app.toast(L.t('savedChanges'));
+      return app.pop();
+    }
+    const id = repo.postItem(me, f);
+    marketRepo.clearDraft(me);
+    if (!id) return;
+    app.resetTo('home', { name: 'myPost', params: { itemId: id } });
+    const it = repo.get().items.find((x) => x.id === id);
+    if (it && (await app.confirm({ title: L.t('mPostedShare'), yes: L.t('mShareWhatsApp'), no: L.t('mDone') }))) sharePost(it, L);
+  };
+  const err = (k: keyof typeof errs) => (tried && errs[k] ? <T size={13} w="s" color={C.brown} style={{ marginTop: 4 }}>{errs[k]}</T> : null);
+  return (
+    <Screen header={<Header title={editing ? L.t('editItem') : L.t('mPostTitle')} right={!editing ? <Btn small v="ghost" title={L.t('mSaveDraft')} onPress={() => { marketRepo.saveDraft(me, snapshot()); app.toast(L.t('mDraftSaved')); }} /> : undefined} />} footer={<Btn title={editing ? L.t('saveChanges') : L.t('mPost')} onPress={submit} />}>
+      {draft ? (
+        <Notice style={{ marginBottom: 12 }} text={L.t('mDraftKept')}>
+          <Pressable onPress={() => { marketRepo.clearDraft(me); setPhotos([]); setTitle(''); setPrice(''); setCat(''); setCond(''); setIssue(''); setDesc(''); setLeaving(false); setWa(false); }} hitSlop={8}>
+            <T size={13} w="b" color={C.primary} style={{ marginTop: 4 }}>{L.t('mDiscard')}</T>
+          </Pressable>
+        </Notice>
+      ) : null}
+      <PhotoGrid pics={photos} onChange={setPhotos} max={6} onAdd={() => setPhotoOpen(true)} />
+      {err('photo')}
+      <Field style={{ marginTop: 14 }} label={L.t('mTitle')} value={title} onChangeText={setTitle} placeholder={L.t('titlePh')} maxLength={80} />
+      {err('title')}
+      <Field style={{ marginTop: 12 }} label={L.t('mPrice')} value={price} onChangeText={(s) => setPrice(cleanPriceInput(s))} keyboardType="decimal-pad" placeholder="0" dir="ltr" suffix={L.t('riyals')} />
+      {err('price')}
+      <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8, marginTop: 14, marginBottom: 6 }}>
+        <T size={15} w="s">{L.t('mCategory')}</T>
+        {suggested && !catTouched && cat === suggested ? <T size={12} color={C.primary}>{`· ${L.t('mSuggested')}`}</T> : null}
+      </View>
+      <ChipRow>
+        {catList(db).filter((c) => !c.hidden).map((c) => <Chip key={c.id} title={`${c.emoji} ${L.tr(c.name)}`} selected={cat === c.id} onPress={() => { setCat(c.id); setCatTouched(true); }} />)}
+      </ChipRow>
+      {err('cat')}
+      <T size={15} w="s" style={{ marginTop: 14, marginBottom: 6 }}>{L.t('mCondition')}</T>
+      <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8 }}>
+        {CONDITIONS2.map((c) => (
+          <Pressable key={c.id} onPress={() => setCond(c.id)} style={{ width: '48.5%', minHeight: 58, borderRadius: 12, borderWidth: cond === c.id ? 2 : 1, borderColor: cond === c.id ? C.primary : C.border, backgroundColor: cond === c.id ? C.selBg : C.card, padding: 8, justifyContent: 'center' }}>
+            <T size={14} w="b" color={c.needsIssue ? C.brown : C.ink}>{L.tr(c.name)}</T>
+            <T size={12} color={C.sub} lh={16}>{L.tr(c.sub)}</T>
+          </Pressable>
+        ))}
+      </View>
+      {err('cond')}
+      {needsIssue ? (
+        <>
+          <Field style={{ marginTop: 10 }} label={L.t('mWhatWrong')} value={issue} onChangeText={setIssue} maxLength={160} />
+          {err('issue')}
+        </>
+      ) : null}
+      <View style={{ marginTop: 14 }}><SelectField label={L.t('pickupArea')} value={areaName(area, L.lang)} onPress={() => setAreaOpen(true)} /></View>
+      <Field style={{ marginTop: 14 }} label={L.t('mDescOptional')} value={desc} onChangeText={setDesc} placeholder={L.t('descPh')} multiline maxLength={600} />
+      <View style={{ marginTop: 10 }}><SwitchRow title={L.t('leavingSwitch')} sub={L.t('leavingSwitchSub')} on={leaving} onChange={setLeaving} /></View>
+      <SwitchRow title={L.t('mAllowWa')} sub={L.t('mAllowWaSub')} on={wa} onChange={setWa} />
+      <PhotoSheet visible={photoOpen} onClose={() => setPhotoOpen(false)} onPicked={(ps) => setPhotos((old) => [...old, ...ps].slice(0, 6))} max={6 - photos.length} />
+      <AreaSheet visible={areaOpen} value={area} onPick={setArea} onClose={() => setAreaOpen(false)} />
+    </Screen>
+  );
+}

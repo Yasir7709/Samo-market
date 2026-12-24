@@ -1,20 +1,57 @@
+# Village Marketplace / سوق القرية
 
-<<<<<<< HEAD
-Used items (cash between people) + local stores (bakeries, cafés, barbers…) in one app. Expo SDK 54 (React Native 0.81, TypeScript), Arabic and English. Test payments and sample data only — no real charges, no server.
+A marketplace for used items between neighbours (buyers pay sellers directly when they meet), with local stores ready to switch on later. Expo SDK 54 (React Native 0.81, TypeScript), Arabic and English. Sample data only, no server.
 
-- App name **Village Marketplace** / **سوق القرية**. Bundle id and Android package stay **com.yasir.samoraimarket** (updates the old Samorai app without losing data — never change it).
-- Everything is saved on the phone. All data goes through one layer (`src/data/repo.ts` → `core.ts`, `people.ts`, `shops.ts`, `api.ts`). A Supabase server can be added later with the settings in `src/config/server.ts` (empty; never put secret keys in the code).
-- Auto-translate runs on the device and is free: `expo-translate-text` **0.2.1** (Apple Translation on iOS 18+, Google ML Kit on Android). Keep it at 0.2.1: newer versions use iOS 26 code that Xcode 16.4 cannot build. Translations are saved so they are not repeated; if a translation is not available the original text is shown. Refund rules and terms are written by hand in both languages.
-- Icons are drawn from `src/ui/logo.json` by `node scripts/make-assets.js` (iOS icon, Android adaptive + one-colour icon, splash, notification icon, web icon).
+- App name **Village Marketplace** / **سوق القرية**. Bundle id and Android package stay **com.yasir.samoraimarket** (updates the old Samorai app without losing data; never change it).
+- Everything is saved on the phone. All data goes through one layer (`src/data/repo.ts` → `core.ts`, `people.ts`, `market.ts`, `shops.ts`, `api.ts`). A Supabase server can be added later with the settings in `src/config/server.ts` (empty; never put secret keys in the code).
+- Auto-translate runs on the device: `expo-translate-text` **0.2.1** (Apple Translation on iOS 18+, Google ML Kit on Android). Keep it at 0.2.1: newer versions use iOS 26 code that Xcode 16.4 cannot build.
+- Icons are drawn from `src/ui/logo.json` by `node scripts/make-assets.js`.
+
+## Marketplace first, stores later
+All store code is kept but **locked**. The switches are in one file, `src/config/features.ts`:
+
+| Setting | Now | What it does |
+|---|---|---|
+| `STORES_ENABLED` | `false` | `true` brings back stores, products, bookings, orders, cart, payments, holds, refunds, app balance, "Add my store", store mode, tablet mode, store terms and store help, without the old 3% sale fee. |
+| `SHOW_STORES_SOON` | `true` | Shows the **Stores · Soon** tab on Home. `false` hides it completely. |
+| `WEB_LINK_BASE` | `''` | Put the website address here later and shared posts will include a link to the post. |
+
+While locked: store timers, sounds and alerts don't run, old store links open **Coming soon**, and Admin sees the store interest list. **Admin → Settings → Demo: stores open** turns stores on in the demo only, so you can test both sides.
+
+### How to test (demo mode, sign-in code always 123456)
+Demo accounts on the first screen or **Me → Demo accounts**: **User 1** (has sold items), **User 2**, **User 3**, **New user**, **Admin**. All share the same data on one phone. **Me → Reset demo data** puts everything back.
+
+1. **Post:** tap **+**: photos, title (a category is suggested), price, one of 6 conditions ("Needs repair" and "Not working / for parts" ask *What is wrong with it?* and show it on the card), area, optional description, *Leaving soon*, *Allow WhatsApp contact* (off by default). Leave half-way and it is saved as a draft. After posting you can **Share to WhatsApp**.
+2. **Search:** type *sofa* or *كنبة*; أ/إ/آ/ا, ة/ه and ى/ي count as the same; small typos work (*sofaa*). Filters: category, price from–to, condition, area, date posted, leaving soon, with photos; each shows as a tag with x, plus **Clear all**; sort Newest / Lowest / Highest. Nothing found → **Save this search** (Me → Saved searches); a new matching post sends an alert.
+3. **Offer:** User 2 opens User 1's post → Message → **Make an offer**. User 1: **Accept** (holds the item 2 hours and fills in the sold price), **Decline** or **Other price**.
+4. **Sell:** User 1 → My posts → the item → **Remove post** → *Who bought it?* (people who messaged, or Someone else; small **Didn't sell, remove**) → *How much did you sell it for?* (editable) → **Nice sale!** with Total sold. Both sides rate each other when the buyer is an app user; the buyer never sees the price. The seller can correct the price later from the sold post.
+5. **Total sold:** Me shows the total, item count and this month, *Other users can't see this.* User 2 sees only the number of items User 1 sold. Admin sees totals (Users → a user).
+6. **Saved items:** price drop (old price crossed out), on hold and sold alerts.
+7. **Old posts:** Admin → Settings → Demo time: **+14 days** → the seller is asked *Is it still available?* (Yes / Sold / Remove); **+7 days** more without an answer → hidden from Home, still in My posts.
+8. **Report and block:** on a post or in a chat; "Are you sure?" before blocking, removing a post and deleting the account.
+9. **Admin:** Dashboard (today / week / month / all), Posts (hide), Users (warn, suspend, user page), Reports (hide post, read the reported chat only, close with a note), Stores (interest list), Settings (categories, demo switch).
+
+### Done in this update
+Stores locked behind one switch with a Coming soon page (Tell me when it opens, I own a store); all sale fees and "You owe / Pay now" removed and old unpaid sale fees cleared (accounts, posts, sales and chats kept); one account with Home · Chats · + · My posts · Me; Remove post flow with Nice sale; private Total sold; 6 conditions; category icons (Admin can edit; not-allowed list in Help and in Report); search in both languages with filters, tags, sort and saved searches; offers in chat; seller profile without phone; quick questions; saved-item alerts; still-available checks; You may also like; drafts; WhatsApp share and optional WhatsApp contact; safety tip; Admin pages; "Are you sure?" dialogs; tablets show 3–4 columns of items.
+
+### Simulated in the demo
+Sign-in code 123456; sample data; the store side (when turned on in the demo) uses a TEST payment sheet with no real payment company; shared posts have no web link yet (`WEB_LINK_BASE` empty); map search uses the public OpenStreetMap search; translation on the web preview uses a small phrase list.
+
+### Not finished
+- No store work was left half-done; it is all locked and returns as it was (without the 3% sale fee).
+- The GitHub build run and tests on a real phone (WhatsApp sharing with a photo, translation, keyboard, photos) still need to be done by you.
+- A real server, real payments and a website for shared links are for later.
+
 
 ## Put it on GitHub
 The **contents of this folder** are the repository root. Commit and push to `main` with GitHub Desktop. GitHub Actions (`.github/workflows/build.yml`) then:
-1. builds an unsigned iPhone file **VillageMarketplace.ipa** (macOS 15, Xcode 16.4, Release, JavaScript inside),
-2. builds **VillageMarketplace.apk** with `assembleRelease` (signed with the debug key; Gradle has 4 GB heap and 1 GB Metaspace),
-3. replaces the release **latest** with the new files (the .ipa is still published if only Android fails).
-Pushing again cancels the older build; changing only README does not build. If a build fails, the summary lists the lines with "error:" or "Error:".
+1. builds an unsigned iPhone file **VillageMarketplace.ipa** (Xcode 16.4, Release, JavaScript inside),
+2. builds **VillageMarketplace.apk** with `assembleRelease`,
+3. replaces the release **latest** with the new files.
+If a build fails, the summary lists the lines with "error:" or "Error:".
 
-## How to test
+## Stores (locked for now): earlier notes
+These notes describe the store side. It works again when `STORES_ENABLED` is `true` (or the Admin demo switch is on); the 3% sale fee and "You owe" parts below no longer exist.
 Demo mode is ON. Everything happens on one phone: switch accounts on the first screen or in **Me → Switch demo account**. All accounts share the same data. The sign-in code is always **123456**. Payments open a **TEST** sheet (**Success** / **Fail** — a failed payment changes nothing). Refunds are simulated.
 
 | Demo account | What it has |
@@ -43,7 +80,7 @@ Store tablet: Store mode works on 8–11 inch Android tablets in both orientatio
 
 **Me → Reset demo data** puts everything back. Data saved by the old Samorai app is moved to the new structure on first start (people's own posts are kept).
 
-### Second update: hold the money first, lock booking times (test with Admin → Dashboard → Demo tools)
+#### Second update: hold the money first, lock booking times (test with Admin → Dashboard → Demo tools)
 **Demo tools** move the app's time forward (+10 min, +1 hour, +2 hours, +1 day, Back to real time) and can make the next "take the money" or "release the hold" fail, so everything below can be tried without waiting.
 - **Locking a time:** the payment page keeps the time for that barber for 5 minutes (full service length). Others see it greyed and crossed out; other barbers stay free. "Any available" picks one real barber. If the time was just taken, nothing is held: *"This time was just booked"* with the nearest free times. The store can't phone-book a paid time.
 - **Bookings are confirmed at payment** (no Accept / Reject / answer time). The store can **Cancel (all money back)** or **Offer another time** (the customer agrees, or gets all the money back). Bookings up to 10 days ahead.
@@ -53,7 +90,7 @@ Store tablet: Store mode works on 8–11 inch Android tablets in both orientatio
 
 Checks a–h (automatic, all pass): a) User 1 pays for Ahmed's time → User 2 can't select it but books another barber then · b) both pay for the same time → only one gets it, the other is told and nothing is held · c) cancel before the 2 hours → released, time open again, store earns SAR 0 · d) pay 30 + 3 then cancel → owes SAR 3 again · e) money taken on 30 + 3 → store receives SAR 27, app earns SAR 6 · f) booking inside the cancellation time → money taken now (warning before Pay) · g) store cancels after taking → full refund · h) food order unanswered 10 minutes → cancelled, hold released.
 
-### Small order fee and real profit (Admin)
+#### Small order fee and real profit (Admin)
 - **Fee:** store orders and bookings under SAR 20 pay a *Small order fee* = 6% × (SAR 20 − order total), rounded up to SAR 0.05 (SAR 5 → 0.90, 8 → 0.75, 10 → 0.60, 15 → 0.30, 20 → 0). It uses the store total after discounts (never an old 3% sale fee), goes fully to the app, is the same for every card, and is returned with a full release or refund. The store's 10% is calculated without it, and the store never sees it.
 - **Where:** only on the last page before paying, inside the breakdown above **Pay** (item lines · Small order fee (!) · Earlier sale fee · Total), and on the receipt. The cart and booking pages say **Continue**. Minimum order or booking SAR 5: the cart says *"Add SAR 1 more to order"* and Continue is off. (A store's own minimum now applies to delivery orders.)
 - **Admin → Dashboard:** turn the fee on/off and change 6%, SAR 20 and SAR 5; edit card costs (mada 1% + SAR 1, Saudi Visa/Mastercard 2.5% + SAR 1, foreign 3.75% + SAR 1, all + 15% VAT) and the release cost (SAR 0).
@@ -61,7 +98,7 @@ Checks a–h (automatic, all pass): a) User 1 pays for Ahmed's time → User 2 c
 - **Test it:** the TEST payment sheet lets you pick mada, Saudi Visa, Mastercard or a foreign card. Money is calculated in whole halalas (src/data/fees.ts).
 - Checks (automatic, all pass): SAR 8 order → pays 8.75, store receives 7.20, app fees 1.55, app keeps 0.30 (mada) / 0.15 (Saudi Visa) / 0.02 (foreign) · SAR 20 → no fee line, store 18, app 2 · SAR 8 + SAR 3 old fee → 11.75, store sees only 8 / 0.80 / 7.20 · SAR 4 → cannot continue, add SAR 1 · Pay, bank and receipt totals match.
 
-### Third update (from the phone test)
+#### Third update (from the phone test)
 - **My post:** "Close post" is now **Remove post** (إزالة المنشور), same steps; removing asks "Are you sure?".
 - **Photos in chat:** opening a photo closes the keyboard first; the viewer fills the whole screen in black and closing returns to the same place.
 - **Text bug:** the booking button no longer shows "{t}". `scripts/check-strings.js` checks every Arabic and English text and every place it is used for unfilled {...} parts (runs inside the flow tests), and the app hides any leftover {...} as a safety net.
@@ -81,13 +118,13 @@ Checks a–h (automatic, all pass): a) User 1 pays for Ahmed's time → User 2 c
 **Simulated in this demo:** payments (hold, take, reverse, release, refunds — no real payment company or server), sign-in code 123456, map search uses the public OpenStreetMap search, translation on the web preview.
 **Not finished / to test on a real phone:** the GitHub build run, real-phone tests (translation, keyboard bar, photo drag, map dragging, location permission, PDF picking), a real payment company and server, real document checks with government systems.
 
-### Name under the app icon
+#### Name under the app icon
 The icon shows **Village Market** (English phones) and **سوق القرية** (Arabic phones). Change it in one place: `app-name.json` (e.g. to "Village"); `app.config.js` and `plugins/withShortName.js` apply it on iPhone and Android. The full name inside the app stays **Village Marketplace**; the bundle id, package, app data and the VillageMarketplace.ipa / .apk names do not change.
 
-### Web and desktop preview
+#### Web and desktop preview
 `npm run build` then `npm run desktop` (or serve `dist/`). Wide windows show User 1, User 2 and the Barber owner side by side sharing the same data; add `?single` for one phone, `?single&w=1024&as=u_barber&mode=store&tablet=1` for the tablet layout.
 
-### What changed in the phone-test update
+#### What changed in the phone-test update
 - **Terms:** two pages. *Terms of use* (used items, 3% fee, safety, customer refunds) in Help, at sign-up and above every Pay button. *Store terms* (10% fee, payouts, duties, licences, refund duties) only in the last step of **Add my store** (with a checkbox) and later in **More → Settings → Store terms**. Not-returnable products need a reason from a list.
 - **Keyboard:** a **Done** bar sits on top of every keyboard (number keyboards too); tapping outside a field or scrolling closes it; photo buttons close it first; no gap above the chat box.
 - **Photos:** round x on each photo, drag to reorder (hold, then move), the first shows *Main*. Chat photos wait above the text box (with an x and an optional caption) until **Send**; several at once. Grey boxes on Home: photos were saved with the full file path, and on iPhone that folder path changes after every app update or reinstall. Photos are now saved as `doc:photos/…` and old paths are repaired; a light pulse shows while a photo loads.
@@ -98,7 +135,7 @@ The icon shows **Village Market** (English phones) and **سوق القرية** (
 - **Customer product page:** big size buttons, choices, extras, remove, note, quantity, live total; a missing required choice scrolls to it. Cart lines show every choice (*Fries, Large, extra cheese, no salt*) and can be edited; old orders keep the price paid.
 - **Demo data:** Bakery 1 has Fries (3 sizes, extras), Coffee (sizes + milk) and a Birthday cake with your text (note); Barber 1 has booked times today.
 
-### Translation: test on a real phone (the web preview can't)
+#### Translation: test on a real phone (the web preview can't)
 **Why new Arabic posts were not translated:** the iPhone translator does only one job at a time and refuses the rest ("A translation is already in progress"). Home asked for many titles at once, so most failed, and a failed text was never tried again. Now requests wait in one queue, failures are never saved, and failed texts are retried when the languages finish downloading, when the app opens again, or when the post is opened. Sample posts looked fine only because they have both languages written by hand.
 1. Install the new build. Home should **not** open Apple's *Required Downloads* window. A small card says *Translate posts automatically? Download once.* Tap **Download** → Apple's window → download. (Or **Not now**, then Me → Language → **Download** later.) Me → Language shows *Status: Ready*.
 2. App in **English**, User 1: post *دراجة* (and a longer Arabic description). Without restarting, check Home, search (type *bike*) and the post page: English text with *Translated · See original*.
@@ -110,9 +147,9 @@ The icon shows **Village Market** (English phones) and **سوق القرية** (
 On Android the same steps use Google ML Kit (no Apple window; it downloads the language once).
 
 ## Checks
-- `npx tsc --noEmit` — passes.
-- `npx expo-doctor` — 18/18.
-- `npx expo prebuild --platform ios|android --clean --no-install` — passes; no iOS-only keys in Android strings; empty iOS entitlements.
-- Flow tests: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/core/translate.ts src/i18n.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm` — 147/147 pass (third-update checks a–j, small order fee and card costs, money checks a–h, failed take/release, offered times, flows, payments, options and cart, booked times, overnight hours, debt block and reminders, translation).
-=======
->>>>>>> a3fae3d51179d056146b7f21f03e81a54e0fcd24
+- `npx tsc --noEmit`: passes.
+- `npx expo-doctor`: 18/18.
+- `npx expo prebuild --clean --no-install` (iOS and Android): passes; bundle id and package com.yasir.samoraimarket; Android text files hold only the app name (no iPhone permission texts); iOS InfoPlist.strings valid.
+- Flow tests: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/i18n.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 178/178 pass. Marketplace checks: post, search in both languages and letter forms, typos, every filter, sort, saved-search alert, offer accept with 2-hour hold, sold at a changed price, total sold, correction, didn't sell, rating both ways, report, block, price-drop alert, 14/21-day checks, User 2 can't see User 1's amounts (Admin can), an old account that owed money can post, old fees cleared while posts, sales and chats are kept. Store checks still pass with stores turned on.
+- `node scripts/check-locked.js /tmp/vm`: every text on the marketplace pages (Arabic and English) has no store, order, booking, balance, payment, fee or "free" words, except the Coming soon parts.
+- `node scripts/check-strings.js /tmp/vm`: no unfilled {...} text anywhere.

@@ -7,6 +7,8 @@ import { repo, useDB } from '../data/repo';
 import type { CardType, Role } from '../data/types';
 import { PAY_NAMES, tr } from '../i18n';
 import { SCREENS, tabsFor } from '../screens/registry';
+import { STORE_ROUTES, storesOn } from '../config/features';
+import { marketRepo } from '../data/market';
 import { C, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Btn, Mark, T } from '../ui/kit';
@@ -25,7 +27,7 @@ function webQuery(): URLSearchParams | null {
   return q.has('screen') || q.has('as') || q.has('lang') ? q : null;
 }
 export function firstTab(role: Role, tablet?: boolean) {
-  return role === 'store' ? (tablet ? 'storeOrders' : 'storeToday') : role === 'admin' ? 'adminHome' : 'home';
+  return role === 'store' ? (tablet ? 'storeOrders' : 'storeToday') : role === 'admin' ? 'adminDash' : 'home';
 }
 
 /** Keeps the screen on in store mode (tablets on the counter). */
@@ -188,7 +190,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   useEffect(() => {
     const h = setInterval(() => {
       repo.releaseExpiredHolds();
-      repo.runChecks();
+      marketRepo.runMarketChecks();
+      if (storesOn(repo.get().settings)) repo.runChecks(); // store timers, reminders and alerts only when stores are open
     }, 1000);
     return () => clearInterval(h);
   }, []);
@@ -196,7 +199,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   // Store mode: keep the screen on, and ring until new orders are accepted.
   const me = session?.userId ? db.users.find((u) => u.id === session.userId) : undefined;
   const myStore = me?.storeId ? db.stores.find((s) => s.id === me.storeId) : undefined;
-  const storeMode = session?.role === 'store' && !!myStore;
+  const open = storesOn(db.settings);
+  const storeMode = open && session?.role === 'store' && !!myStore;
   useKeepAwake(storeMode);
   // Rings until the store opens, accepts or rejects each new order.
   const newOrders = storeMode ? db.orders.filter((o) => o.storeId === myStore!.id && o.status === 'new' && o.kind !== 'block' && !o.openedAt).length : 0;
@@ -232,11 +236,11 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   }, []);
   const openLink = useCallback((link?: { screen: string; params?: Record<string, string> }) => {
     if (!link || !session) return;
-    const tabs = tabsFor(session.role, myStore).map((t) => t.id);
+    const tabs = tabsFor(session.role, myStore, open).map((t) => t.id);
     if (tabs.includes(link.screen)) return resetTo(link.screen);
-    if (link.screen === 'storeHome') return resetTo(firstTab('store'));
+    if (link.screen === 'storeHome') return open ? resetTo(firstTab('store')) : push('comingSoon');
     if (SCREENS[link.screen]) push(link.screen, link.params);
-  }, [session?.role, myStore?.id, push, resetTo]);
+  }, [session?.role, myStore?.id, push, resetTo, open]);
 
   const ctx: AppCtx | null = useMemo(() => (session ? {
     instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide, confirm,
@@ -249,7 +253,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     <Ctx.Provider value={ctx}>
       <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden' }}>
         {stack.map((r, i) => {
-          const Comp = r.name === 'main' ? MainTabs : SCREENS[r.name];
+          const Comp = r.name === 'main' ? MainTabs : !open && STORE_ROUTES.has(r.name) ? SCREENS.comingSoon : SCREENS[r.name];
           if (!Comp) return null;
           return (
             <View key={r.key} style={[{ position: 'absolute', left: 0, right: 0, top: topBar, bottom: 0 }, i !== stack.length - 1 && { display: 'none' }]}>
@@ -326,7 +330,8 @@ function MainTabs() {
   const db = useDB();
   const me = db.users.find((u) => u.id === app.session.userId);
   const store = me?.storeId ? db.stores.find((s) => s.id === me.storeId) : undefined;
-  const tabs = tabsFor(app.session.role, store);
+  const open = storesOn(db.settings);
+  const tabs = tabsFor(open || app.session.role !== 'store' ? app.session.role : 'user', store, open);
   const cur = tabs.find((t) => t.id === app.tab) ?? tabs[0];
   const Comp = SCREENS[cur.id];
   const unread = db.chats.filter((c) => (c.buyerId === app.session.userId || c.sellerId === app.session.userId) && c.messages.length && c.messages[c.messages.length - 1].from !== app.session.userId && (c.readBy[app.session.userId!] ?? 0) < c.messages[c.messages.length - 1].at).length;
@@ -334,7 +339,7 @@ function MainTabs() {
   const badge = (id: string) => (id === 'chats' && unread) || (id === 'storeOrders' && newOrders);
 
   // Store tablets: side menu on the left (right in Arabic), page beside it.
-  if (app.wide && app.session.role === 'store') {
+  if (app.wide && app.session.role === 'store' && open) {
     return (
       <View style={{ flex: 1, flexDirection: L.row, paddingTop: insets.top }}>
         <View style={{ width: 210, backgroundColor: C.money, paddingVertical: 16, paddingHorizontal: 10, gap: 4 }}>
