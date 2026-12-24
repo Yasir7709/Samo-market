@@ -78,7 +78,8 @@ function makeWindow(show) {
     paintWhenInitiallyHidden: true,
     backgroundColor: '#E4DDD1',
     title: 'Samorai · ساموراي — preview',
-    webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false },
+    // Headless runs draw off-screen, so the picture never depends on this Mac's display scaling.
+    webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, offscreen: headless },
   });
 }
 
@@ -86,6 +87,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function load(win, url) {
   await win.loadURL(url);
+  win.webContents.setZoomFactor(1); // ignore any zoom Electron remembered for this address
   // Let fonts load and the screens draw (well over 120 frames).
   await win.webContents.executeJavaScript('document.fonts ? document.fonts.ready.then(() => true) : true').catch(() => true);
   await wait(3500);

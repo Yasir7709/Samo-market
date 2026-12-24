@@ -1,5 +1,10 @@
 {
-  "CFBundleDisplayName": "ساموراي",
-  "NSCameraUsageDescription": "يستخدم ساموراي الكاميرا لتصوير الأغراض التي تبيعها.",
-  "NSPhotoLibraryUsageDescription": "يستخدم ساموراي صورك لإضافة صور الأغراض التي تبيعها."
+  "ios": {
+    "CFBundleDisplayName": "ساموراي",
+    "NSCameraUsageDescription": "يستخدم ساموراي الكاميرا لتصوير الأغراض التي تبيعها.",
+    "NSPhotoLibraryUsageDescription": "يستخدم ساموراي صورك لإضافة صور الأغراض التي تبيعها."
+  },
+  "android": {
+    "app_name": "ساموراي"
+  }
 }

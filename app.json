@@ -69,7 +69,8 @@
           "color": "#C8341E"
         }
       ],
-      "expo-font"
+      "expo-font",
+      "./plugins/withGradleMemory"
     ]
   }
 }

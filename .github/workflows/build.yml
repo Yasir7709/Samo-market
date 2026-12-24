@@ -100,7 +100,7 @@ jobs:
         run: |
           echo "## iOS build failed" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -h "error:" xcodebuild.log 2>/dev/null | sort -u | head -80 >> "$GITHUB_STEP_SUMMARY" || true
+          grep -hi "error:" xcodebuild.log 2>/dev/null | sort -u | head -80 >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
   android:
@@ -156,7 +156,7 @@ jobs:
         run: |
           echo "## Android build failed" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -h "error:" gradle.log 2>/dev/null | sort -u | head -80 >> "$GITHUB_STEP_SUMMARY" || true
+          grep -hi "error:" gradle.log 2>/dev/null | sort -u | head -80 >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
   release:
