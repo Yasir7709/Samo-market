@@ -1,5 +1,5 @@
-# Village Marketplace · سوق القرية (DEMO)
 
+<<<<<<< HEAD
 Used items (cash between people) + local stores (bakeries, cafés, barbers…) in one app. Expo SDK 54 (React Native 0.81, TypeScript), Arabic and English. Test payments and sample data only — no real charges, no server.
 
 - App name **Village Marketplace** / **سوق القرية**. Bundle id and Android package stay **com.yasir.samoraimarket** (updates the old Samorai app without losing data — never change it).
@@ -86,3 +86,5 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - `npx expo-doctor` — 18/18.
 - `npx expo prebuild --platform ios|android --clean --no-install` — passes; no iOS-only keys in Android strings; empty iOS entitlements.
 - Flow tests: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/core/translate.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm` — 96/96 pass (money checks a–h, failed take/release, offered times, flows, payments, options and cart, booked times, overnight hours, debt block and reminders, translation).
+=======
+>>>>>>> a3fae3d51179d056146b7f21f03e81a54e0fcd24
