@@ -27,7 +27,7 @@ const nextWeekday = (wd, from = 1) => { for (let i = from; i < 15; i++) { const 
 const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + i * D; if (!bad.includes(new Date(t).getDay())) return dayKey(t); } };
 
 (async () => {
-  // ---------- a) sell an item → owe SAR 3 → book a SAR 30 haircut → pay SAR 33 → balance 0 ----------
+  // ---------- money: hold first, take later (checks a–h from the second update) ----------
   repo.reset();
   ok(bal('u_user1') === 3 && bal('u_user2') === -30, 'demo: User 1 owes SAR 3, User 2 has SAR 30 credit');
   const item = repo.postItem('u_new', { title: 'Lamp', price: 100, condition: 'good', category: 'home', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] });
@@ -39,68 +39,128 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   const slot = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
   const q = quote('u_new', 'st_barber1', [{ productId: 'p_br_cut', name: { en: 'Haircut', ar: 'قص شعر' }, qty: 1, price: 30 }], 'pickup', true);
   ok(q.total === 30 && q.extraFee === 3 && q.charged === 33, `payment: Haircut SAR 30 + unpaid fee SAR 3 = SAR ${q.charged}`);
-  const b1 = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slot.time, 'sf_ahmed', 'apple', true);
-  const o1 = db().orders.find((o) => o.id === b1);
-  ok(!!b1 && bal('u_new') === 0, 'paid SAR 33 → balance 0');
-  ok(o1.total === 30 && o1.fee === 3, 'the store sees SAR 30; its 10% fee is on SAR 30 only (SAR 3)');
-  const p1 = pay.paymentRows(db()).find((r) => r.orderId === b1);
-  ok(p1.customerPaid === 33 && p1.storeOrder === 30 && p1.saleFee === 3 && p1.storeReceives === 27 && p1.appEarns === 6, 'Admin payment: paid 33 = order 30 + sale fee 3; store receives 27; app earns 6 (10% fee 3 + sale fee 3)');
-  ok(p1.saleId && db().sales.find((x) => x.id === p1.saleId).itemId === item, 'the unpaid sale fee links to that sale');
-  ok(p1.cardCost === 0.5 && p1.appKeeps === 5.5 && p1.status === 'paid', 'estimated card cost 1.5% (0.50); app keeps 5.50; status paid');
-  const wk = R.storeStats(db(), 'st_barber1', 3650);
-  ok(Math.abs(wk.sales - wk.orders.reduce((a, o) => a + o.total, 0)) < 0.01, 'store sales are store order totals only (no customer fee or balance)');
-  const t0 = pay.paymentTotals(db(), pay.paymentRows(db()), pay.periodStart('today'));
-  ok(t0.storeFees >= 3 && t0.saleFeesCollected >= 3, 'today totals keep 10% store fees and 3% sale fees separate');
-  ok(pay.paymentsCsv(db(), [p1]).split('\n').length === 2, 'export: one CSV line per payment');
 
-  // ---------- b) cancel in time → app balance → SAR 30 credit → use it in the bakery ----------
-  ok(repo.buyerCancel(b1) === 'refund', 'cancelled in time: full refund');
-  const rf1 = db().orders.find((o) => o.id === b1).refundId;
-  const r1 = db().refunds.find((r) => r.id === rf1);
-  ok(r1.amount === 30 && r1.status === 'choose', 'refund is SAR 30 (the earlier SAR 3 fee is not refunded); the customer chooses');
-  ok(db().orders.find((o) => o.id === b1).fee === 0, 'a refunded booking has no 10% fee');
-  repo.chooseRefund(rf1, 'balance');
-  ok(bal('u_new') === -30 && db().refunds.find((r) => r.id === rf1).choiceAt > 0, 'chose app balance → SAR 30 credit, saved with the date');
-  const p1r = pay.paymentRows(db()).find((r) => r.orderId === b1);
-  ok(p1r.status === 'refunded_balance' && p1r.storeReceives === 0 && p1r.appEarns === 3, 'after the refund: status refunded to balance, store receives 0, app keeps only the earlier sale fee');
+  // a) User 1 pays for a barber's time; User 2 cannot select it, but can book another barber then.
+  const lk1 = repo.lockSlot('st_barber1', 'p_br_cut', day, slot.time, 'sf_ahmed', 'u_new');
+  ok(!!lk1 && lk1.staffId === 'sf_ahmed', 'payment page keeps that time for that barber (5 minutes)');
+  ok(repo.lockSlot('st_barber1', 'p_br_cut', day, slot.time, 'sf_ahmed', 'u_user2') === null, 'while someone is paying, nobody else can take that time');
+  const b1 = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slot.time, 'sf_ahmed', 'apple', true, lk1.lockId);
+  const o1 = () => db().orders.find((o) => o.id === b1);
+  ok(!!b1 && o1().status === 'accepted' && o1().pay.state === 'held', 'a) booking confirmed at once (no Accept); the money is only held');
+  ok(bal('u_new') === 0, 'paid 30 + 3: the SAR 3 is reserved inside the hold (balance 0)');
+  ok(o1().total === 30 && o1().fee === 3, 'the store sees SAR 30; its 10% fee is on SAR 30 only');
+  const grey = R.allTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed').find((x) => x.time === slot.time);
+  ok(!!grey && grey.free === false, 'a) User 2 sees that time greyed out for Ahmed and cannot select it');
+  const otherB = ['sf_saeed', 'sf_khalid'].find((sid) => R.allTimes('st_barber1', 'p_br_cut', day, sid).some((x) => x.time === slot.time && x.free));
+  const b1b = otherB && repo.placeBooking('st_barber1', 'u_user2', 'p_br_cut', day, slot.time, otherB, 'apple', false);
+  ok(!!b1b, `a) User 2 books another barber (${otherB}) at the same time`);
+  const anyLock = repo.lockSlot('st_barber1', 'p_br_cut', day, slot.time, 'any', 'u_user1');
+  ok(!anyLock || ['sf_saeed', 'sf_khalid'].includes(anyLock.staffId), '"Any available" reserves one real barber who is free');
+  if (anyLock) repo.releaseLock(anyLock.lockId);
+  ok(repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', dayKey(Date.now() + 12 * D), '17:00', 'any', 'apple', false) === null, 'bookings only up to 10 days ahead');
+
+  // b) Both users try to pay for the same time: only one gets it; the other pays nothing.
+  const slotB = freeTimes('st_barber1', 'p_br_beard', day, 'sf_saeed').slice(-1)[0];
+  const la = repo.lockSlot('st_barber1', 'p_br_beard', day, slotB.time, 'sf_saeed', 'u_user1');
+  const lb = repo.lockSlot('st_barber1', 'p_br_beard', day, slotB.time, 'sf_saeed', 'u_user3');
+  const xa = repo.placeBooking('st_barber1', 'u_user1', 'p_br_beard', day, slotB.time, 'sf_saeed', 'apple', false, la && la.lockId);
+  const xb = repo.placeBooking('st_barber1', 'u_user3', 'p_br_beard', day, slotB.time, 'sf_saeed', 'apple', false, lb && lb.lockId);
+  ok(!!xa && !lb && xb === null && !db().orders.some((o) => o.buyerId === 'u_user3' && o.booking && o.booking.day === day && o.booking.time === slotB.time), 'b) only one gets the time; the other is told "just booked" and nothing is held');
+  ok(repo.nearestFree('st_barber1', 'p_br_beard', 'any', day).length > 0, 'b) the nearest free times are offered');
+  ok(repo.blockTime('st_barber1', 'sf_saeed', day, slotB.time, 30, {}) === null, 'the store cannot phone-book a time that is already paid');
+
+  // c) Cancel before the 2 hours: hold released, time open again, store earns SAR 0.
+  ok(repo.buyerCancel(b1) === 'released' && o1().pay.state === 'released' && !o1().refundId, 'c) cancelled before free cancellation ended: hold released by itself, no refund choice');
+  ok(R.allTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed').find((x) => x.time === slot.time).free, 'c) the time is open again');
+  const pr1 = pay.paymentRows(db()).find((r) => r.orderId === b1);
+  ok(pr1.status === 'released' && pr1.storeReceives === 0 && pr1.appEarns === 0 && R.storeStats(db(), 'st_barber1', 1).orders.every((o) => o.id !== b1), 'c) store earns SAR 0 and the app earns SAR 0');
+  // d) Pay 30 + 3, then cancel: the customer owes SAR 3 again.
+  ok(bal('u_new') === 3, 'd) after the release, the customer owes SAR 3 again');
+
+  // e) Money taken on 30 + 3: the store receives SAR 27 and the app earns SAR 6.
+  const slot5 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
+  const b5 = repo.placeBooking('st_barber1', 'u_new', 'p_br_cut', day, slot5.time, 'sf_ahmed', 'apple', true);
+  const o5 = () => db().orders.find((o) => o.id === b5);
+  const takeAt = o5().pay.captureAt;
+  ok(takeAt === core.startMs(day, slot5.time) - 2 * 3600 * 1000, 'the money is taken 2 hours before the booking (store cancellation time)');
+  repo.moveTime(takeAt - Date.now() + 60 * 1000);
+  ok(o5().pay.state === 'paid', 'e) when free cancellation ends, the money is taken by itself (Admin moved time forward)');
+  const p5 = pay.paymentRows(db()).find((r) => r.orderId === b5);
+  ok(p5.customerPaid === 33 && p5.storeOrder === 30 && p5.saleFee === 3 && p5.storeReceives === 27 && p5.appEarns === 6, 'e) taken 33 = 30 + 3: store receives SAR 27, app earns SAR 6 (10% fee 3 + sale fee 3)');
+  ok(p5.saleId && db().sales.find((x) => x.id === p5.saleId).itemId === item, 'the unpaid sale fee links to that sale');
+  ok(p5.cardCost === 0.5 && p5.appKeeps === 5.5, 'estimated card cost 1.5% (0.50); app keeps 5.50');
+  ok(bal('u_new') === 0, 'the SAR 3 counts as paid now that the money was taken');
+  ok(pay.paymentsCsv(db(), [p5]).split('\n').length === 2, 'export: one CSV line per payment');
+  // g) The store cancels after the money was taken: the customer gets a full refund.
+  repo.setOrderStatus(b5, 'cancelled', 'Barber is sick');
+  const rf5 = db().refunds.find((r) => r.id === o5().refundId);
+  ok(!!rf5 && rf5.amount === 30 && rf5.status === 'choose' && o5().pay.state === 'refunded', 'g) store cancels after the money was taken: full refund (SAR 30; the earlier SAR 3 fee was a separate sale)');
+  repo.chooseRefund(rf5.id, 'balance');
+  ok(bal('u_new') === -30, 'chose app balance → SAR 30 credit');
+  repo.moveTime(0);
+
+  // f) A booking less than 2 hours away: the money is taken at once (the warning shows before Pay).
+  repo.updateStore('st_barber1', { cancelHours: 72 }); // every free time is now "too close": same rule as a booking less than 2 hours away
+  const slot6 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_khalid')[0] || freeTimes('st_barber1', 'p_br_cut', day, 'sf_saeed')[0];
+  const b6 = repo.placeBooking('st_barber1', 'u_user3', 'p_br_cut', day, slot6.time, slot6.staff[0], 'mada', false);
+  const o6 = db().orders.find((o) => o.id === b6);
+  ok(o6.pay.state === 'paid' && o6.pay.takenNow === true, 'f) booking inside the cancellation time: money taken now ("SAR 30 will be taken now…")');
+  ok(repo.buyerCancel(b6) === 'norefund', 'f) cancelling it gives no refund (as the warning says)');
+  repo.updateStore('st_barber1', { cancelHours: 2 });
+
+  // h) A food order with no answer for 10 minutes is cancelled and the hold is released.
   const lines = [{ productId: 'p_b1_cherry', name: { en: 'Cherry cake', ar: 'كيكة الكرز' }, qty: 1, price: 85 }];
   const q2 = quote('u_new', 'st_bakery1', lines, 'pickup', true);
   ok(q2.creditUsed === 30 && q2.charged === q2.total - 30, `bakery: app balance used − SAR 30 (pay SAR ${q2.charged})`);
-  const q3 = quote('u_new', 'st_bakery1', lines, 'pickup', false);
-  ok(q3.creditUsed === 0, 'the user can turn off using the balance for one order');
-  repo.placeOrder('st_bakery1', 'u_new', lines, 'pickup', 'apple', true);
-  ok(bal('u_new') === 0, 'credit used up → balance 0');
-
-  // ---------- c) cancel in time → card → pending in Admin ----------
-  const slot2 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
-  const b2 = repo.placeBooking('st_barber1', 'u_user3', 'p_br_cut', day, slot2.time, 'sf_ahmed', 'mada', true);
-  repo.buyerCancel(b2);
-  const rf2 = db().orders.find((o) => o.id === b2).refundId;
-  repo.chooseRefund(rf2, 'card');
-  ok(db().refunds.find((r) => r.id === rf2).status === 'card_pending', 'chose card → shows as pending in Admin');
-  ok(db().refunds.some((r) => r.status === 'card_pending' && Date.now() - (r.choiceAt || r.createdAt) > 10 * D), 'Admin warning: a card refund older than 10 days (sample data)');
-
-  // ---------- d) no-show gets no refund; late cancel gets no refund ----------
-  const slot3 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_saeed')[0];
-  const b3 = repo.placeBooking('st_barber1', 'u_user2', 'p_br_cut', day, slot3.time, 'sf_saeed', 'apple', false);
-  repo.setOrderStatus(b3, 'noshow');
-  ok(!db().orders.find((o) => o.id === b3).refundId, 'no-show: no refund');
-  const slot4 = freeTimes('st_barber1', 'p_br_beard', day, 'sf_saeed')[0];
-  const b4 = repo.placeBooking('st_barber1', 'u_user2', 'p_br_beard', day, slot4.time, 'sf_saeed', 'apple', false);
-  const o4 = core.state.db.orders.find((o) => o.id === b4);
-  const soon = new Date(Date.now() + 60 * 60000);
-  o4.booking.day = dayKey(soon.getTime());
-  o4.booking.time = `${String(soon.getHours()).padStart(2, '0')}:${String(soon.getMinutes()).padStart(2, '0')}`;
-  ok(repo.buyerCancel(b4) === 'norefund', 'cancelling a booking too late (1 hour before): no refund');
-  ok(!db().orders.find((o) => o.id === b4).refundId, 'late cancel created no refund');
-  const ordered = repo.placeOrder('st_bakery1', 'u_user3', lines, 'pickup', 'apple', false);
-  repo.setOrderStatus(ordered, 'accepted');
-  ok(repo.buyerCancel(ordered) === 'no', 'food being prepared cannot be cancelled (Report a problem instead)');
-  repo.reportProblem(ordered, 'u_user3', 'Cake was not ready');
-  const req = db().refunds.find((r) => r.orderId === ordered);
+  ok(quote('u_new', 'st_bakery1', lines, 'pickup', false).creditUsed === 0, 'the user can turn off using the balance for one order');
+  const oh = repo.placeOrder('st_bakery1', 'u_new', lines, 'pickup', 'apple', true);
+  const ohO = () => db().orders.find((o) => o.id === oh);
+  ok(ohO().pay.state === 'held' && bal('u_new') === 0, 'order: money held; the SAR 30 balance is reserved too');
+  const answerBy = ohO().answerBy;
+  repo.moveTime(answerBy - 8 * 60000 - Date.now() + 15000);
+  ok(db().notices.some((n) => n.userId === 'u_bakery' && /Reminder: a new order/.test(n.text.en)), 'the store is reminded after 2 minutes (sound)');
+  repo.moveTime(9 * 60000);
+  ok(ohO().status === 'cancelled' && ohO().cancelledBy === 'system' && ohO().pay.state === 'released' && !ohO().refundId, 'h) no answer for 10 minutes: cancelled, hold released by itself');
+  ok(bal('u_new') === -30, 'h) the reserved SAR 30 balance came back');
+  repo.moveTime(0);
+  const ok2 = repo.placeOrder('st_bakery1', 'u_user3', lines, 'pickup', 'apple', false);
+  ok(db().orders.find((o) => o.id === ok2).pay.state === 'held', 'food order: held until the store answers');
+  repo.setOrderStatus(ok2, 'accepted');
+  ok(db().orders.find((o) => o.id === ok2).pay.state === 'paid', 'store accepts → the money is taken');
+  ok(repo.buyerCancel(ok2) === 'no', 'food being prepared cannot be cancelled (Report a problem instead)');
+  repo.reportProblem(ok2, 'u_user3', 'Cake was not ready');
+  const req = db().refunds.find((r) => r.orderId === ok2);
   repo.adminApproveRefund('u_admin', req.id, 'Store confirmed');
   ok(db().refunds.find((r) => r.id === req.id).status === 'choose', 'Admin can approve a refund with a reason');
   ok(db().adminLog.some((a) => a.action === 'approve_refund'), 'admin action recorded');
+  ok(db().refunds.some((r) => r.status === 'card_pending' && Date.now() - (r.choiceAt || r.createdAt) > 10 * D), 'Admin warning: a card refund older than 10 days (sample data)');
+
+  // Failed "take the money" and failed release (demo switches)
+  const o7id = repo.placeOrder('st_bakery1', 'u_user2', lines, 'pickup', 'apple', false);
+  repo.setSettings({ demoFailCapture: true });
+  repo.setOrderStatus(o7id, 'accepted');
+  ok(db().orders.find((o) => o.id === o7id).pay.state === 'failed' && db().notices.some((n) => n.userId === 'u_user2' && /could not take the payment/.test(n.text.en)), 'taking the money fails → the customer and the store are told');
+  repo.payAgain(o7id);
+  ok(db().orders.find((o) => o.id === o7id).pay.state === 'paid', 'the customer pays again');
+  const o8id = repo.placeOrder('st_bakery1', 'u_user2', lines, 'pickup', 'apple', false);
+  repo.setSettings({ demoFailRelease: true });
+  repo.setOrderStatus(o8id, 'cancelled', 'Out of stock');
+  ok(db().orders.find((o) => o.id === o8id).pay.releasePending === 1 && db().notices.some((n) => n.userId === 'u_admin' && /could not be released/.test(n.text.en)), 'a release fails → Admin is alerted');
+  repo.runChecks();
+  ok(db().orders.find((o) => o.id === o8id).pay.state === 'released', 'the release is tried again by itself');
+
+  // No-show: no refund. Store offers another time: the customer must agree.
+  const slot9 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_saeed')[0];
+  const b9 = repo.placeBooking('st_barber1', 'u_user2', 'p_br_cut', day, slot9.time, 'sf_saeed', 'apple', false);
+  repo.setOrderStatus(b9, 'noshow');
+  ok(!db().orders.find((o) => o.id === b9).refundId && db().orders.find((o) => o.id === b9).pay.state === 'paid', 'no-show: no refund (the money is taken)');
+  const slot10 = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed')[0];
+  const b10 = repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', day, slot10.time, 'sf_ahmed', 'apple', false);
+  const newT = freeTimes('st_barber1', 'p_br_cut', day, 'sf_ahmed').slice(-1)[0];
+  ok(repo.proposeTime(b10, 'sf_ahmed', day, newT.time), 'the store offers another time');
+  repo.answerProposal(b10, false);
+  const o10 = db().orders.find((o) => o.id === b10);
+  ok(o10.status === 'cancelled' && o10.pay.state === 'released', 'the customer says no → all the money back (hold released)');
 
   // ---------- e) add a store → Admin approves → it appears ----------
   const sid = repo.createStoreDraft('u_new');
@@ -112,14 +172,14 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   repo.adminSetStoreStatus('u_admin', sid, 'approved');
   ok(visible(), 'Admin approves → it appears');
 
-  // ---------- f) book while the store is closed for the night ----------
+  // ---------- book while the store is closed for the night ----------
   const s1 = core.state.db.stores.find((x) => x.id === 'st_barber1');
   const wd = new Date().getDay();
   const saved = JSON.stringify(s1.week);
   s1.week[wd] = { closed: true, ranges: [] };
   ok(!isOpenNow(s1) && storeAccepting(s1), 'closed now, but still accepting bookings');
-  const slot5 = freeTimes('st_barber1', 'p_br_cut', day, 'any')[0];
-  ok(!!repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', day, slot5.time, 'any', 'apple', true), 'booked a future time while the store is closed');
+  const slotN = freeTimes('st_barber1', 'p_br_cut', day, 'any')[0];
+  ok(!!repo.placeBooking('st_barber1', 'u_user1', 'p_br_cut', day, slotN.time, 'any', 'apple', true), 'booked a future time while the store is closed');
   const b1s = core.state.db.stores.find((x) => x.id === 'st_bakery1');
   const savedB = JSON.stringify(b1s.week);
   b1s.week[wd] = { closed: true, ranges: [] };

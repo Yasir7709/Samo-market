@@ -1,10 +1,7 @@
 {
   "ios": {
-    "CFBundleDisplayName": "Village Marketplace",
     "NSCameraUsageDescription": "Village Marketplace uses the camera so you can take photos of the items you sell.",
     "NSPhotoLibraryUsageDescription": "Village Marketplace uses your photos so you can add pictures of the items you sell."
   },
-  "android": {
-    "app_name": "Village Marketplace"
-  }
+  "android": {}
 }

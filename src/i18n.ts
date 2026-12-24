@@ -1,6 +1,8 @@
+import { clockNow } from './core/clock';
 import type { AreaId, Condition, L10n, Lang, OrderStatus, PayMethod } from './data/types';
 import { S2 } from './strings';
 import { S3 } from './strings3';
+import { S4 } from './strings4';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -95,13 +97,13 @@ export function dayKey(ms: number) {
 export function dayKeyLabel(key: string, lang: Lang) {
   const [y, m, d] = key.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
-  const today = dayKey(Date.now());
+  const today = dayKey(clockNow());
   if (key === today) return lang === 'ar' ? 'اليوم' : 'Today';
   return tr(WEEKDAYS_SHORT[dt.getDay()], lang);
 }
 
 export function ago(ms: number, lang: Lang) {
-  const diff = Date.now() - ms;
+  const diff = clockNow() - ms;
   const min = Math.floor(diff / 60000);
   if (min < 1) return lang === 'ar' ? 'الآن' : 'Just now';
   if (min < 60) return lang === 'ar' ? `قبل ${min} د` : `${min} min ago`;
@@ -587,7 +589,7 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-const ALL = { ...S, ...S2, ...S3 };
+const ALL = { ...S, ...S2, ...S3, ...S4 };
 export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {

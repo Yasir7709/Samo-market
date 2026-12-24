@@ -1,41 +1,88 @@
 /** Data actions for stores: orders, bookings, refunds, reviews, staff, blocks, store setup, and admin. */
+import { clock, clockNow } from '../core/clock';
+import { capturePayment, captureTime, HOLD_MAX_DAYS, holdPayment, isHeld, LOCK_MINUTES, payAgain, releasePayment } from './payments';
 import { dayKey } from '../i18n';
 import {
   balanceOf, createRefund, lastFeeSaleId, DAY, dateOf, fee, findStore, freeCancelUntil, freeTimes, hhmm, isOpenNow, logAdmin, MIN, nextOpening, notify, notifyAdmins,
-  quote, settlePayment, staffFree, startMs, state, storeAccepting, textOf, toMin, uid, update, updateDue,
+  quote, staffFree, startMs, state, storeAccepting, textOf, toMin, uid, update, updateDue,
 } from './core';
 import type { AreaId, DayHours, L10n, OrderLine, PayMethod, Product, Refund, Settings, Staff, Store, StoreOrder } from './types';
 
 export const shopRepo = {
+  /** Food and product orders: the money is held now and taken when the store accepts. The store must answer in time while open. */
   placeOrder(storeId: string, buyerId: string, lines: OrderLine[], delivery: 'pickup' | 'delivery', payMethod: PayMethod, useCredit: boolean): string | null {
     const s = findStore(state.db, storeId);
-    if (!s || !storeAccepting(s) || s.ownerId === buyerId) return null;
+    if (!s || !storeAccepting(s) || s.ownerId === buyerId || !lines.length) return null;
     const q = quote(buyerId, storeId, lines, delivery, useCredit);
     const id = uid('o');
     update((d) => {
       const st = findStore(d, storeId)!;
-      const startAt = isOpenNow(st) ? Date.now() : nextOpening(st) ?? Date.now();
+      const startAt = isOpenNow(st) ? clockNow() : nextOpening(st) ?? clockNow();
       const prep = Math.max(st.prepMinutes, ...lines.map((l) => st.products.find((p) => p.id === l.productId)?.prepMinutes ?? 0)) + st.busyExtra;
       const ready = new Date(startAt + prep * MIN);
       const rm = Math.ceil((ready.getHours() * 60 + ready.getMinutes()) / 15) * 15;
       const o: StoreOrder = {
         id, storeId, buyerId, kind: 'order', lines, delivery, deliveryFee: q.deliveryFee, subtotal: q.subtotal, discount: q.discount, total: q.total,
         feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, extraSaleId: q.extraFee ? lastFeeSaleId(d, buyerId) : undefined, creditUsed: q.creditUsed,
-        charged: q.charged, status: 'new', payMethod, readyAt: hhmm(Math.min(rm, 24 * 60 - 15)), readyDay: dayKey(ready.getTime()), at: Date.now(), updatedAt: Date.now(),
+        charged: q.charged, status: 'new', payMethod, readyAt: hhmm(Math.min(rm, 24 * 60 - 15)), readyDay: dayKey(ready.getTime()), at: clockNow(), updatedAt: clockNow(),
+        answerBy: startAt + d.settings.answerMinutes * MIN, nudged: [],
       };
       d.orders.unshift(o);
-      settlePayment(d, o);
-      notify(d, st.ownerId, { en: `New order: ${lines.map((l) => `${l.qty} ${l.name.en}`).join(', ')}`, ar: `طلب جديد: ${lines.map((l) => `${l.qty} ${l.name.ar}`).join('، ')}` }, { screen: 'storeOrder', params: { orderId: id } });
+      holdPayment(d, o);
+      notify(d, st.ownerId, { en: `New order: ${lines.map((l) => `${l.qty} ${l.name.en}`).join(', ')}. Accept or reject within ${d.settings.answerMinutes} minutes.`, ar: `طلب جديد: ${lines.map((l) => `${l.qty} ${l.name.ar}`).join('، ')}. اقبله أو ارفضه خلال ${d.settings.answerMinutes} دقائق.` }, { screen: 'storeOrder', params: { orderId: id } });
     });
     return id;
   },
-  placeBooking(storeId: string, buyerId: string, serviceId: string, day: string, time: string, staffId: string | 'any', payMethod: PayMethod, useCredit: boolean): string | null {
+
+  // ---------- booking times reserved while paying ----------
+  /** Reserve a time for one barber for 5 minutes while the customer is on the payment page. "Any available" picks one real barber. */
+  lockSlot(storeId: string, serviceId: string, day: string, time: string, staffId: string | 'any', userId: string): { lockId: string; staffId: string } | null {
     const s = findStore(state.db, storeId);
     const p = s?.products.find((x) => x.id === serviceId);
-    if (!s || !p || !storeAccepting(s) || s.ownerId === buyerId) return null;
+    if (!s || !p) return null;
+    update((d) => {
+      d.locks = (d.locks ?? []).filter((l) => l.until > clockNow() && l.userId !== userId);
+    });
     const slot = freeTimes(storeId, serviceId, day, staffId).find((x) => x.time === time);
     if (!slot) return null;
     const chosen = staffId === 'any' ? slot.staff[0] : staffId;
+    const lockId = uid('lk');
+    update((d) => {
+      (d.locks = d.locks ?? []).push({ id: lockId, storeId, staffId: chosen, day, time, minutes: p.minutes ?? 30, userId, until: clockNow() + LOCK_MINUTES * MIN });
+    });
+    return { lockId, staffId: chosen };
+  },
+  releaseLock(lockId: string) {
+    if (!(state.db.locks ?? []).some((l) => l.id === lockId)) return;
+    update((d) => {
+      d.locks = (d.locks ?? []).filter((l) => l.id !== lockId);
+    });
+  },
+  lockAlive: (lockId: string) => (state.db.locks ?? []).some((l) => l.id === lockId && l.until > clockNow()),
+  /** The nearest free times for this service (to offer when a time was just taken). */
+  nearestFree(storeId: string, serviceId: string, staffId: string | 'any', day: string, n = 4): { day: string; time: string }[] {
+    const out: { day: string; time: string }[] = [];
+    for (let i = 0; i < 10 && out.length < n; i++) {
+      const dk = dayKey(dateOf(day).getTime() + i * DAY + 12 * 3600 * 1000);
+      for (const x of freeTimes(storeId, serviceId, dk, staffId)) {
+        if (out.length < n) out.push({ day: dk, time: x.time });
+      }
+    }
+    return out;
+  },
+  /**
+   * Bookings are confirmed at once (no Accept). The money is held now and taken when free cancellation ends.
+   * The time is checked again at the moment of payment: if it was just taken, nothing is held.
+   */
+  placeBooking(storeId: string, buyerId: string, serviceId: string, day: string, time: string, staffId: string | 'any', payMethod: PayMethod, useCredit: boolean, lockId?: string): string | null {
+    const s = findStore(state.db, storeId);
+    const p = s?.products.find((x) => x.id === serviceId);
+    if (!s || !p || !storeAccepting(s) || s.ownerId === buyerId) return null;
+    const minutes = p.minutes ?? 30;
+    if (startMs(day, time) > clockNow() + (state.db.settings.bookDaysAhead ?? HOLD_MAX_DAYS) * DAY) return null;
+    const team = s.staff.filter((st) => !st.removed && !st.paused && (staffId === 'any' || st.id === staffId) && (!st.serviceIds.length || st.serviceIds.includes(serviceId)));
+    const chosen = team.find((st) => staffFree(state.db, s, st, day, toMin(time), minutes, lockId) && startMs(day, time) > clockNow());
+    if (!chosen) return null;
     const line: OrderLine = { productId: p.id, name: p.name, qty: 1, price: p.salePrice ?? p.price };
     const q = quote(buyerId, storeId, [line], 'pickup', useCredit);
     const id = uid('o');
@@ -44,61 +91,131 @@ export const shopRepo = {
       const o: StoreOrder = {
         id, storeId, buyerId, kind: 'booking', lines: [line], delivery: 'pickup', deliveryFee: 0, subtotal: q.subtotal, discount: q.discount, total: q.total,
         feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, extraSaleId: q.extraFee ? lastFeeSaleId(d, buyerId) : undefined, creditUsed: q.creditUsed,
-        charged: q.charged, status: 'new', payMethod, booking: { day, time, minutes: p.minutes ?? 30, staffId: chosen, anyStaff: staffId === 'any' }, at: Date.now(), updatedAt: Date.now(),
+        charged: q.charged, status: 'accepted', payMethod, booking: { day, time, minutes, staffId: chosen.id, anyStaff: staffId === 'any' }, at: clockNow(), updatedAt: clockNow(),
       };
       d.orders.unshift(o);
-      settlePayment(d, o);
-      const staff = st.staff.find((x) => x.id === chosen);
-      notify(d, st.ownerId, { en: `New booking: ${p.name.en}, ${staff?.name}, ${day} ${time}`, ar: `حجز جديد: ${p.name.ar}، ${staff?.name}، ${day} ${time}` }, { screen: 'storeOrder', params: { orderId: id } });
+      d.locks = (d.locks ?? []).filter((l) => l.id !== lockId);
+      holdPayment(d, o);
+      notify(d, st.ownerId, { en: `New booking (confirmed): ${p.name.en}, ${chosen.name}, ${day} ${time}`, ar: `حجز جديد (مؤكد): ${p.name.ar}، ${chosen.nameAr || chosen.name}، ${day} ${time}` }, { screen: 'storeOrder', params: { orderId: id } });
     });
     return id;
   },
-  /** Store: accept, ready, complete, reject/cancel (full refund), no-show (no refund). */
+  /** Store: accept (takes the money), ready, complete, reject/cancel (hold released, or a full refund once taken), no-show (no refund). */
   setOrderStatus(orderId: string, status: StoreOrder['status'], reason?: string) {
     const o0 = state.db.orders.find((x) => x.id === orderId);
     if (!o0) return;
     update((d) => {
       const o = d.orders.find((x) => x.id === orderId)!;
       o.status = status;
-      o.updatedAt = Date.now();
+      o.updatedAt = clockNow();
       const s = findStore(d, o.storeId)!;
+      if (status === 'accepted' && o.kind === 'order') capturePayment(d, o);
+      if ((status === 'completed' || status === 'noshow') && o.pay?.state === 'held') capturePayment(d, o);
       if (status === 'cancelled') {
-        Object.assign(o, { rejectReason: reason, cancelledBy: 'store', fee: 0 });
-        if (o.kind !== 'block') createRefund(d, o, o0.status === 'new' ? 'rejected' : 'store_cancelled');
+        Object.assign(o, { rejectReason: reason, cancelledBy: 'store', fee: 0, proposal: undefined });
+        if (o.kind !== 'block') {
+          if (isHeld(o)) releasePayment(d, o);
+          else createRefund(d, o, o0.status === 'new' ? 'rejected' : 'store_cancelled');
+        }
       }
       if (o.kind === 'block') return;
       const names: Record<string, L10n> = {
         accepted: { en: 'accepted', ar: 'مقبول' }, ready: { en: 'ready', ar: 'جاهز' }, completed: { en: 'completed', ar: 'مكتمل' }, new: { en: 'new', ar: 'جديد' },
-        cancelled: { en: 'cancelled by the store; your refund is waiting', ar: 'ألغاه المتجر؛ المبلغ المسترد بانتظارك' }, noshow: { en: 'marked as no-show (no refund)', ar: 'سُجّل كعدم حضور (بلا استرداد)' },
+        cancelled: o.refundId ? { en: 'cancelled by the store; your full refund is waiting', ar: 'ألغاه المتجر؛ استردادك الكامل بانتظارك' } : { en: 'cancelled by the store; we did not take your money', ar: 'ألغاه المتجر؛ لم نأخذ أي مبلغ' },
+        noshow: { en: 'marked as no-show (no refund)', ar: 'سُجّل كعدم حضور (بلا استرداد)' },
       };
       notify(d, o.buyerId, { en: `${s.name.en}: your ${o.kind === 'booking' ? 'booking' : 'order'} is ${names[status].en}.`, ar: `${s.name.ar}: ${o.kind === 'booking' ? 'حجزك' : 'طلبك'} ${names[status].ar}.` }, o.refundId && status === 'cancelled' ? { screen: 'refund', params: { refundId: o.refundId } } : { screen: 'orderDetail', params: { orderId } });
     });
   },
-  /** Customer cancels: free before the store's cancellation time (bookings) or before food is prepared (orders). */
-  buyerCancel(orderId: string): 'refund' | 'norefund' | 'no' {
+  /** Store offers another time; the customer must agree (or gets all the money back). Within 10 days of the payment. */
+  proposeTime(orderId: string, staffId: string, day: string, time: string): boolean {
+    const o = state.db.orders.find((x) => x.id === orderId);
+    const s = o && findStore(state.db, o.storeId);
+    const st = s?.staff.find((x) => x.id === staffId);
+    if (!o || !o.booking || !s || !st) return false;
+    const limit = (o.pay?.heldAt ?? o.at) + HOLD_MAX_DAYS * DAY;
+    if (startMs(day, time) > limit || !staffFree(state.db, s, st, day, toMin(time), o.booking.minutes, o.id)) return false;
+    update((d) => {
+      const x = d.orders.find((y) => y.id === orderId)!;
+      x.proposal = { staffId, day, time, at: clockNow() };
+      notify(d, x.buyerId, { en: `${s.name.en} offers another time: ${st.name}, ${day} ${time}. Agree, or get all your money back.`, ar: `يقترح ${s.name.ar} وقتًا آخر: ${st.nameAr || st.name}، ${day} ${time}. وافق أو استرد كامل المبلغ.` }, { screen: 'orderDetail', params: { orderId } });
+    });
+    return true;
+  },
+  /** Customer answers the store's new time. No → cancelled with all the money back. */
+  answerProposal(orderId: string, agree: boolean): boolean {
+    const o = state.db.orders.find((x) => x.id === orderId);
+    if (!o?.proposal || !o.booking) return false;
+    const pr = o.proposal;
+    const s = findStore(state.db, o.storeId)!;
+    const st = s.staff.find((x) => x.id === pr.staffId);
+    if (agree && (!st || !staffFree(state.db, s, st, pr.day, toMin(pr.time), o.booking.minutes, o.id))) return false;
+    update((d) => {
+      const x = d.orders.find((y) => y.id === orderId)!;
+      x.proposal = undefined;
+      x.updatedAt = clockNow();
+      if (agree) {
+        x.booking = { ...x.booking!, staffId: pr.staffId, day: pr.day, time: pr.time, anyStaff: false };
+        if (x.pay && isHeld(x)) {
+          x.pay.captureAt = captureTime(d, x);
+          if ((x.pay.captureAt ?? 0) <= clockNow()) capturePayment(d, x);
+        }
+        notify(d, s.ownerId, { en: `The customer agreed to the new time: ${pr.day} ${pr.time}.`, ar: `وافق العميل على الوقت الجديد: ${pr.day} ${pr.time}.` }, { screen: 'storeOrder', params: { orderId } });
+      } else {
+        Object.assign(x, { status: 'cancelled', cancelledBy: 'store', fee: 0 });
+        if (isHeld(x)) releasePayment(d, x);
+        else createRefund(d, x, 'store_cancelled');
+        notify(d, s.ownerId, { en: 'The customer did not agree to the new time. The booking was cancelled with all the money back.', ar: 'لم يوافق العميل على الوقت الجديد. أُلغي الحجز مع إعادة كامل المبلغ.' }, { screen: 'storeOrder', params: { orderId } });
+      }
+    });
+    return true;
+  },
+  /** After a failed "take the money": the customer pays again. */
+  payAgain(orderId: string) {
+    update((d) => {
+      const o = d.orders.find((x) => x.id === orderId);
+      if (o) payAgain(d, o);
+    });
+  },
+  /**
+   * Customer cancels. While the money is only held (bookings before free cancellation ends, orders before the store
+   * accepts): the hold is released and the time opens again. After the money is taken: the normal rules.
+   */
+  buyerCancel(orderId: string): 'released' | 'refund' | 'norefund' | 'no' {
     const o = state.db.orders.find((x) => x.id === orderId);
     const s = o && findStore(state.db, o.storeId);
     if (!o || !s || ['completed', 'cancelled', 'noshow'].includes(o.status)) return 'no';
+    const held = isHeld(o);
     let free = false;
-    if (o.booking) free = Date.now() < (freeCancelUntil(o, s) ?? 0);
+    if (held) free = true;
+    else if (o.booking) free = clockNow() < (freeCancelUntil(o, s) ?? 0);
     else if (o.status === 'new') free = true;
     else return 'no';
     update((d) => {
       const x = d.orders.find((y) => y.id === orderId)!;
-      Object.assign(x, { status: 'cancelled', cancelledBy: 'buyer', updatedAt: Date.now() });
-      if (free) createRefund(d, x, 'buyer_cancelled');
-      notify(d, s.ownerId, { en: 'A customer cancelled.', ar: 'ألغى عميل.' }, { screen: 'storeOrder', params: { orderId } });
+      Object.assign(x, { status: 'cancelled', cancelledBy: 'buyer', updatedAt: clockNow(), proposal: undefined });
+      if (held) releasePayment(d, x);
+      else if (free) createRefund(d, x, 'buyer_cancelled');
+      notify(d, s.ownerId, { en: 'A customer cancelled. The time is free again.', ar: 'ألغى عميل. الوقت متاح مرة أخرى.' }, { screen: 'storeOrder', params: { orderId } });
     });
-    return free ? 'refund' : 'norefund';
+    return held ? 'released' : free ? 'refund' : 'norefund';
+  },
+  /** Demo: move time forward (Admin), then run the checks that would have happened. */
+  moveTime(ms: number) {
+    clock.set(ms === 0 ? 0 : clock.offset() + ms);
+    update((d) => {
+      d.clockOffset = clock.offset();
+    });
+    shopRepo.runChecks();
   },
   reportProblem(orderId: string, userId: string, note: string, kind: 'not_provided' | 'return' = 'not_provided') {
     update((d) => {
       const o = d.orders.find((x) => x.id === orderId);
       if (!o || o.refundId) return;
-      const r: Refund = { id: uid('rf'), orderId, userId, storeId: o.storeId, amount: o.total, reason: kind, note, status: 'requested', createdAt: Date.now() };
+      const r: Refund = { id: uid('rf'), orderId, userId, storeId: o.storeId, amount: o.total, reason: kind, note, status: 'requested', createdAt: clockNow() };
       d.refunds.unshift(r);
       o.refundId = r.id;
-      d.reports.unshift({ id: uid('r'), kind: 'order', targetId: orderId, by: userId, reason: kind === 'return' ? 'return' : 'problem', note, at: Date.now(), status: 'open' });
+      d.reports.unshift({ id: uid('r'), kind: 'order', targetId: orderId, by: userId, reason: kind === 'return' ? 'return' : 'problem', note, at: clockNow(), status: 'open' });
       notifyAdmins(d, { en: kind === 'return' ? 'A customer asked to return a product.' : 'A customer reported a problem with an order.', ar: kind === 'return' ? 'طلب عميل إرجاع منتج.' : 'أبلغ عميل عن مشكلة في طلب.' }, { screen: 'adminRefunds' });
     });
   },
@@ -106,17 +223,17 @@ export const shopRepo = {
   canReturn(o: StoreOrder) {
     const s = findStore(state.db, o.storeId);
     if (!s || o.kind !== 'order' || o.status !== 'completed' || o.refundId || ['bakery', 'cafe', 'restaurant'].includes(s.type)) return false;
-    if (Date.now() - o.updatedAt > state.db.settings.returnDays * DAY) return false;
+    if (clockNow() - o.updatedAt > state.db.settings.returnDays * DAY) return false;
     return o.lines.every((l) => s.products.find((p) => p.id === l.productId)?.returnable);
   },
   chooseRefund(refundId: string, choice: 'balance' | 'card', auto = false) {
     update((d) => {
       const r = d.refunds.find((x) => x.id === refundId);
       if (!r || r.status !== 'choose') return;
-      Object.assign(r, { choice, choiceAt: Date.now(), auto });
+      Object.assign(r, { choice, choiceAt: clockNow(), auto });
       if (choice === 'balance') {
-        Object.assign(r, { status: 'balance', doneAt: Date.now() });
-        d.ledger.push({ id: uid('l'), userId: r.userId, at: Date.now(), kind: 'refund', amount: -r.amount, refundId, orderId: r.orderId });
+        Object.assign(r, { status: 'balance', doneAt: clockNow() });
+        d.ledger.push({ id: uid('l'), userId: r.userId, at: clockNow(), kind: 'refund', amount: -r.amount, refundId, orderId: r.orderId });
         updateDue(d, r.userId);
       } else r.status = 'card_pending';
     });
@@ -125,7 +242,7 @@ export const shopRepo = {
     update((d) => {
       const r = d.refunds.find((x) => x.id === refundId);
       if (!r || r.status !== 'requested') return;
-      Object.assign(r, { status: 'choose', reason: r.reason === 'return' ? 'return' : 'admin', note: reason, approvedBy: adminId, createdAt: Date.now() });
+      Object.assign(r, { status: 'choose', reason: r.reason === 'return' ? 'return' : 'admin', note: reason, approvedBy: adminId, createdAt: clockNow() });
       const o = d.orders.find((x) => x.id === r.orderId);
       if (o) o.fee = 0;
       notify(d, r.userId, { en: 'Your refund was approved. Choose where it goes.', ar: 'تمت الموافقة على الاسترداد. اختر وجهته.' }, { screen: 'refund', params: { refundId } });
@@ -145,13 +262,13 @@ export const shopRepo = {
     update((d) => {
       const r = d.refunds.find((x) => x.id === refundId);
       if (!r || r.status !== 'card_pending') return;
-      Object.assign(r, { status: 'card_done', doneAt: Date.now() });
+      Object.assign(r, { status: 'card_done', doneAt: clockNow() });
       logAdmin(d, adminId, 'card_refund_done', `${r.amount} SAR`);
     });
   },
   addReview(target: 'store' | 'user', targetId: string, byUserId: string, ref: string, stars: number, text: string) {
     update((d) => {
-      d.reviews.unshift({ id: uid('rv'), target, targetId, byUserId, ref, stars, text: textOf(text || ' '), at: Date.now() });
+      d.reviews.unshift({ id: uid('rv'), target, targetId, byUserId, ref, stars, text: textOf(text || ' '), at: clockNow() });
       const o = d.orders.find((x) => x.id === ref);
       if (o) o.reviewed = true;
     });
@@ -160,7 +277,7 @@ export const shopRepo = {
   replyReview(reviewId: string, text: string) {
     update((d) => {
       const r = d.reviews.find((x) => x.id === reviewId);
-      if (r) r.reply = { text, at: Date.now() };
+      if (r) r.reply = { text, at: clockNow() };
     });
   },
 
@@ -192,7 +309,7 @@ export const shopRepo = {
     update((d) => {
       const s = findStore(d, storeId);
       if (!s) return;
-      Object.assign(s, { status: 'pending', submittedAt: Date.now(), agreedAt: Date.now(), statusReason: undefined });
+      Object.assign(s, { status: 'pending', submittedAt: clockNow(), agreedAt: clockNow(), statusReason: undefined });
       notifyAdmins(d, { en: `New store to approve: ${s.name.en || s.name.ar}`, ar: `متجر جديد للموافقة: ${s.name.ar || s.name.en}` }, { screen: 'adminStores' });
     });
   },
@@ -201,7 +318,7 @@ export const shopRepo = {
       const s = findStore(d, storeId);
       if (!s) return;
       Object.assign(s, { status, statusReason: reason });
-      if (status === 'approved') s.approvedAt = Date.now();
+      if (status === 'approved') s.approvedAt = clockNow();
       const msg: Record<string, L10n> = {
         approved: { en: `${s.name.en} is approved and visible to customers.`, ar: `تمت الموافقة على ${s.name.ar} وأصبح ظاهرًا للعملاء.` },
         changes: { en: `Changes needed: ${reason ?? ''}`, ar: `تعديلات مطلوبة: ${reason ?? ''}` },
@@ -270,7 +387,7 @@ export const shopRepo = {
   },
   /** Bookings that would lose their barber (removed, or a new day off / holiday). */
   affectedBookings(storeId: string, staffId: string, change: { remove?: boolean; daysOff?: number[]; holidays?: string[] }) {
-    const today = dayKey(Date.now());
+    const today = dayKey(clockNow());
     return state.db.orders.filter((o) => {
       if (o.storeId !== storeId || !o.booking || o.booking.staffId !== staffId || o.booking.day < today || ['cancelled', 'completed', 'noshow'].includes(o.status)) return false;
       if (change.remove) return true;
@@ -288,7 +405,7 @@ export const shopRepo = {
     update((d) => {
       const x = d.orders.find((y) => y.id === orderId)!;
       x.booking = { ...x.booking!, staffId, day: nd, time: nt, anyStaff: false };
-      x.updatedAt = Date.now();
+      x.updatedAt = clockNow();
       if (x.kind === 'booking') notify(d, x.buyerId, { en: `Your booking moved: ${st.name}, ${nd} ${nt}.`, ar: `تم نقل حجزك: ${st.name}، ${nd} ${nt}.` }, { screen: 'orderDetail', params: { orderId } });
     });
     return true;
@@ -302,7 +419,7 @@ export const shopRepo = {
     update((d) => {
       d.orders.unshift({
         id, storeId, buyerId: s.ownerId, kind: 'block', lines: [], delivery: 'pickup', deliveryFee: 0, subtotal: 0, discount: 0, total: 0, feeRate: 0, fee: 0, extraFee: 0,
-        creditUsed: 0, charged: 0, status: 'accepted', payMethod: 'cash', booking: { day, time, minutes, staffId }, block: info, at: Date.now(), updatedAt: Date.now(),
+        creditUsed: 0, charged: 0, status: 'accepted', payMethod: 'cash', booking: { day, time, minutes, staffId }, block: info, at: clockNow(), updatedAt: clockNow(),
       });
     });
     return id;
@@ -340,7 +457,7 @@ export const shopRepo = {
     update((d) => {
       const u = d.users.find((x) => x.id === userId);
       if (!u) return;
-      u.suspended = reason ? { reason, at: Date.now() } : undefined;
+      u.suspended = reason ? { reason, at: clockNow() } : undefined;
       logAdmin(d, adminId, reason ? 'suspend_user' : 'unsuspend_user', `${u.name}${reason ? ' · ' + reason : ''}`);
     });
   },
@@ -357,7 +474,7 @@ export const shopRepo = {
   },
   adminAnnounce(adminId: string, area: AreaId | 'all', text: L10n) {
     update((d) => {
-      d.announcements.unshift({ id: uid('an'), area, text, at: Date.now() });
+      d.announcements.unshift({ id: uid('an'), area, text, at: clockNow() });
       d.users.filter((u) => !u.deleted && (area === 'all' || u.area === area)).forEach((u) => notify(d, u.id, text));
       logAdmin(d, adminId, 'announce', `${area}: ${text.en}`);
     });
@@ -370,11 +487,18 @@ export const shopRepo = {
     });
   },
 
-  /** Refund choices (card after 3 days), unanswered orders, buyer confirmations, booking and balance reminders. */
+  /**
+   * Runs every second: take money when free cancellation ends, cancel unanswered orders (hold released),
+   * remind the store after 2 and 5 minutes, retry failed releases, refund choices (card after 3 days),
+   * buyer confirmations, booking and balance reminders, and drop expired payment-page reservations.
+   */
   runChecks() {
-    const now = Date.now();
+    const now = clockNow();
     const st = state.db.settings;
-    const unanswered = (o: StoreOrder) => o.kind !== 'block' && o.status === 'new' && now - o.at > st.answerMinutes * MIN && !(o.booking && startMs(o.booking.day, o.booking.time) > now + 3600 * 1000);
+    const unanswered = (o: StoreOrder) => o.kind === 'order' && o.status === 'new' && now > (o.answerBy ?? o.at + st.answerMinutes * MIN);
+    const nudge = (o: StoreOrder) => o.kind === 'order' && o.status === 'new' && [2, 5].some((m) => now >= (o.answerBy ?? o.at + st.answerMinutes * MIN) - st.answerMinutes * MIN + m * MIN && !(o.nudged ?? []).includes(m));
+    const captureDue = (o: StoreOrder) => o.kind === 'booking' && o.pay?.state === 'held' && o.status === 'accepted' && (o.pay.captureAt ?? Infinity) <= now;
+    const releaseRetry = (o: StoreOrder) => !!o.pay?.releasePending && isHeld(o);
     const dueReminder = (o: StoreOrder) => o.kind === 'booking' && !!o.booking && !o.reminded && ['new', 'accepted'].includes(o.status) && startMs(o.booking.day, o.booking.time) - now <= 2 * 3600 * 1000 && startMs(o.booking.day, o.booking.time) > now;
     const db = state.db;
     const late = db.sales.some((s) => s.buyerStatus === 'pending' && now - s.at > st.confirmDays * DAY);
@@ -384,8 +508,10 @@ export const shopRepo = {
       return (days >= 3 && !sent.includes(3)) || (days >= 7 && !sent.includes(7));
     });
     const refundsLate = db.refunds.some((r) => r.status === 'choose' && now - r.createdAt > st.refundChoiceDays * DAY);
-    if (!late && !remind && !refundsLate && !db.orders.some(unanswered) && !db.orders.some(dueReminder)) return;
+    const oldLocks = (db.locks ?? []).some((l) => l.until <= now);
+    if (!late && !remind && !refundsLate && !oldLocks && !db.orders.some((o) => unanswered(o) || nudge(o) || captureDue(o) || releaseRetry(o) || dueReminder(o))) return;
     update((d) => {
+      d.locks = (d.locks ?? []).filter((l) => l.until > now);
       d.sales.forEach((s) => {
         if (s.buyerStatus === 'pending' && now - s.at > d.settings.confirmDays * DAY) s.buyerStatus = 'auto';
       });
@@ -405,9 +531,18 @@ export const shopRepo = {
       });
       d.orders.forEach((o) => {
         if (unanswered(o)) {
-          Object.assign(o, { status: 'cancelled', cancelledBy: 'system' });
-          createRefund(d, o, 'no_answer');
+          Object.assign(o, { status: 'cancelled', cancelledBy: 'system', fee: 0 });
+          const s = findStore(d, o.storeId);
+          if (isHeld(o)) releasePayment(d, o);
+          else createRefund(d, o, 'no_answer');
+          if (s) notify(d, s.ownerId, { en: 'An order was cancelled because nobody answered in time.', ar: 'أُلغي طلب لأنه لم يُرد عليه في الوقت المحدد.' }, { screen: 'storeOrder', params: { orderId: o.id } });
+        } else if (nudge(o)) {
+          const s = findStore(d, o.storeId);
+          for (const m of [2, 5]) if (now >= (o.answerBy ?? o.at) - d.settings.answerMinutes * MIN + m * MIN && !(o.nudged ?? []).includes(m)) (o.nudged = o.nudged ?? []).push(m);
+          if (s) notify(d, s.ownerId, { en: `Reminder: a new order is waiting. Accept or reject it.`, ar: 'تذكير: طلب جديد بانتظارك. اقبله أو ارفضه.' }, { screen: 'storeOrder', params: { orderId: o.id } });
         }
+        if (captureDue(o)) capturePayment(d, o);
+        if (releaseRetry(o)) releasePayment(d, o);
         if (dueReminder(o)) {
           o.reminded = true;
           const s = findStore(d, o.storeId);

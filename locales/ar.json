@@ -1,10 +1,7 @@
 {
   "ios": {
-    "CFBundleDisplayName": "سوق القرية",
     "NSCameraUsageDescription": "يستخدم سوق القرية الكاميرا لتصوير الأغراض التي تبيعها.",
     "NSPhotoLibraryUsageDescription": "يستخدم سوق القرية صورك لإضافة صور الأغراض التي تبيعها."
   },
-  "android": {
-    "app_name": "سوق القرية"
-  }
+  "android": {}
 }

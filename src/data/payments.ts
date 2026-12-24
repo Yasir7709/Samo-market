@@ -1,9 +1,117 @@
-/** Admin payment breakdowns: what the customer paid, what the store gets, what the app earns and keeps. Admin only. */
+/**
+ * Money for store orders and bookings — everything about payments lives in this one file, so a real payment
+ * company and a server can replace the simulated gateway later without changing the screens.
+ *
+ * Hold first, take later:
+ * - checkout HOLDS the amount on the card (nothing is taken yet);
+ * - bookings: the money is TAKEN when free cancellation ends (store's cancellation time, 2 hours by default);
+ *   booked later than that → taken at once (the customer is told before Pay);
+ * - orders: the money is TAKEN when the store accepts;
+ * - cancelled, rejected or unanswered before that → the hold is RELEASED by itself (no refund choice);
+ * - after the money is taken the normal refund rules apply (app balance or card);
+ * - an earlier unpaid sale fee and any app balance used are reserved in the hold and count only when taken.
+ * Store earnings and app fees count only after the money is taken.
+ */
+import { clockNow } from '../core/clock';
 import { round2 } from '../i18n';
-import { DAY } from './core';
-import type { DB, StoreOrder } from './types';
+import { DAY, findStore, notify, notifyAdmins, startMs, uid, updateDue } from './core';
+import type { DB, OrderPay, StoreOrder } from './types';
 
-export type PayStatus = 'paid' | 'refunded_balance' | 'refunded_card' | 'refund_pending' | 'refund_requested';
+// ---------- simulated payment company (demo) ----------
+/** Replace these three calls with the real payment company's API (through a server) later. */
+export const gateway = {
+  authorize: (_amount: number) => ({ ok: true, ref: `PAY-${clockNow().toString(36).toUpperCase()}-${Math.floor(Math.random() * 9000 + 1000)}` }),
+  capture: (d: DB, _ref: string) => {
+    if (d.settings.demoFailCapture) {
+      d.settings.demoFailCapture = false;
+      return false;
+    }
+    return true;
+  },
+  release: (d: DB, _ref: string) => {
+    if (d.settings.demoFailRelease) {
+      d.settings.demoFailRelease = false;
+      return false;
+    }
+    return true;
+  },
+};
+
+export const HOLD_MAX_DAYS = 10; // a mada hold lasts 14 days at most; bookings stay within 10 days of payment
+export const LOCK_MINUTES = 5;
+
+/** When the money for a booking is taken: when free cancellation ends. */
+export function captureTime(d: DB, o: Pick<StoreOrder, 'storeId' | 'booking'>) {
+  const s = findStore(d, o.storeId);
+  return o.booking ? startMs(o.booking.day, o.booking.time) - (s?.cancelHours ?? 2) * 3600 * 1000 : undefined;
+}
+
+/** Hold the money at checkout. Bookings whose free cancellation already ended are taken at once. */
+export function holdPayment(d: DB, o: StoreOrder) {
+  const auth = gateway.authorize(o.charged);
+  const captureAt = captureTime(d, o);
+  o.pay = { state: 'held', ref: auth.ref, heldAt: clockNow(), captureAt };
+  // Reserve an earlier unpaid sale fee and any app balance used (they count only when the money is taken).
+  if (o.extraFee > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: clockNow(), kind: 'payment', amount: -o.extraFee, orderId: o.id, payMethod: o.payMethod, note: o.extraFeeNote, held: true });
+  if (o.creditUsed > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: clockNow(), kind: 'credit_used', amount: o.creditUsed, orderId: o.id, held: true });
+  updateDue(d, o.buyerId);
+  if (captureAt !== undefined && captureAt <= clockNow()) {
+    o.pay.takenNow = true;
+    capturePayment(d, o);
+  }
+}
+
+/** Take the held money. If it fails, the customer and the store are told and a new payment is asked for. */
+export function capturePayment(d: DB, o: StoreOrder): boolean {
+  if (!o.pay || (o.pay.state !== 'held' && o.pay.state !== 'failed')) return false;
+  const s = findStore(d, o.storeId);
+  if (!gateway.capture(d, o.pay.ref)) {
+    Object.assign(o.pay, { state: 'failed', failedAt: clockNow() } as Partial<OrderPay>);
+    notify(d, o.buyerId, { en: `We could not take the payment for ${s?.name.en}. Please pay again to keep it.`, ar: `لم نتمكن من أخذ المبلغ لـ ${s?.name.ar}. يرجى الدفع مرة أخرى للاحتفاظ به.` }, { screen: 'orderDetail', params: { orderId: o.id } });
+    if (s) notify(d, s.ownerId, { en: 'A customer payment could not be taken. We asked them to pay again.', ar: 'لم نتمكن من أخذ دفعة عميل. طلبنا منه الدفع مرة أخرى.' }, { screen: 'storeOrder', params: { orderId: o.id } });
+    return false;
+  }
+  Object.assign(o.pay, { state: 'paid', capturedAt: clockNow() } as Partial<OrderPay>);
+  d.ledger.forEach((l) => {
+    if (l.orderId === o.id && l.held) l.held = false;
+  });
+  updateDue(d, o.buyerId);
+  return true;
+}
+
+/** Release the hold: nothing was taken. The reserved sale fee goes back to "you owe" and reserved balance comes back. */
+export function releasePayment(d: DB, o: StoreOrder): boolean {
+  if (!o.pay || (o.pay.state !== 'held' && o.pay.state !== 'failed')) return false;
+  o.fee = 0;
+  if (!gateway.release(d, o.pay.ref)) {
+    o.pay.releasePending = (o.pay.releasePending ?? 0) + 1;
+    notifyAdmins(d, { en: `A hold could not be released (${o.pay.ref}). The app will try again.`, ar: `تعذر إلغاء حجز مبلغ (${o.pay.ref}). سيحاول التطبيق مرة أخرى.` }, { screen: 'adminPayments' });
+    return false;
+  }
+  d.ledger = d.ledger.filter((l) => !(l.orderId === o.id && l.held));
+  Object.assign(o.pay, { state: 'released', releasedAt: clockNow(), releasePending: undefined } as Partial<OrderPay>);
+  updateDue(d, o.buyerId);
+  notify(d, o.buyerId, { en: 'Cancelled. We did not take your money. The hold was released, and your bank may take time to show it.', ar: 'تم الإلغاء. لم نأخذ أي مبلغ. أُلغي حجز المبلغ، وقد يستغرق ظهوره في بنكك بعض الوقت.' }, { screen: 'orderDetail', params: { orderId: o.id } });
+  return true;
+}
+
+/** Customer pays again after a failed capture (simulated: always works). */
+export function payAgain(d: DB, o: StoreOrder) {
+  if (!o.pay || o.pay.state !== 'failed') return;
+  o.pay.ref = gateway.authorize(o.charged).ref;
+  Object.assign(o.pay, { state: 'paid', capturedAt: clockNow(), failedAt: undefined } as Partial<OrderPay>);
+  d.ledger.forEach((l) => {
+    if (l.orderId === o.id && l.held) l.held = false;
+  });
+  updateDue(d, o.buyerId);
+}
+
+/** Money is taken for these (older orders without payment details count as paid). */
+export const isTaken = (o: StoreOrder) => !o.pay || o.pay.state === 'paid' || o.pay.state === 'refunded';
+export const isHeld = (o: StoreOrder) => !!o.pay && (o.pay.state === 'held' || o.pay.state === 'failed');
+
+// ---------- Admin payment breakdowns ----------
+export type PayStatus = 'held' | 'released' | 'failed' | 'paid' | 'refunded_balance' | 'refunded_card' | 'refund_pending' | 'refund_requested';
 
 export type PaymentRow = {
   orderId: string;
@@ -11,12 +119,12 @@ export type PaymentRow = {
   storeId: string;
   buyerId: string;
   kind: StoreOrder['kind'];
-  customerPaid: number; // charged to card / Apple Pay
+  customerPaid: number; // held or charged to card / Apple Pay
   creditUsed: number; // app balance used
   storeOrder: number; // the store's total
-  saleFee: number; // the customer's earlier unpaid 3% sale fee paid in this payment
+  saleFee: number; // the customer's earlier unpaid 3% sale fee (counts only when taken)
   saleId?: string;
-  storeFee: number; // 10% (0 if refunded)
+  storeFee: number; // 10% (0 unless the money was taken and not refunded)
   storeFeeRate: number;
   storeReceives: number;
   appEarns: number; // 10% fee + sale fee
@@ -24,6 +132,7 @@ export type PaymentRow = {
   appKeeps: number;
   status: PayStatus;
   refundAmount: number;
+  ref?: string;
 };
 
 export function paymentRows(d: DB): PaymentRow[] {
@@ -33,36 +142,42 @@ export function paymentRows(d: DB): PaymentRow[] {
     .map((o) => {
       const r = o.refundId ? d.refunds.find((x) => x.id === o.refundId) : undefined;
       const refunded = !!r && ['balance', 'card_pending', 'card_done', 'choose'].includes(r.status);
-      const status: PayStatus = !r || r.status === 'denied' ? 'paid'
-        : r.status === 'balance' ? 'refunded_balance'
-          : r.status === 'card_pending' || r.status === 'card_done' ? 'refunded_card'
-            : r.status === 'requested' ? 'refund_requested' : 'refund_pending';
-      const storeFee = refunded ? 0 : round2((o.total * o.feeRate) / 100);
-      const storeReceives = refunded ? 0 : round2(o.total - storeFee);
-      const appEarns = round2(storeFee + o.extraFee);
-      const cardCost = round2((o.charged * pct) / 100);
+      const ps = o.pay?.state;
+      const status: PayStatus = ps === 'held' ? 'held' : ps === 'released' ? 'released' : ps === 'failed' ? 'failed'
+        : !r || r.status === 'denied' ? 'paid'
+          : r.status === 'balance' ? 'refunded_balance'
+            : r.status === 'card_pending' || r.status === 'card_done' ? 'refunded_card'
+              : r.status === 'requested' ? 'refund_requested' : 'refund_pending';
+      const taken = isTaken(o);
+      const storeFee = refunded || !taken ? 0 : round2((o.total * o.feeRate) / 100);
+      const storeReceives = refunded || !taken ? 0 : round2(o.total - storeFee);
+      const saleFee = taken ? o.extraFee : 0;
+      const appEarns = round2(storeFee + saleFee);
+      const cardCost = taken ? round2((o.charged * pct) / 100) : 0;
       return {
         orderId: o.id, at: o.at, storeId: o.storeId, buyerId: o.buyerId, kind: o.kind, customerPaid: o.charged, creditUsed: o.creditUsed,
-        storeOrder: o.total, saleFee: o.extraFee, saleId: o.extraSaleId, storeFee, storeFeeRate: o.feeRate, storeReceives, appEarns, cardCost,
-        appKeeps: round2(appEarns - cardCost), status, refundAmount: refunded ? r!.amount : 0,
+        storeOrder: o.total, saleFee, saleId: o.extraSaleId, storeFee, storeFeeRate: o.feeRate, storeReceives, appEarns, cardCost,
+        appKeeps: round2(appEarns - cardCost), status, refundAmount: refunded ? r!.amount : 0, ref: o.pay?.ref,
       };
     })
     .sort((a, b) => b.at - a.at);
 }
 
-/** Totals for a period: 10% store fees and 3% sale fees kept separate. */
+/** Totals for a period: 10% store fees and 3% sale fees kept separate. Held or released money is not earned. */
 export function paymentTotals(d: DB, rows: PaymentRow[], since: number) {
   const inRange = rows.filter((r) => r.at >= since);
   const sum = (f: (r: PaymentRow) => number) => round2(inRange.reduce((a, r) => a + f(r), 0));
   const salesInRange = d.sales.filter((s) => s.at >= since);
+  const taken = (r: PaymentRow) => !['held', 'released', 'failed'].includes(r.status);
   return {
     count: inRange.length,
-    customerPaid: sum((r) => r.customerPaid),
-    storeOrders: sum((r) => r.storeOrder),
+    customerPaid: sum((r) => (taken(r) ? r.customerPaid : 0)),
+    held: sum((r) => (r.status === 'held' ? r.customerPaid : 0)),
+    storeOrders: sum((r) => (taken(r) ? r.storeOrder : 0)),
     storeFees: sum((r) => r.storeFee),
     storeReceives: sum((r) => r.storeReceives),
     saleFeesEarned: round2(salesInRange.reduce((a, s) => a + s.fee, 0)), // 3% fees from cash sales in the period
-    saleFeesCollected: sum((r) => r.saleFee), // earlier 3% fees paid inside store payments
+    saleFeesCollected: sum((r) => r.saleFee), // earlier 3% fees taken inside store payments
     refunds: sum((r) => r.refundAmount),
     cardCost: sum((r) => r.cardCost),
     appKeeps: sum((r) => r.appKeeps),
@@ -70,10 +185,10 @@ export function paymentTotals(d: DB, rows: PaymentRow[], since: number) {
 }
 
 export const periodStart = (p: 'today' | 'week' | 'month' | 'all') => {
-  const now = new Date();
+  const now = new Date(clockNow());
   if (p === 'today') return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (p === 'week') return Date.now() - 7 * DAY;
-  if (p === 'month') return Date.now() - 30 * DAY;
+  if (p === 'week') return clockNow() - 7 * DAY;
+  if (p === 'month') return clockNow() - 30 * DAY;
   return 0;
 };
 
@@ -81,8 +196,8 @@ export const periodStart = (p: 'today' | 'week' | 'month' | 'all') => {
 export function paymentsCsv(d: DB, rows: PaymentRow[]) {
   const name = (id: string) => d.users.find((u) => u.id === id)?.name ?? id;
   const store = (id: string) => d.stores.find((s) => s.id === id)?.name.en ?? id;
-  const head = ['date', 'order', 'store', 'customer', 'customer_paid', 'balance_used', 'store_order', 'unpaid_sale_fee', 'sale_id', 'store_fee_10', 'store_receives', 'app_earns', 'card_cost_est', 'app_keeps', 'status'];
-  const lines = rows.map((r) => [new Date(r.at).toISOString(), r.orderId, store(r.storeId), name(r.buyerId), r.customerPaid, r.creditUsed, r.storeOrder, r.saleFee, r.saleId ?? '', r.storeFee, r.storeReceives, r.appEarns, r.cardCost, r.appKeeps, r.status]
+  const head = ['date', 'order', 'reference', 'store', 'customer', 'customer_paid', 'balance_used', 'store_order', 'unpaid_sale_fee', 'sale_id', 'store_fee_10', 'store_receives', 'app_earns', 'card_cost_est', 'app_keeps', 'status'];
+  const lines = rows.map((r) => [new Date(r.at).toISOString(), r.orderId, r.ref ?? '', store(r.storeId), name(r.buyerId), r.customerPaid, r.creditUsed, r.storeOrder, r.saleFee, r.saleId ?? '', r.storeFee, r.storeReceives, r.appEarns, r.cardCost, r.appKeeps, r.status]
     .map((v) => (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v))).join(','));
   return [head.join(','), ...lines].join('\n');
 }

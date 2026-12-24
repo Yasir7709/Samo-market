@@ -2,6 +2,7 @@
  * Product options (sizes, choices, extras, things to remove), ready templates, prices and the cart.
  * The price of a line is saved when the order is placed, so old orders never change.
  */
+import { clockNow } from '../core/clock';
 import { useSyncExternalStore } from 'react';
 import { round2 } from '../i18n';
 import type { L10n, NoReturn, OptChoice, OptGroup, OptKind, OrderLine, Product, StoreType } from './types';
@@ -150,7 +151,7 @@ export function picksText(p: Product, picks: Picks): L10n | undefined {
 export const lineKey = (productId: string, picks: Picks, note?: string) => `${productId}|${JSON.stringify(Object.keys(picks).sort().map((k) => [k, [...(picks[k] ?? [])].sort()]))}|${(note ?? '').trim()}`;
 
 /** Is this product sold right now (daily hours)? */
-export function soldNow(p: Product, now = new Date()) {
+export function soldNow(p: Product, now = new Date(clockNow())) {
   if (!p.sellHours) return true;
   const m = now.getHours() * 60 + now.getMinutes();
   return p.sellHours.to > p.sellHours.from ? m >= p.sellHours.from && m < p.sellHours.to : m >= p.sellHours.from || m < p.sellHours.to;

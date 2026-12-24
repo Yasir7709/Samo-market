@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import * as ImagePicker from 'expo-image-picker';
 import React, { useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, View } from 'react-native';
@@ -33,7 +34,7 @@ async function keep(uri: string): Promise<string> {
     const FS = await import('expo-file-system/legacy');
     const dir = `${FS.documentDirectory}photos/`;
     await FS.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
-    const to = `${dir}${Date.now()}-${Math.floor(Math.random() * 1e6)}.jpg`;
+    const to = `${dir}${clockNow()}-${Math.floor(Math.random() * 1e6)}.jpg`;
     // Make photos smaller before saving so the app stays fast (max 1280 px wide, JPEG 70%).
     let src = uri;
     try {

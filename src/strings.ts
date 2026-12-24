@@ -390,16 +390,7 @@ export const S2 = {
 } satisfies Record<string, L10n>;
 
 /** Refund rules, written by hand. Used on the Help page, the receipt and the terms. */
-export const REFUND_RULES: L10n[] = [
-  { en: 'Used items are paid in cash directly to the seller. The app cannot refund cash sales.', ar: 'الأغراض المستعملة تُدفع نقدًا للبائع مباشرة. لا يستطيع التطبيق استرداد مبالغ البيع النقدي.' },
-  { en: 'Store orders and bookings: when a refund is due, you choose: your app balance (instant, use it in any store) or your card (up to 14 days). If you do not choose within 3 days, it goes back to your card.', ar: 'طلبات وحجوزات المتاجر: عند استحقاق الاسترداد تختار: رصيدك في التطبيق (فوري، استخدمه في أي متجر) أو بطاقتك (حتى 14 يومًا). إذا لم تختر خلال 3 أيام يعود المبلغ إلى بطاقتك.' },
-  { en: 'No cash refunds from the store or the app.', ar: 'لا يوجد استرداد نقدي من المتجر أو التطبيق.' },
-  { en: 'Full refund when: the store rejects, cancels or does not answer in time; the store does not provide the order or service; or you cancel before the store\'s cancellation time (usually 2 hours before a booking, or before an order is prepared).', ar: 'استرداد كامل عندما: يرفض المتجر أو يلغي أو لا يرد في الوقت المحدد؛ أو لا يقدم الطلب أو الخدمة؛ أو تلغي قبل وقت الإلغاء لدى المتجر (عادة قبل الحجز بساعتين، أو قبل تحضير الطلب).' },
-  { en: 'No refund for: no-shows, cancelling a booking too late, food already being prepared, or a completed service. You can still press "Report a problem", and Village Marketplace can approve a refund.', ar: 'لا استرداد عند: عدم الحضور، أو إلغاء الحجز متأخرًا، أو طعام بدأ تحضيره، أو خدمة مكتملة. يمكنك الضغط على "الإبلاغ عن مشكلة" ويمكن لسوق القرية الموافقة على الاسترداد.' },
-  { en: 'Unused products from shops can be returned within 7 days, except food, custom-made items and other items the shop marks as not returnable.', ar: 'يمكن إرجاع المنتجات غير المستخدمة من المتاجر خلال 7 أيام، عدا الطعام والمصنوع حسب الطلب وما يحدده المتجر كغير قابل للإرجاع.' },
-  { en: 'An earlier unpaid app fee paid in the same payment is not refunded, because it belongs to an earlier sale.', ar: 'رسوم التطبيق السابقة غير المدفوعة والمدفوعة مع نفس الدفعة لا تُسترد لأنها تخص بيعًا سابقًا.' },
-  { en: 'App balance does not expire, cannot be sent to other users and cannot be topped up.', ar: 'رصيد التطبيق لا تنتهي صلاحيته، ولا يمكن تحويله لمستخدم آخر ولا شحنه.' },
-];
+export { REFUND_RULES_V2 as REFUND_RULES } from './strings4';
 export const TERMS: L10n[] = [
   { en: 'Village Marketplace connects people who buy and sell used items, and local stores. You must be honest in your posts and messages.', ar: 'يربط سوق القرية بين من يشترون ويبيعون الأغراض المستعملة وبين المتاجر المحلية. يجب أن تكون صادقًا في إعلاناتك ورسائلك.' },
   { en: 'You pay nothing until your item sells. Then you pay 3% of the sale price.', ar: 'لا تدفع شيئًا حتى يُباع غرضك. بعدها تدفع 3% من سعر البيع.' },

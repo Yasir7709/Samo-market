@@ -1,4 +1,5 @@
 /** Store side: Products page as clean cards (photo, name, price or "From SAR 8", category, Available switch, Edit, "..." menu). */
+import { clockNow } from '../core/clock';
 import React, { useState } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -27,7 +28,7 @@ export function StoreProducts(_: ScreenProps) {
   const [addOpen, setAddOpen] = useState(false);
   const [menu, setMenu] = useState<Product | null>(null);
   if (!s) return null;
-  const today = dayKey(Date.now());
+  const today = dayKey(clockNow());
   const catOf = (p: Product) => p.category?.trim() || (p.kind === 'service' ? L.t('services') : L.t('noCategory'));
   const cats = [...new Set(s.products.map(catOf))];
   const ql = q.trim().toLowerCase();

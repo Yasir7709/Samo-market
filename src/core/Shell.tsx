@@ -1,3 +1,4 @@
+import { clockNow } from './clock';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -164,7 +165,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   // Alerts: below the header, 3 seconds (Undo 5), never the same twice.
   const shown = useRef<Map<string, number>>(new Map());
   const toast = useCallback((text: string, opts?: ToastOpts) => {
-    const now = Date.now();
+    const now = clockNow();
     const last = shown.current.get(text);
     if (last && now - last < 10000) return;
     shown.current.set(text, now);
@@ -177,7 +178,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   }, [toasts[0]?.id]);
   useEffect(() => {
     if (!session?.userId) return;
-    const fresh = db.notices.filter((n) => n.userId === session.userId && !session.seen.includes(n.id) && Date.now() - n.at < 15 * 60 * 1000);
+    const fresh = db.notices.filter((n) => n.userId === session.userId && !session.seen.includes(n.id) && clockNow() - n.at < 15 * 60 * 1000);
     if (!fresh.length) return;
     const L = makeL(session.lang);
     fresh.forEach((n) => toast(L.tr(n.text), { link: n.link }));

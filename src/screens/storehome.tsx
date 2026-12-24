@@ -6,6 +6,7 @@
  * 4. today's list by barber with a filter; tap to open, move or cancel; Paid / Phone booking / Completed tags
  * 5. a small money card (Today, This week, Coming from paid bookings) → Sales; hidden behind the owner PIN on tablets
  */
+import { clockNow } from '../core/clock';
 import React, { useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -62,7 +63,7 @@ export function StoreToday(_: ScreenProps) {
   const [busy, setBusy] = useState(false);
   const [soldOut, setSoldOut] = useState(false);
   if (!s) return <Screen header={<Header title={L.t('tToday')} />}><Empty text={L.t('noneHere')} icon="store" /></Screen>;
-  const today = dayKey(Date.now());
+  const today = dayKey(clockNow());
   const books = s.sells !== 'products';
   const food = s.sells !== 'bookings';
   const mine = db.orders.filter((o) => o.storeId === s.id);
@@ -70,14 +71,14 @@ export function StoreToday(_: ScreenProps) {
     .filter((o) => o.booking?.day === today && o.status !== 'cancelled' && (filter === 'all' || o.booking.staffId === filter))
     .sort((a, b) => a.booking!.time.localeCompare(b.booking!.time));
   const next = mine
-    .filter((o) => o.booking?.day === today && ['new', 'accepted'].includes(o.status) && startMs(o.booking.day, o.booking.time) + o.booking.minutes * 60000 > Date.now())
+    .filter((o) => o.booking?.day === today && ['new', 'accepted'].includes(o.status) && startMs(o.booking.day, o.booking.time) + o.booking.minutes * 60000 > clockNow())
     .sort((a, b) => a.booking!.time.localeCompare(b.booking!.time))[0];
   const fresh = mine.filter((o) => o.status === 'new' && o.kind === 'order');
   const foodToday = mine.filter((o) => o.kind === 'order' && ['accepted', 'ready'].includes(o.status));
   const day = storeStats(db, s.id, 1);
   const week = storeStats(db, s.id, 7);
-  const coming = mine.filter((o) => o.kind === 'booking' && !o.refundId && ['new', 'accepted'].includes(o.status) && o.booking && startMs(o.booking.day, o.booking.time) > Date.now()).reduce((a, o) => a + o.total - o.fee, 0);
-  const locked = !!app.session.tablet && (app.session.pinUntil ?? 0) < Date.now();
+  const coming = mine.filter((o) => o.kind === 'booking' && !o.refundId && ['new', 'accepted'].includes(o.status) && o.booking && startMs(o.booking.day, o.booking.time) > clockNow()).reduce((a, o) => a + o.total - o.fee, 0);
+  const locked = !!app.session.tablet && (app.session.pinUntil ?? 0) < clockNow();
   const team = s.staff.filter((x) => !x.removed);
   const call = (o: StoreOrder) => {
     const phone = o.kind === 'block' ? o.block?.phone : repo.user(o.buyerId)?.phone;
@@ -192,7 +193,7 @@ export function StoreToday(_: ScreenProps) {
               <Money k={L.t('moneyToday')} v={L.m(day.receive)} />
               <Money k={L.t('moneyWeek')} v={L.m(week.receive)} />
             </View>
-            {books ? <View style={{ marginTop: 8 }}><Money k={L.t('comingPaid')} v={L.m(Math.round(coming * 100) / 100)} /></View> : null}
+            {books ? <View style={{ marginTop: 8 }}><Money k={L.t('comingBookings')} v={L.m(Math.round(coming * 100) / 100)} /></View> : null}
             <T size={12} color={C.primary} w="s" style={{ marginTop: 6 }}>{L.t('tapForSales')}</T>
           </>
         )}

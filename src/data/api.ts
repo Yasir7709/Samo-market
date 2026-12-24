@@ -1,4 +1,5 @@
 /** The one data layer the screens use: actions (repo) plus numbers that must match everywhere. */
+import { clockNow } from '../core/clock';
 import { useSyncExternalStore } from 'react';
 import { round2 } from '../i18n';
 import { balanceOf, DAY, dueInfo, state, subscribe, toMin } from './core';
@@ -15,12 +16,13 @@ export function useDB(): DB {
 /** Sales that count: completed or no-show, not refunded, not phone bookings. */
 export function counted(o: StoreOrder, d: DB = state.db) {
   if (o.kind === 'block' || !(o.status === 'completed' || o.status === 'noshow')) return false;
+  if (o.pay && o.pay.state !== 'paid' && o.pay.state !== 'refunded') return false; // only money that was taken counts
   if (!o.refundId) return true;
   const r = d.refunds.find((x) => x.id === o.refundId);
   return !r || r.status === 'requested' || r.status === 'denied';
 }
 export function storeStats(d: DB, storeId: string, days: number) {
-  const since = Date.now() - days * DAY;
+  const since = clockNow() - days * DAY;
   const done = d.orders.filter((o) => o.storeId === storeId && counted(o, d) && o.updatedAt >= since);
   const sales = round2(done.reduce((a, o) => a + o.total, 0));
   const fees = round2(done.reduce((a, o) => a + o.fee, 0));
@@ -47,7 +49,7 @@ export const storeWeek = (d: DB, storeId: string) => storeStats(d, storeId, 7);
 export function feeTotals(d: DB) {
   const done = d.orders.filter((o) => counted(o, d));
   const itemFees = round2(d.sales.reduce((a, s) => a + s.fee, 0));
-  const paid = round2(-d.ledger.filter((l) => l.kind === 'payment').reduce((a, l) => a + l.amount, 0));
+  const paid = round2(-d.ledger.filter((l) => l.kind === 'payment' && !l.held).reduce((a, l) => a + l.amount, 0));
   const people = [...new Set(d.ledger.map((l) => l.userId))];
   const balances = people.map((u) => balanceOf(d, u));
   const storeFees = round2(done.reduce((a, o) => a + o.fee, 0));

@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -27,10 +28,10 @@ export function PinGate({ children }: { children: React.ReactNode }) {
   const L = useL();
   const s = useMyStore();
   const [pin, setPin] = useState('');
-  if (!app.session.tablet || (app.session.pinUntil ?? 0) > Date.now()) return <>{children}</>;
+  if (!app.session.tablet || (app.session.pinUntil ?? 0) > clockNow()) return <>{children}</>;
   return (
     <Screen header={<Header title={L.t('ownerPin')} />} footer={<Btn title={L.t('continue')} disabled={pin.length !== 4} onPress={() => {
-      if (pin === s?.ownerPin) app.setSession({ pinUntil: Date.now() + 10 * 60 * 1000 });
+      if (pin === s?.ownerPin) app.setSession({ pinUntil: clockNow() + 10 * 60 * 1000 });
       else { app.toast(L.t('wrongPin')); setPin(''); }
     }} />}>
       <T size={20} w="b">{L.t('enterPin')}</T>
@@ -49,7 +50,7 @@ export function OrderCard({ o, onOpen, selected }: { o: StoreOrder; onOpen: () =
       <View style={{ flex: 1 }}>
         <T size={16} w="s">{orderTitle(o, L)}</T>
         <T size={14} color={C.sub}>{orderLine(o, L)}</T>
-        <StatusPill s={o.status} />
+        <StatusPill s={o.status} booking={o.kind === 'booking'} />
       </View>
       {action && o.kind !== 'block' ? <Btn small title={action.t} onPress={() => repo.setOrderStatus(o.id, action.s)} style={{ minWidth: 100, height: 48 }} /> : null}
     </Pressable>
@@ -105,9 +106,9 @@ export function StoreCalendar(_: ScreenProps) {
   const db = useDB();
   const s = useMyStore();
   const [view, setView] = useState<'day' | 'week'>('day');
-  const [day, setDay] = useState(dayKey(Date.now()));
+  const [day, setDay] = useState(dayKey(clockNow()));
   const [blockOpen, setBlockOpen] = useState<null | { staffId?: string; time?: string }>(null);
-  const days = useMemo(() => Array.from({ length: 14 }).map((_, i) => dayKey(Date.now() + i * 86400000)), []);
+  const days = useMemo(() => Array.from({ length: 14 }).map((_, i) => dayKey(clockNow() + i * 86400000)), []);
   if (!s) return null;
   const team = s.staff.filter((x) => !x.removed);
   const hours = storeDay(s, day);

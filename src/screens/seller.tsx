@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -144,7 +145,7 @@ export function MyPosts(_: ScreenProps) {
       {shown.length ? shown.map((it) => (
         <ItemRow key={it.id} pic={it.photos[0]} title={titleOf(it.title, L.lang)} onPress={() => app.push('myPost', { itemId: it.id })}
           line={<T size={15} w="b" color={C.primary}>{L.m(it.price)}</T>}
-          line2={it.status === 'hold' && it.hold ? `${L.t('heldBy', { b: repo.user(it.hold.buyerId)?.name ?? '' })} · ${countdown(it.hold.until - Date.now())}` : areaName(it.area, L.lang)}
+          line2={it.status === 'hold' && it.hold ? `${L.t('heldBy', { b: repo.user(it.hold.buyerId)?.name ?? '' })} · ${countdown(it.hold.until - clockNow())}` : areaName(it.area, L.lang)}
           right={it.status === 'removed' || it.status === 'sold' ? <Btn small v="outline" title={L.t('repost')} onPress={() => { const id = repo.repost(it.id); if (id) app.toast(L.t('reposted')); else app.toast(L.t('blockedTitle')); }} /> : null} />
       )) : <Empty text={L.t('noPosts')} />}
     </Screen>
@@ -180,7 +181,7 @@ export function MyPost({ params }: ScreenProps) {
       <T size={18}>{title}</T>
       <T size={14} color={C.sub}>{areaName(it.area, L.lang)} · {statusLabel(it, L) ?? L.t('active')}</T>
       {it.status === 'hold' && it.hold ? (
-        <Notice style={{ marginTop: 16 }} title={L.t('heldBy', { b: repo.user(it.hold.buyerId)?.name ?? '' })} text={`${L.t('timeLeft')} ${countdown(it.hold.until - Date.now())} · ${L.t('payCashNote')}`}>
+        <Notice style={{ marginTop: 16 }} title={L.t('heldBy', { b: repo.user(it.hold.buyerId)?.name ?? '' })} text={`${L.t('timeLeft')} ${countdown(it.hold.until - clockNow())} · ${L.t('payCashNote')}`}>
           <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 10, marginTop: 10, alignItems: 'center' }}>
             <LinkBtn title={L.t('cancelHold')} color={C.brown} onPress={() => { repo.cancelHold(it.id, it.sellerId); app.toast(L.t('holdCancelled')); }} />
             {app.session.demo ? <Btn small v="soft" title={`${L.t('endHoldNow')} (${L.t('demoOnly')})`} onPress={() => repo.endHoldNow(it.id)} /> : null}
@@ -356,7 +357,7 @@ export function EditSalePriceSheet({ sale, visible, onClose }: { sale: Sale; vis
   const app = useApp();
   const L = useL();
   const [value, setValue] = useState(String(sale.price));
-  const daysLeft = Math.max(0, Math.ceil((sale.at + repo.get().settings.editDays * 86400000 - Date.now()) / 86400000));
+  const daysLeft = Math.max(0, Math.ceil((sale.at + repo.get().settings.editDays * 86400000 - clockNow()) / 86400000));
   const p = parsePrice(value);
   return (
     <Sheet visible={visible} onClose={onClose}>

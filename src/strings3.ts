@@ -30,7 +30,7 @@ export const S3 = {
   evening: { en: 'Evening', ar: 'المساء' },
   nextAvailable: { en: 'Next available: {t}', ar: 'أقرب وقت متاح: {t}' },
   nextFreeShort: { en: 'Next: {t}', ar: 'التالي: {t}' },
-  noFreeSoon: { en: 'No free time in the next 2 weeks', ar: 'لا يوجد وقت متاح خلال أسبوعين' },
+  noFreeSoon: { en: 'No free time in the next 10 days', ar: 'لا يوجد وقت متاح خلال 10 أيام' },
   dayOff: { en: 'Off', ar: 'إجازة' },
   dayFull: { en: 'Full', ar: 'ممتلئ' },
   bookedA11y: { en: 'Not available', ar: 'غير متاح' },
@@ -184,12 +184,4 @@ export const USER_TERMS: L10n[] = [
   { en: 'We can remove posts and suspend accounts that break these rules.', ar: 'يمكننا حذف الإعلانات وإيقاف الحسابات المخالفة لهذه القواعد.' },
 ];
 
-/** Store terms (only in "Add my store" and the store's Settings). Written by hand in both languages. */
-export const STORE_TERMS: L10n[] = [
-  { en: 'Fee: Village Marketplace keeps 10% of each order or booking paid in the app. Phone bookings you add yourself have no fee.', ar: 'الرسوم: يحتفظ سوق القرية بـ 10% من كل طلب أو حجز مدفوع في التطبيق. الحجوزات الهاتفية التي تضيفها بنفسك بلا رسوم.' },
-  { en: 'Payouts: what you receive (order total minus 10%) is sent to your bank account every week. Refunded orders are not paid out.', ar: 'التحويلات: ما تستلمه (قيمة الطلب ناقص 10%) يُحوَّل إلى حسابك البنكي كل أسبوع. الطلبات المستردة لا تُحوَّل.' },
-  { en: 'Your duties: answer new orders in time, keep prices, hours and stock correct, and provide what the customer paid for.', ar: 'واجباتك: الرد على الطلبات الجديدة في الوقت المحدد، وإبقاء الأسعار والساعات والمخزون صحيحة، وتقديم ما دفع العميل ثمنه.' },
-  { en: 'Licences: keep a valid commercial registration, freelance document or home business licence. A store with an expired licence is paused.', ar: 'التراخيص: احتفظ بسجل تجاري أو وثيقة عمل حر أو ترخيص عمل منزلي ساري. يُوقف المتجر إذا انتهى ترخيصه.' },
-  { en: 'Refund duties: the customer gets a full refund when you reject, cancel, do not answer in time or do not provide the order. Unused shop products can be returned within 7 days, unless you marked them not returnable for a listed reason.', ar: 'واجبات الاسترداد: يسترد العميل المبلغ كاملًا عند رفضك أو إلغائك أو عدم ردك في الوقت أو عدم تقديم الطلب. يمكن إرجاع منتجات المتاجر غير المستخدمة خلال 7 أيام، إلا ما حددته غير قابل للإرجاع لسبب من القائمة.' },
-  { en: 'We can pause or remove a store that breaks these terms.', ar: 'يمكننا إيقاف أو حذف المتجر المخالف لهذه الشروط.' },
-];
+export { STORE_TERMS_V2 as STORE_TERMS } from './strings4';

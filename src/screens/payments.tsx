@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import React, { useMemo, useState } from 'react';
 import { Platform, Pressable, Share, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -12,12 +13,12 @@ import { orderTitle } from './orders';
 import type { ScreenProps } from './registry';
 
 export function payStatusText(s: PayStatus, L: ReturnType<typeof useL>) {
-  return { paid: L.t('psPaid'), refunded_balance: L.t('psRefBalance'), refunded_card: L.t('psRefCard'), refund_pending: L.t('psRefPending'), refund_requested: L.t('psRefRequested') }[s];
+  return { held: L.t('psHeld'), released: L.t('psReleased'), failed: L.t('psFailed'), paid: L.t('psPaid'), refunded_balance: L.t('psRefBalance'), refunded_card: L.t('psRefCard'), refund_pending: L.t('psRefPending'), refund_requested: L.t('psRefRequested') }[s];
 }
-const tone = (s: PayStatus) => (s === 'paid' ? 'olive' : s === 'refund_requested' || s === 'refund_pending' ? 'notice' : 'brown') as 'olive' | 'notice' | 'brown';
+const tone = (s: PayStatus) => (s === 'paid' ? 'olive' : s === 'held' || s === 'refund_requested' || s === 'refund_pending' ? 'notice' : s === 'released' ? 'gray' : 'brown') as 'olive' | 'notice' | 'brown' | 'gray';
 
 async function exportCsv(csv: string) {
-  const name = `village-payments-${dayKey(Date.now())}.csv`;
+  const name = `village-payments-${dayKey(clockNow())}.csv`;
   if (Platform.OS === 'web' && typeof document !== 'undefined') {
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     const a = document.createElement('a');
@@ -59,6 +60,7 @@ export function AdminPayments(_: ScreenProps) {
       <Gap h={12} />
       <MoneyCard label={`${L.t('appKeeps')} · ${L.t('paymentsN', { n: totals.count })}`} amount={L.m(totals.appKeeps)} rows={[
         { k: L.t('customerPaid'), v: L.m(totals.customerPaid) },
+        { k: L.t('heldTotal'), v: L.m(totals.held) },
         { k: L.t('storeFees10'), v: L.m(totals.storeFees) },
         { k: L.t('saleFees3'), v: L.m(totals.saleFeesEarned) },
         { k: L.t('saleFeesCollected'), v: L.m(totals.saleFeesCollected) },
@@ -77,8 +79,8 @@ export function AdminPayments(_: ScreenProps) {
         {customers.map((u) => <Chip key={u} title={repo.user(u)?.name ?? u} selected={user === u} onPress={() => setUser(u)} />)}
       </ChipRow>
       <View style={{ flexDirection: L.row, gap: 10, marginTop: 8 }}>
-        <Field style={{ flex: 1 }} label={L.t('fromDate')} value={from} onChangeText={setFrom} dir="ltr" placeholder={dayKey(Date.now() - 7 * 86400000)} />
-        <Field style={{ flex: 1 }} label={L.t('toDate')} value={to} onChangeText={setTo} dir="ltr" placeholder={dayKey(Date.now())} />
+        <Field style={{ flex: 1 }} label={L.t('fromDate')} value={from} onChangeText={setFrom} dir="ltr" placeholder={dayKey(clockNow() - 7 * 86400000)} />
+        <Field style={{ flex: 1 }} label={L.t('toDate')} value={to} onChangeText={setTo} dir="ltr" placeholder={dayKey(clockNow())} />
       </View>
       <T size={13} color={C.sub} style={{ marginTop: 10 }}>{L.t('paymentsN', { n: list.length })}</T>
       {list.length ? list.map((r) => <PaymentItem key={r.orderId} r={r} />) : <Empty text={L.t('noneHere')} />}
@@ -120,12 +122,13 @@ export function AdminPayment({ params }: ScreenProps) {
     <Screen header={<Header title={L.t('paymentDetail')} sub={`${L.tr(s?.name)} · ${repo.user(r.buyerId)?.name ?? ''}`} />}>
       <T size={14} color={C.sub}>{`${orderTitle(o, L)} · ${dateLabel(r.at, L.lang)} ${timeLabel(clockOf(r.at), L.lang)}`}</T>
       <Pill text={payStatusText(r.status, L)} tone={tone(r.status)} />
+      {r.ref ? <T size={12} color={C.sub} ltr>{L.t('payRef', { r: r.ref })}</T> : null}
       <Card style={{ marginTop: 14 }}>
         <KV k={L.t('customerPaid')} v={L.m(r.customerPaid)} bold size={18} />
         {r.creditUsed ? <KV k={L.t('balanceUsedLbl')} v={L.m(r.creditUsed)} sub /> : null}
         <Divider style={{ marginVertical: 8 }} />
         <KV k={L.t('storeOrderLbl')} v={L.m(r.storeOrder)} />
-        <KV k={L.t('unpaidSaleFee')} v={L.m(r.saleFee)} />
+        <KV k={L.t('unpaidSaleFee')} v={L.m(o.extraFee)} />
         {sale ? (
           <Pressable onPress={() => app.push('sold', { saleId: sale.id })} hitSlop={6}>
             <T size={13} w="s" color={C.primary}>{`${L.t('openSale')}: ${saleItem?.title[L.lang] ?? saleItem?.title.en ?? saleItem?.title.ar ?? ''} · ${L.m(sale.price)} → ${L.m(sale.fee)}`}</T>

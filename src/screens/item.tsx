@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import React, { useEffect, useState } from 'react';
 import { trActions } from '../core/translate';
 import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from 'react-native';
@@ -36,7 +37,7 @@ export function ItemSummary({ it, sub }: { it: Item; sub?: string }) {
 }
 
 function holdUntilText(until: number, L: ReturnType<typeof useL>) {
-  const today = dayKey(until) === dayKey(Date.now());
+  const today = dayKey(until) === dayKey(clockNow());
   return L.t('heldUntil', { t: timeLabel(clockOf(until), L.lang) }) + (today ? ` ${L.t('today')}` : ` ${dateLabel(until, L.lang)}`);
 }
 
@@ -120,8 +121,8 @@ export function ItemPage({ params }: ScreenProps) {
             </T>
           </Notice>
         ) : null}
-        {heldForMe && it.hold ? <Notice style={{ marginTop: 16 }} title={L.t('heldForYou')} text={`${holdUntilText(it.hold.until, L)} · ${countdown(it.hold.until - Date.now())}`} /> : null}
-        {heldForOther && it.hold ? <Notice style={{ marginTop: 16 }} title={L.t('heldForOther')} text={`${L.t('heldOtherSub')} ${countdown(it.hold.until - Date.now())}`} /> : null}
+        {heldForMe && it.hold ? <Notice style={{ marginTop: 16 }} title={L.t('heldForYou')} text={`${holdUntilText(it.hold.until, L)} · ${countdown(it.hold.until - clockNow())}`} /> : null}
+        {heldForOther && it.hold ? <Notice style={{ marginTop: 16 }} title={L.t('heldForOther')} text={`${L.t('heldOtherSub')} ${countdown(it.hold.until - clockNow())}`} /> : null}
         {it.status === 'sold' ? <Notice style={{ marginTop: 16 }} title={L.t('itemSold')} /> : null}
         {it.status === 'removed' ? <Notice style={{ marginTop: 16 }} title={L.t('itemRemoved')} /> : null}
         <View style={{ marginTop: 18 }}>
@@ -217,7 +218,7 @@ export function HoldScreen({ params }: ScreenProps) {
                 {L.t('timeLeft')}
               </T>
               <T ltr size={18} w="b" color={C.primary}>
-                {countdown(it.hold.until - Date.now())}
+                {countdown(it.hold.until - clockNow())}
               </T>
             </View>
           </Notice>

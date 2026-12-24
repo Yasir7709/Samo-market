@@ -110,6 +110,7 @@ export interface LedgerEntry {
   refundId?: string;
   payMethod?: PayMethod;
   note?: L10n;
+  held?: boolean; // reserved inside a card hold: counts as paid / used only when the money is taken
 }
 
 /** Option groups: sizes (one, own price), choices (one, e.g. sauce), extras (many, + price), remove (many, no price). */
@@ -247,6 +248,31 @@ export interface OrderLine {
   note?: string; // customer note, e.g. the text on a cake
 }
 
+/** Money for one order: held on the card first, taken later (bookings: when free cancellation ends; orders: when the store accepts). */
+export type PayState = 'held' | 'paid' | 'released' | 'refunded' | 'failed';
+export interface OrderPay {
+  state: PayState;
+  ref: string; // payment reference (shown in "Money not back yet?")
+  heldAt: number;
+  captureAt?: number; // bookings: when the money is taken
+  capturedAt?: number;
+  releasedAt?: number;
+  failedAt?: number;
+  releasePending?: number; // a release that failed and will be tried again (count)
+  takenNow?: boolean; // booked after free cancellation ended: taken at once
+}
+/** A booking time reserved for 5 minutes while the customer is on the payment page. */
+export interface SlotLock {
+  id: string;
+  storeId: string;
+  staffId: string;
+  day: string;
+  time: string;
+  minutes: number;
+  userId: string;
+  until: number;
+}
+
 export interface StoreOrder {
   id: string;
   storeId: string;
@@ -276,6 +302,10 @@ export interface StoreOrder {
   refundId?: string;
   reviewed?: boolean;
   reminded?: boolean; // 2-hour booking reminder sent
+  pay?: OrderPay;
+  answerBy?: number; // orders: cancelled with the hold released if the store has not answered by then
+  nudged?: number[]; // minutes after which the store was reminded (2, 5)
+  proposal?: { staffId: string; day: string; time: string; at: number }; // another time offered by the store
   at: number;
   updatedAt: number;
 }
@@ -352,11 +382,16 @@ export interface Settings {
   returnDays: number; // unused shop products can be returned
   categories: L10n[];
   cardCostPct?: number; // estimated card / Apple Pay processing cost, % of what the customer paid
+  bookDaysAhead?: number; // bookings up to this many days ahead (a mada hold lasts 14 days at most)
+  demoFailCapture?: boolean; // demo: the next "take the money" fails
+  demoFailRelease?: boolean; // demo: the next "release the hold" fails once
 }
 
 export interface DB {
   version: number;
-  patch?: number; // small data updates applied once (keeps saved stores, orders and balances)
+  patch?: number;
+  locks?: SlotLock[];
+  clockOffset?: number; // demo: Admin moved time forward by this many ms // small data updates applied once (keeps saved stores, orders and balances)
   users: User[];
   items: Item[];
   chats: Chat[];

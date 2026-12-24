@@ -15,7 +15,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { isArabic, repo } from '../data/repo';
 import type { L10n, Lang, Text } from '../data/types';
 import { normalizeDigits } from '../i18n';
@@ -38,33 +38,51 @@ if (Platform.OS !== 'web') {
 }
 
 // ---------- status and settings (remembered on this phone) ----------
-export type TrStatus = 'ready' | 'not_downloaded' | 'downloading' | 'unsupported';
-type TrState = { status: TrStatus; auto: boolean; cardHidden: boolean; epoch: number };
+/** "slow": the download has not finished after 3 minutes (the app keeps showing the original text meanwhile). */
+export type TrStatus = 'ready' | 'not_downloaded' | 'downloading' | 'slow' | 'unsupported';
+type TrState = { status: TrStatus; auto: boolean; cardHidden: boolean; epoch: number; requested: boolean };
 const SKEY = 'village-translate';
+const SLOW_MS = 3 * 60 * 1000;
 let st: TrState = {
   status: Platform.OS === 'web' ? 'ready' : native ? 'not_downloaded' : 'unsupported',
   auto: true,
   cardHidden: false,
   epoch: 0,
+  requested: false,
 };
 const subs = new Set<() => void>();
 function set(p: Partial<TrState>) {
   st = { ...st, ...p };
   subs.forEach((f) => f());
-  const { status, auto, cardHidden } = st;
-  AsyncStorage.setItem(SKEY, JSON.stringify({ status: status === 'downloading' ? 'not_downloaded' : status, auto, cardHidden })).catch(() => {});
+  const { status, auto, cardHidden, requested } = st;
+  AsyncStorage.setItem(SKEY, JSON.stringify({ status: status === 'downloading' || status === 'slow' ? 'not_downloaded' : status, auto, cardHidden, requested })).catch(() => {});
 }
 AsyncStorage.getItem(SKEY).then((raw) => {
   if (!raw) return;
   try {
     const s = JSON.parse(raw);
     const status: TrStatus = Platform.OS === 'web' ? 'ready' : !native ? 'unsupported' : s.status === 'ready' || s.status === 'unsupported' ? s.status : 'not_downloaded';
-    st = { ...st, status, auto: s.auto !== false, cardHidden: !!s.cardHidden, epoch: st.epoch + 1 };
+    st = { ...st, status, auto: s.auto !== false, cardHidden: !!s.cardHidden, requested: !!s.requested, epoch: st.epoch + 1 };
     subs.forEach((f) => f());
+    recheck();
   } catch {
     // keep defaults
   }
 }).catch(() => {});
+
+/** Each time the app opens (or comes back from Apple's Translate app): if a download was asked for, check again. */
+function recheck() {
+  if (st.requested && (st.status === 'not_downloaded' || st.status === 'slow')) trActions.download();
+}
+if (Platform.OS !== 'web') {
+  try {
+    AppState.addEventListener('change', (s) => {
+      if (s === 'active') recheck();
+    });
+  } catch {
+    // ignore
+  }
+}
 
 export function useTr() {
   return useSyncExternalStore((f) => {
@@ -72,6 +90,7 @@ export function useTr() {
     return () => subs.delete(f);
   }, () => st, () => st);
 }
+let slowTimer: ReturnType<typeof setTimeout> | null = null;
 export const trActions = {
   setAuto: (v: boolean) => set({ auto: v }),
   hideCard: () => set({ cardHidden: true }),
@@ -80,27 +99,50 @@ export const trActions = {
     failed.clear();
     set({ epoch: st.epoch + 1 });
   },
-  /** Opens the Apple download window (iPhone) or downloads the Google model (Android). Only after a tap. */
+  /** Opens the Apple download window (iPhone) or downloads the Google model (Android). Only after a tap. Never blocks a screen. */
   async download() {
-    if (!native || st.status === 'downloading') return;
-    set({ status: 'downloading' });
+    if (!native || st.status === 'downloading' || st.status === 'ready') return;
+    set({ status: 'downloading', requested: true });
+    if (slowTimer) clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => {
+      if (st.status === 'downloading') set({ status: 'slow' });
+    }, SLOW_MS);
     try {
-      const r = await runNative(['مرحبا'], 'ar', 'en');
+      const r = await runNative(['مرحبا'], 'ar', 'en', 10 * 60 * 1000);
+      if (slowTimer) clearTimeout(slowTimer);
       if (r) {
         failed.clear();
-        set({ status: 'ready', cardHidden: true, epoch: st.epoch + 1 });
-      } else set({ status: 'not_downloaded' });
+        set({ status: 'ready', cardHidden: true, epoch: st.epoch + 1 }); // translate everything by itself
+      } else set({ status: st.status === 'slow' ? 'slow' : 'not_downloaded' });
     } catch (e: any) {
+      if (slowTimer) clearTimeout(slowTimer);
       const msg = String(e?.message ?? e);
       set({ status: /only supported|iOS 1[78]|not supported|unsupported/i.test(msg) ? 'unsupported' : 'not_downloaded' });
     }
   },
+  /** "Try again" after a slow download. */
+  tryAgain() {
+    set({ status: 'not_downloaded' });
+    trActions.download();
+  },
 };
 
-// ---------- one job at a time ----------
+/**
+ * The translation engine. Today: on the device (Apple / Google). Later an online translation service can be
+ * plugged in here with setEngine() — the screens do not change.
+ */
+export function setEngine(fn: NativeFn | null, ready = true) {
+  native = fn;
+  set({ status: fn && ready ? 'ready' : st.status, epoch: st.epoch + 1 });
+}
+
+// ---------- one job at a time (a job that never answers is given up, so nothing waits forever) ----------
 let chain: Promise<unknown> = Promise.resolve();
-function runNative(input: string[], from: Lang, to: Lang): Promise<string[] | null> {
-  const job = chain.then(() => (native ? native(input, from, to) : null));
+function runNative(input: string[], from: Lang, to: Lang, timeoutMs = 30000): Promise<string[] | null> {
+  const job = chain.then(() => Promise.race([
+    native ? native(input, from, to) : Promise.resolve(null),
+    new Promise<null>((res) => setTimeout(() => res(null), timeoutMs)),
+  ]));
   chain = job.catch(() => null);
   return job;
 }

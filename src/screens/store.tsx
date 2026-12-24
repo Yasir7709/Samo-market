@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { clockNow } from '../core/clock';
+import React, { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
@@ -8,7 +9,7 @@ import type { OrderLine, PayMethod, Product } from '../data/types';
 import { clockOf, dayKey, dayKeyLabel, round2, timeLabel } from '../i18n';
 import { C, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
-import { Btn, Chip, Choice, Divider, Gap, Header, IconBtn, KV, Notice, Pic, Screen, Stepper, SwitchRow, T } from '../ui/kit';
+import { Btn, Chip, Choice, Divider, Gap, Header, IconBtn, KV, Notice, Pic, Screen, Stepper, SwitchRow, T, useInterval } from '../ui/kit';
 import { storeStatusLine } from './home';
 import { InfoLine, RefundBox, Stars, TText } from './bits';
 import type { ScreenProps } from './registry';
@@ -31,7 +32,7 @@ export function StorePage({ params }: ScreenProps) {
   const products = s.products.filter((p) => p.available).sort((a, b) => a.order - b.order);
   const items = products.filter((p) => p.kind === 'product');
   const services = products.filter((p) => p.kind === 'service');
-  const today = dayKey(Date.now());
+  const today = dayKey(clockNow());
   const orderLines = toOrderLines(s.products, lines);
   const total = round2(orderLines.reduce((a, l) => a + l.qty * l.price, 0));
   const count = lines.reduce((a, l) => a + l.qty, 0);
@@ -148,23 +149,62 @@ export function Checkout({ params }: ScreenProps) {
   const [how, setHow] = useState<'pickup' | 'delivery'>('pickup');
   const [method, setMethod] = useState<PayMethod>('apple');
   const [useCredit, setUseCredit] = useState(true);
+  // (the web preview can pass a booking as "service|barber|day|time")
+  const [b, setB] = useState(typeof params.booking === 'string' ? (([serviceId, staffId, day, time]) => ({ serviceId, staffId, day, time }))(params.booking.split('|')) : (params.booking as undefined | { serviceId: string; staffId: string; day: string; time: string }));
+  const [lock, setLock] = useState<{ lockId: string; staffId: string } | null>(null);
+  const [taken, setTaken] = useState(false);
+  const [, tick] = useState(0);
+  useInterval(() => tick((n) => n + 1), 1000);
+  // A booking time is kept for this customer for 5 minutes while they are on this page (only that barber).
+  useEffect(() => {
+    if (!b) return;
+    const l = repo.lockSlot(params.storeId, b.serviceId, b.day, b.time, b.staffId, me);
+    setLock(l);
+    setTaken(!l);
+    return () => {
+      if (l) repo.releaseLock(l.lockId);
+    };
+  }, [b?.day, b?.time, b?.staffId, b?.serviceId]);
   if (!s) return null;
-  const b = params.booking as undefined | { serviceId: string; staffId: string; day: string; time: string };
   const service = b ? s.products.find((p) => p.id === b.serviceId) : undefined;
   const lines: OrderLine[] = b && service ? [{ productId: service.id, name: service.name, qty: 1, price: unitPrice(service) }] : params.fromCart ? toOrderLines(s.products, cartLines) : params.lines ?? [];
   const q = quote(me, s.id, lines, b ? 'pickup' : how, useCredit);
   const until = b ? startMs(b.day, b.time) - s.cancelHours * 3600 * 1000 : null;
   const untilText = until ? `${dayKeyLabel(dayKey(until), L.lang)} ${timeLabel(clockOf(until), L.lang)}` : undefined;
-  const staffN = b ? (b.staffId === 'any' ? L.t('anyAvailable') : staffName(s.staff.find((x) => x.id === b.staffId), L.lang)) : undefined;
+  const takeNow = !!until && until <= clockNow();
+  const staffN = b ? staffName(s.staff.find((x) => x.id === (lock?.staffId ?? b.staffId)), L.lang) || L.t('anyAvailable') : undefined;
   const nextOpen = !isOpenNow(s) ? nextOpening(s) : null;
+  const lockLeft = lock ? Math.max(0, ((db.locks ?? []).find((x) => x.id === lock.lockId)?.until ?? 0) - clockNow()) : 0;
+  const nearest = b && taken ? repo.nearestFree(s.id, b.serviceId, 'any', b.day) : [];
+  const holdNote = q.charged <= 0 ? null : b ? (takeNow ? L.t('takeNowBooking', { p: L.m(q.charged) }) : L.t('holdNoteBooking', { p: L.m(q.charged), h: s.cancelHours, t: untilText ?? '' })) : L.t('holdNoteOrder', { p: L.m(q.charged) });
   const pay = async () => {
     if (!lines.length) return;
+    let lk = lock;
+    if (b) {
+      // Check again at the moment of payment: if the time was just taken, take no money.
+      if (!lk || !repo.lockAlive(lk.lockId)) {
+        lk = repo.lockSlot(s.id, b.serviceId, b.day, b.time, b.staffId, me);
+        setLock(lk);
+      }
+      if (!lk) {
+        setTaken(true);
+        return app.toast(L.t('justBooked'));
+      }
+    }
     if (q.charged > 0) {
       const ok = await app.pay({ amount: q.charged, method, label: L.tr(s.name) });
-      if (!ok) return; // nothing changes
+      if (!ok) {
+        // Payment failed: the time opens again for others.
+        if (lk) repo.releaseLock(lk.lockId);
+        setLock(null);
+        return;
+      }
     }
-    const id = b ? repo.placeBooking(s.id, me, b.serviceId, b.day, b.time, b.staffId, method, useCredit) : repo.placeOrder(s.id, me, lines, how, method, useCredit);
-    if (!id) return app.toast(b ? L.t('slotTaken') : L.t('storeClosedCant'));
+    const id = b ? repo.placeBooking(s.id, me, b.serviceId, b.day, b.time, lk!.staffId, method, useCredit, lk!.lockId) : repo.placeOrder(s.id, me, lines, how, method, useCredit);
+    if (!id) {
+      if (b) setTaken(true);
+      return app.toast(b ? L.t('justBooked') : L.t('storeClosedCant'));
+    }
     if (!b) cart.clear(s.id);
     app.toast(b ? L.t('bookingPlaced', { s: L.tr(s.name), d: dayKeyLabel(b.day, L.lang), t: timeLabel(b.time, L.lang) }) : L.t('orderPlaced', { s: L.tr(s.name) }));
     app.resetTo('orders', { name: 'orderDetail', params: { orderId: id } });
@@ -172,13 +212,24 @@ export function Checkout({ params }: ScreenProps) {
   return (
     <Screen header={<Header title={L.t('checkout')} sub={L.tr(s.name)} />} footer={
       <View style={{ gap: 8 }}>
-        <RefundBox until={untilText} />
+        {holdNote ? <View style={{ backgroundColor: takeNow ? '#F8EDE6' : C.notice, borderRadius: 10, padding: 10 }}><T size={13} lh={19} w="s" color={takeNow ? C.brown : C.ink}>{holdNote}</T></View> : null}
+        {!holdNote || !b ? <RefundBox until={untilText} /> : null}
         <Pressable onPress={() => app.push('terms')} hitSlop={6}>
           <T size={12} color={C.sub} center>{`${L.t('payTermsNote')} `}<T size={12} w="s" color={C.primary}>{L.t('termsAndRefunds')}</T></T>
         </Pressable>
-        <Btn title={L.t('payX', { p: L.m(q.charged) })} onPress={pay} disabled={!lines.length || (!b && q.total < s.minOrder)} />
+        <Btn title={L.t('payX', { p: L.m(q.charged) })} onPress={pay} disabled={!lines.length || (!b && q.total < s.minOrder) || (!!b && taken)} />
       </View>
     }>
+      {b && taken ? (
+        <View style={{ backgroundColor: '#F8EDE6', borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1.5, borderColor: C.brown }}>
+          <T size={17} w="b" color={C.brown}>{L.t('justBooked')}</T>
+          <T size={14} style={{ marginTop: 2 }}>{L.t('justBookedSub')}</T>
+          <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+            {nearest.map((x) => <Chip key={x.day + x.time} title={`${dayKeyLabel(x.day, L.lang)} ${timeLabel(x.time, L.lang)}`} onPress={() => setB({ ...b, day: x.day, time: x.time, staffId: 'any' })} />)}
+          </View>
+        </View>
+      ) : null}
+      {b && lock && !taken ? <T size={13} w="s" color={C.primary} style={{ marginBottom: 8 }}>{lockLeft > 0 ? `${L.t('lockNote', { m: 5 })} ${Math.floor(lockLeft / 60000)}:${String(Math.floor((lockLeft % 60000) / 1000)).padStart(2, '0')}` : L.t('lockEnded')}</T> : null}
       {b && service ? (
         <Notice title={`${L.tr(service.name)} · ${staffN}`} text={`${dayKeyLabel(b.day, L.lang)} ${Number(b.day.slice(8))}, ${timeLabel(b.time, L.lang)} · ${L.t('minShort', { n: service.minutes ?? 30 })}`} />
       ) : (

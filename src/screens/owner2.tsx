@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import React, { useState } from 'react';
 import { Pressable, Share, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -234,7 +235,7 @@ export function StoreSales(_: ScreenProps) {
         <T size={17} w="b" style={{ marginTop: 18 }}>{L.t('busiestHours')}</T>
         {st.busiest.length ? st.busiest.map((b) => <KV key={b.hour} k={timeLabel(`${b.hour}:00`, L.lang)} v={`${b.n}`} />) : <T color={C.sub}>—</T>}
         <T size={17} w="b" style={{ marginTop: 18 }}>{L.t('payoutHistory')}</T>
-        {[1, 2].map((w) => <KV key={w} k={`${dateLabel(Date.now() - w * 7 * 86400000, L.lang)} · ${s.bank.sample ? L.t('demoOnly') : s.bank.iban.slice(-4)}`} v={L.m(storeStats(db, s.id, 7 * (w + 1)).receive - storeStats(db, s.id, 7 * w).receive)} sub />)}
+        {[1, 2].map((w) => <KV key={w} k={`${dateLabel(clockNow() - w * 7 * 86400000, L.lang)} · ${s.bank.sample ? L.t('demoOnly') : s.bank.iban.slice(-4)}`} v={L.m(storeStats(db, s.id, 7 * (w + 1)).receive - storeStats(db, s.id, 7 * w).receive)} sub />)}
       </Screen>
     </PinGate>
   );
@@ -265,7 +266,7 @@ export function Offers(_: ScreenProps) {
       <Field style={{ marginTop: 8 }} value={title} onChangeText={setTitle} placeholder="10% off cakes" />
       <View style={{ flexDirection: L.row, gap: 10, marginTop: 8 }}>
         <Field style={{ flex: 1 }} label={L.t('percentOff')} value={pct} onChangeText={(t) => setPct(t.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" dir="ltr" />
-        <Field style={{ flex: 1 }} label={L.t('until')} value={until} onChangeText={setUntil} dir="ltr" placeholder={dayKey(Date.now() + 7 * 86400000)} />
+        <Field style={{ flex: 1 }} label={L.t('until')} value={until} onChangeText={setUntil} dir="ltr" placeholder={dayKey(clockNow() + 7 * 86400000)} />
       </View>
       <Btn style={{ marginTop: 12 }} title={L.t('save')} disabled={!title.trim() || !Number(pct)} onPress={() => { repo.upsertOffer(s.id, { id: repo.newId('of'), title: { en: title, ar: title }, percent: Number(pct), until: /^\d{4}-\d{2}-\d{2}$/.test(until) ? until : undefined, active: true }); setTitle(''); app.toast(L.t('savedChanges')); }} />
     </Screen>

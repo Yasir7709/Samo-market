@@ -20,6 +20,7 @@ import { Offers, StaffEdit, StaffList, StorePageEdit, StoreReviews, StoreSales, 
 import { Balance, MyPost, MyPosts, PostEdit, ReviewClaim, Sold, SoldPrice, WhoBought } from './seller';
 import { AdminPayment, AdminPayments } from './payments';
 import { Checkout, StorePage } from './store';
+import { HoldHelp } from './paybits';
 import { Wizard } from './wizard';
 
 export type ScreenProps = { params: Record<string, any>; route?: any };
@@ -28,7 +29,7 @@ export const SCREENS: Record<string, React.ComponentType<ScreenProps>> = {
   welcome: Welcome, otp: Otp, signup: Signup, terms: UserTerms, storeTerms: StoreTerms,
   home: Home, item: ItemPage, pay: HoldAsk, hold: HoldScreen, chats: Chats, chat: ChatThread,
   orders: Orders, orderDetail: OrderDetail, storeOrder: OrderDetail, confirmSale: ConfirmSale, refund: RefundChoice,
-  store: StorePage, book: Booking, checkout: Checkout, product: ProductPage,
+  store: StorePage, book: Booking, checkout: Checkout, product: ProductPage, holdHelp: HoldHelp,
   me: Me, editProfile: EditProfile, help: Help, notices: Notices, saved: Saved, purchases: Purchases, bookings: Bookings,
   myPosts: MyPosts, myPost: MyPost, postEdit: PostEdit, whoBought: WhoBought, soldPrice: SoldPrice, sold: Sold, reviewClaim: ReviewClaim, balance: Balance,
   storeToday: StoreToday, storeOrders: StoreOrders, storeCalendar: StoreCalendar, storeProducts: StoreProducts, storeMore: StoreMore, productEdit: ProductEdit,

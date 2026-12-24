@@ -3,6 +3,7 @@
  * things to remove, a note, quantity and "Add to order, SAR __" with a live total. Only the parts the store filled in.
  * A missing required choice scrolls to it with a clear message. Also used for the store's "Preview as customer".
  */
+import { clockNow } from '../core/clock';
 import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,7 +38,7 @@ export function ProductPage({ params }: ScreenProps) {
   const groups = (p.options ?? []).filter((g) => g.choices.some((c) => c.available));
   const unit = unitPriceOf(p, picks);
   const total = round2(unit * qty);
-  const soldOut = p.soldOutToday === dayKey(Date.now()) || p.stock === 0 || !soldNow(p);
+  const soldOut = p.soldOutToday === dayKey(clockNow()) || p.stock === 0 || !soldNow(p);
   const canAdd = preview || (storeAccepting(s) && s.ownerId !== app.session.userId && !soldOut && p.available);
   const toggle = (g: OptGroup, id: string) => {
     const cur = picks[g.id] ?? [];

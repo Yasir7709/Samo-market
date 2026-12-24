@@ -1,9 +1,10 @@
+import { clock, clockNow } from '../core/clock';
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { adminLists, balanceOf, feeTotals, repo, useDB } from '../data/repo';
 import type { AreaId, Store } from '../data/types';
-import { ago, AREAS, areaName, dateLabel, dayKey } from '../i18n';
+import { ago, AREAS, areaName, clockOf, dateLabel, dayKey, timeLabel } from '../i18n';
 import { C } from '../theme';
 import { Btn, Card, Chip, ChipRow, Empty, Field, Header, KV, MoneyCard, Pic, Screen, SectionTitle, Stepper, SwitchRow, T } from '../ui/kit';
 import { Pill } from './bits';
@@ -74,6 +75,20 @@ export function AdminHome(_: ScreenProps) {
         <SettingRow title={L.t('blockSetting')} sub={L.t('daysN', { n: st.blockDays })} value={st.blockDays} min={1} max={60} onChange={(n) => repo.adminSetSettings(me, { blockDays: n })} />
         <T size={15} w="s" style={{ marginTop: 10, marginBottom: 8 }}>{L.t('holdTime')}</T>
         <ChipRow pad={16}>{HOLD_OPTIONS.map((m) => <Chip key={m} title={holdLabel(m)} selected={st.holdMinutes === m} onPress={() => repo.adminSetSettings(me, { holdMinutes: m })} />)}</ChipRow>
+        <SettingRow title={L.t('answerMinutesLbl')} sub={L.t('minShort', { n: st.answerMinutes })} value={st.answerMinutes} min={2} max={60} onChange={(n) => repo.adminSetSettings(me, { answerMinutes: n })} />
+      </Card>
+      <SectionTitle title={L.t('demoTools')} />
+      <Card>
+        <T size={13} color={C.sub}>{L.t('demoToolsSub')}</T>
+        <T size={16} w="b" style={{ marginTop: 8 }}>{L.t('appTime', { t: `${dateLabel(clockNow(), L.lang)} ${timeLabel(clockOf(clockNow()), L.lang)}` })}</T>
+        <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+          {([['plus10m', 10 * 60000], ['plus1h', 3600000], ['plus2h', 7200000], ['plus1d', 86400000]] as const).map(([k, ms]) => (
+            <Btn key={k} small v="outline" title={L.t(k)} onPress={() => { repo.moveTime(ms); app.toast(L.t('timeMoved')); }} />
+          ))}
+          {clock.offset() ? <Btn small v="ghost" title={L.t('realTime')} onPress={() => repo.moveTime(0)} /> : null}
+        </View>
+        <SwitchRow title={L.t('failCapture')} on={!!st.demoFailCapture} onChange={(v) => repo.adminSetSettings(me, { demoFailCapture: v })} />
+        <SwitchRow title={L.t('failRelease')} on={!!st.demoFailRelease} onChange={(v) => repo.adminSetSettings(me, { demoFailRelease: v })} />
       </Card>
       <SectionTitle title={L.t('categories')} />
       <Card>
@@ -109,7 +124,7 @@ export function AdminStores(_: ScreenProps) {
   const db = useDB();
   const me = app.session.userId!;
   const [reason, setReason] = useState<Record<string, string>>({});
-  const soon = dayKey(Date.now() + 30 * 86400000);
+  const soon = dayKey(clockNow() + 30 * 86400000);
   const order = (s: Store) => (s.status === 'pending' ? 0 : s.status === 'changes' ? 1 : s.status === 'draft' ? 3 : 2);
   return (
     <Screen header={<Header title={L.t('tStores')} sub={L.t('admin')} />}>
@@ -161,7 +176,7 @@ export function AdminRefunds(_: ScreenProps) {
     <Screen header={<Header title={L.t('refundsPage')} sub={L.t('admin')} />}>
       {list.length ? list.map((r) => {
         const o = db.orders.find((x) => x.id === r.orderId);
-        const old = r.status === 'card_pending' && Date.now() - (r.choiceAt ?? r.createdAt) > 10 * 86400000;
+        const old = r.status === 'card_pending' && clockNow() - (r.choiceAt ?? r.createdAt) > 10 * 86400000;
         return (
           <Card key={r.id} style={{ marginBottom: 12, borderWidth: old ? 1.5 : 0, borderColor: C.brown }}>
             <View style={{ flexDirection: L.row, gap: 10 }}>

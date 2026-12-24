@@ -3,6 +3,7 @@
  * 15-minute steps, one-tap choices, closing after midnight, and "Special hours" (Ramadan and holidays) folded away.
  * The same design is used for each barber's hours, breaks and days off.
  */
+import { clockNow } from '../core/clock';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -189,12 +190,12 @@ function TimeBtn({ text, onPress }: { text: string; onPress: () => void }) {
 export function DaysPicker({ value, onChange }: { value: string[]; onChange: (d: string[]) => void }) {
   const L = useL();
   const [open, setOpen] = useState(false);
-  const days = Array.from({ length: 90 }).map((_, i) => dayKey(Date.now() + i * 86400000));
+  const days = Array.from({ length: 90 }).map((_, i) => dayKey(clockNow() + i * 86400000));
   const label = (d: string) => `${dayKeyLabel(d, L.lang)} ${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
   return (
     <View>
       <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8 }}>
-        {value.filter((d) => d >= dayKey(Date.now())).sort().map((d) => (
+        {value.filter((d) => d >= dayKey(clockNow())).sort().map((d) => (
           <Pressable key={d} onPress={() => onChange(value.filter((x) => x !== d))} style={{ flexDirection: L.row, alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 40, borderRadius: 20, backgroundColor: C.selBg }}>
             <T size={14} w="s">{label(d)}</T>
             <Icon name="x" size={14} color={C.ink} />

@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import React, { useMemo, useState } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -9,6 +10,7 @@ import { C, F, R } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Btn, Chip, ChipRow, Empty, Field, Label, Logo, Pic, Screen, SectionTitle, Segments, Sheet, T } from '../ui/kit';
 import { useTitle } from './bits';
+import { TrSlowHelp } from './me';
 import type { ScreenProps } from './registry';
 import { AreaSheet, statusLabel } from './shared';
 
@@ -44,7 +46,7 @@ export function Home(_: ScreenProps) {
   const blocked = db.users.find((u) => u.id === me)?.blocked ?? [];
 
   const { near, other } = useMemo(() => {
-    const recentSold = Date.now() - 4 * 24 * 3600 * 1000;
+    const recentSold = clockNow() - 4 * 24 * 3600 * 1000;
     const min = Number(normalizeDigits(f.min)) || 0;
     const max = Number(normalizeDigits(f.max)) || Infinity;
     let list = db.items
@@ -264,16 +266,17 @@ function StoreCard({ s }: { s: Store }) {
 function TranslateCard() {
   const L = useL();
   const tr = useTr();
-  if (tr.cardHidden || !tr.auto || (tr.status !== 'not_downloaded' && tr.status !== 'downloading')) return null;
+  if (!tr.auto || (tr.cardHidden && tr.status !== 'slow') || (tr.status !== 'not_downloaded' && tr.status !== 'downloading' && tr.status !== 'slow')) return null;
   return (
     <View style={{ marginTop: 14, backgroundColor: C.card, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: C.border, gap: 10 }}>
       <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10 }}>
         <Icon name="globe" color={C.primary} />
-        <View style={{ flex: 1 }}><T size={15} w="s">{L.t('trCardTitle')}</T></View>
+        <View style={{ flex: 1 }}><T size={15} w="s">{tr.status === 'slow' ? L.t('trSlow') : L.t('trCardTitle')}</T></View>
       </View>
+      {tr.status === 'slow' ? <TrSlowHelp /> : null}
       <View style={{ flexDirection: L.row, gap: 10 }}>
         <Btn flex small v="outline" title={L.t('notNow')} onPress={trActions.hideCard} />
-        <Btn flex small title={tr.status === 'downloading' ? L.t('trDownloading') : L.t('downloadBtn')} busy={tr.status === 'downloading'} onPress={() => trActions.download()} />
+        <Btn flex small title={tr.status === 'slow' ? L.t('tryAgain') : L.t('downloadBtn')} busy={tr.status === 'downloading'} onPress={() => (tr.status === 'slow' ? trActions.tryAgain() : trActions.download())} />
       </View>
     </View>
   );

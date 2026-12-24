@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -142,7 +143,7 @@ export function ChatThread({ params }: ScreenProps) {
     setAttach([]);
   };
   const onHold = it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
-  const holdLine = onHold ? `${L.t('onHold')} · ${countdown(it!.hold!.until - Date.now())}` : it?.status === 'sold' ? L.t('sold') : null;
+  const holdLine = onHold ? `${L.t('onHold')} · ${countdown(it!.hold!.until - clockNow())}` : it?.status === 'sold' ? L.t('sold') : null;
   const quick = onHold ? [L.t('quickOnWay'), L.t('quickWhere'), L.t('quickChangeTime')] : [L.t('quick1'), L.t('quick2'), L.t('quick3')];
   const rtlText = /[؀-ۿ]/.test(text) || (!text && L.rtl);
   const can = !!text.trim() || attach.length > 0;

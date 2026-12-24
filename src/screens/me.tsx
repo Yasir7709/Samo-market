@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
 import { balanceOf, itemsSold, rating, repo, useDB } from '../data/repo';
@@ -152,14 +152,16 @@ export function LangChips() {
 export function TranslateSettings() {
   const L = useL();
   const tr = useTr();
-  const status = { ready: L.t('trReady'), not_downloaded: L.t('trNotDownloaded'), downloading: L.t('trDownloading'), unsupported: L.t('trUnsupported') }[tr.status];
+  const status = { ready: L.t('trReady'), not_downloaded: L.t('trNotDownloaded'), downloading: L.t('trDownloading'), slow: L.t('trSlow'), unsupported: L.t('trUnsupported') }[tr.status];
   return (
     <View style={{ marginTop: 12 }}>
       <SwitchRow title={L.t('autoTranslate')} sub={L.t('autoTranslateSub')} on={tr.auto} onChange={trActions.setAuto} />
       <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10 }}>
         <View style={{ flex: 1 }}><T size={14} color={tr.status === 'ready' ? C.primary : C.sub} w="s">{L.t('trStatusLbl', { s: status })}</T></View>
         {tr.status === 'not_downloaded' || tr.status === 'downloading' ? <Btn small title={L.t('downloadBtn')} busy={tr.status === 'downloading'} onPress={() => trActions.download()} /> : null}
+        {tr.status === 'slow' ? <Btn small title={L.t('tryAgain')} onPress={trActions.tryAgain} /> : null}
       </View>
+      {tr.status === 'slow' ? <TrSlowHelp /> : null}
     </View>
   );
 }
@@ -262,5 +264,15 @@ export function Bookings(_: ScreenProps) {
     <Screen header={<Header title={L.t('myBookings')} />}>
       {list.length ? list.map((o) => <ItemRow key={o.id} pic={orderPic(o)} title={orderTitle(o, L)} line={`${L.tr(db.stores.find((s) => s.id === o.storeId)?.name)} · ${orderLine(o, L)}`} onPress={() => app.push('orderDetail', { orderId: o.id })} />) : <Empty text={L.t('noneHere')} icon="clock" />}
     </Screen>
+  );
+}
+
+/** Short help when the language download is slow (fits iPhone or Android). */
+export function TrSlowHelp() {
+  const L = useL();
+  return (
+    <View style={{ backgroundColor: C.notice, borderRadius: 10, padding: 10, marginTop: 8 }}>
+      <T size={13} lh={19}>{Platform.OS === 'android' ? L.t('trHelpAndroid') : L.t('trHelpIos')}</T>
+    </View>
   );
 }

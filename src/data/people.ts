@@ -1,4 +1,5 @@
 /** Data actions for people, used items, chat, holds, cash sales and the balance. */
+import { clock, clockNow } from '../core/clock';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   DAY, dueInfo, normalize, fee, hooks, itemName, KEY, logAdmin, MIN, notify, notifyAdmins, OLD_KEY, releaseExpiredHolds, state, textOf, uid, update, updateDue, emit, scheduleSave, balanceOf,
@@ -20,7 +21,7 @@ export function migrateFromV4(old: any): DB {
       fresh.items.unshift({
         id: String(x.id), sellerId, title: textOf(String(x.title?.en ?? x.title?.ar ?? '')), description: textOf(String(x.description?.en ?? x.description?.ar ?? ' ')),
         price: Number(x.price) || 0, condition: x.condition ?? 'good', category: 'other', area: x.area ?? 'rsi', leavingSoon: !!x.leavingSoon,
-        photos: Array.isArray(x.photos) ? x.photos : [], status: 'active', createdAt: Number(x.createdAt) || Date.now(), savedBy: [],
+        photos: Array.isArray(x.photos) ? x.photos : [], status: 'active', createdAt: Number(x.createdAt) || clockNow(), savedBy: [],
       });
     }
   } catch {
@@ -45,11 +46,13 @@ export const peopleRepo = {
       // keep the seed
     }
     state.loaded = true;
+    clock.set(state.db.clockOffset ?? 0);
     releaseExpiredHolds();
     emit();
   },
   get: () => state.db,
   reset() {
+    clock.set(0);
     state.db = makeSeed();
     scheduleSave();
     emit();
@@ -61,7 +64,7 @@ export const peopleRepo = {
   createUser(phone: string, area: AreaId, name: string): string {
     const id = uid('u');
     update((d) => {
-      d.users.push({ id, name: name || `User ${phone.replace(/\D/g, '').slice(-4)}`, phone, area, blocked: [], createdAt: Date.now(), acceptedTermsAt: Date.now() });
+      d.users.push({ id, name: name || `User ${phone.replace(/\D/g, '').slice(-4)}`, phone, area, blocked: [], createdAt: clockNow(), acceptedTermsAt: clockNow() });
     });
     return id;
   },
@@ -96,7 +99,7 @@ export const peopleRepo = {
     update((d) => {
       d.items.unshift({
         id, sellerId, title: textOf(f.title), description: textOf(f.description || ' '), price: f.price, condition: f.condition, category: f.category, area: f.area,
-        leavingSoon: f.leavingSoon, leaveBy: f.leavingSoon ? Date.now() + 10 * DAY : undefined, photos: f.photos, status: 'active', createdAt: Date.now(), savedBy: [],
+        leavingSoon: f.leavingSoon, leaveBy: f.leavingSoon ? clockNow() + 10 * DAY : undefined, photos: f.photos, status: 'active', createdAt: clockNow(), savedBy: [],
       });
     });
     return id;
@@ -121,7 +124,7 @@ export const peopleRepo = {
         it.description = textOf(f.description || ' ');
       }
       Object.assign(it, { price: f.price, condition: f.condition, category: f.category, area: f.area, photos: f.photos });
-      if (f.leavingSoon && !it.leavingSoon) it.leaveBy = Date.now() + 10 * DAY;
+      if (f.leavingSoon && !it.leavingSoon) it.leaveBy = clockNow() + 10 * DAY;
       it.leavingSoon = f.leavingSoon;
     });
   },
@@ -132,14 +135,14 @@ export const peopleRepo = {
     if (it.status === 'removed') {
       update((d) => {
         const x = d.items.find((y) => y.id === itemId)!;
-        Object.assign(x, { status: 'active', removedAt: undefined, createdAt: Date.now() });
+        Object.assign(x, { status: 'active', removedAt: undefined, createdAt: clockNow() });
       });
       return itemId;
     }
     const id = uid('i');
     update((d) => {
       const x = d.items.find((y) => y.id === itemId)!;
-      d.items.unshift({ ...JSON.parse(JSON.stringify(x)), id, status: 'active', hold: undefined, saleId: undefined, createdAt: Date.now(), savedBy: [] });
+      d.items.unshift({ ...JSON.parse(JSON.stringify(x)), id, status: 'active', hold: undefined, saleId: undefined, createdAt: clockNow(), savedBy: [] });
     });
     return id;
   },
@@ -155,7 +158,7 @@ export const peopleRepo = {
   },
   report(kind: 'item' | 'user' | 'store' | 'order', targetId: string, by: string, reason: string, note?: string) {
     update((d) => {
-      d.reports.unshift({ id: uid('r'), kind, targetId, by, reason, note, at: Date.now(), status: 'open' });
+      d.reports.unshift({ id: uid('r'), kind, targetId, by, reason, note, at: clockNow(), status: 'open' });
       notifyAdmins(d, { en: 'New report to check.', ar: 'بلاغ جديد للمراجعة.' }, { screen: 'adminReports' });
     });
   },
@@ -179,8 +182,8 @@ export const peopleRepo = {
     update((d) => {
       const c = d.chats.find((x) => x.id === chatId);
       if (!c) return;
-      c.messages.push({ id: uid('m'), from, text: clean, at: Date.now(), photo: photos[0], photos: photos.length > 1 ? photos : undefined });
-      c.readBy[from] = Date.now();
+      c.messages.push({ id: uid('m'), from, text: clean, at: clockNow(), photo: photos[0], photos: photos.length > 1 ? photos : undefined });
+      c.readBy[from] = clockNow();
       const to = from === c.buyerId ? c.sellerId : c.buyerId;
       if (d.users.find((u) => u.id === to)?.blocked.includes(from)) return;
       const sender = d.users.find((u) => u.id === from);
@@ -194,7 +197,7 @@ export const peopleRepo = {
     if (!c || !last || (c.readBy[userId] ?? 0) >= last.at) return;
     update((d) => {
       const cc = d.chats.find((x) => x.id === chatId);
-      if (cc) cc.readBy[userId] = Date.now();
+      if (cc) cc.readBy[userId] = clockNow();
     });
   },
 
@@ -207,7 +210,7 @@ export const peopleRepo = {
     let placed: Item | null = null;
     update((d) => {
       const x = d.items.find((y) => y.id === itemId)!;
-      const now = Date.now();
+      const now = clockNow();
       x.status = 'hold';
       x.hold = { buyerId, until: now + d.settings.holdMinutes * MIN, startedAt: now };
       placed = x;
@@ -224,7 +227,7 @@ export const peopleRepo = {
       const x = d.items.find((y) => y.id === itemId);
       if (!x || x.status !== 'hold' || !x.hold) return;
       const other = byUserId === x.sellerId ? x.hold.buyerId : x.sellerId;
-      Object.assign(x, { status: 'active', hold: undefined, lastHoldEndedAt: Date.now() });
+      Object.assign(x, { status: 'active', hold: undefined, lastHoldEndedAt: clockNow() });
       notify(d, other, { en: `The hold on ${itemName(x, 'en')} was cancelled.`, ar: `أُلغي حجز ${itemName(x, 'ar')}.` }, { screen: 'item', params: { itemId } });
     });
     hooks.holdCleared?.(itemId);
@@ -232,7 +235,7 @@ export const peopleRepo = {
   endHoldNow(itemId: string) {
     update((d) => {
       const x = d.items.find((y) => y.id === itemId);
-      if (x && x.hold) x.hold.until = Date.now() - 1;
+      if (x && x.hold) x.hold.until = clockNow() - 1;
     });
     releaseExpiredHolds();
   },
@@ -247,9 +250,9 @@ export const peopleRepo = {
       const x = d.items.find((y) => y.id === itemId)!;
       if (x.hold) {
         notify(d, x.hold.buyerId, { en: `${itemName(x, 'en')} was removed by the seller.`, ar: `حذف البائع ${itemName(x, 'ar')}.` });
-        x.lastHoldEndedAt = Date.now();
+        x.lastHoldEndedAt = clockNow();
       }
-      Object.assign(x, { status: 'removed', removedAt: Date.now(), hold: undefined });
+      Object.assign(x, { status: 'removed', removedAt: clockNow(), hold: undefined });
     });
     hooks.holdCleared?.(itemId);
     return snap;
@@ -265,8 +268,8 @@ export const peopleRepo = {
     update((d) => {
       const x = d.items.find((y) => y.id === itemId)!;
       const f = fee(price, d.settings.sellFee);
-      d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: d.settings.sellFee, fee: f, at: Date.now(), history: [], buyerStatus: buyerId ? 'pending' : 'none' });
-      d.ledger.push({ id: uid('l'), userId: x.sellerId, at: Date.now(), kind: 'fee', amount: f, saleId: id });
+      d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: d.settings.sellFee, fee: f, at: clockNow(), history: [], buyerStatus: buyerId ? 'pending' : 'none' });
+      d.ledger.push({ id: uid('l'), userId: x.sellerId, at: clockNow(), kind: 'fee', amount: f, saleId: id });
       if (x.hold && x.hold.buyerId !== buyerId) notify(d, x.hold.buyerId, { en: `${itemName(x, 'en')} was sold to someone else.`, ar: `بيع ${itemName(x, 'ar')} لشخص آخر.` });
       if (buyerId) notify(d, buyerId, { en: `Did you buy ${itemName(x, 'en')} for SAR ${price}? Tap to answer.`, ar: `هل اشتريت ${itemName(x, 'ar')} بمبلغ ${price} ريال؟ اضغط للرد.` }, { screen: 'confirmSale', params: { saleId: id } });
       Object.assign(x, { status: 'sold', hold: undefined, saleId: id });
@@ -277,7 +280,7 @@ export const peopleRepo = {
   },
   canEditSale: (saleId: string) => {
     const s = state.db.sales.find((x) => x.id === saleId);
-    return !!s && Date.now() - s.at <= state.db.settings.editDays * DAY;
+    return !!s && clockNow() - s.at <= state.db.settings.editDays * DAY;
   },
   editSalePrice(saleId: string, price: number, by: 'seller' | 'buyer' = 'seller'): boolean {
     const s0 = state.db.sales.find((x) => x.id === saleId);
@@ -285,9 +288,9 @@ export const peopleRepo = {
     update((d) => {
       const s = d.sales.find((x) => x.id === saleId)!;
       const newFee = fee(price, s.feeRate);
-      s.history.push({ at: Date.now(), by, from: s.price, to: price, feeFrom: s.fee, feeTo: newFee });
+      s.history.push({ at: clockNow(), by, from: s.price, to: price, feeFrom: s.fee, feeTo: newFee });
       const diff = Math.round((newFee - s.fee) * 100) / 100;
-      if (diff) d.ledger.push({ id: uid('l'), userId: s.sellerId, at: Date.now(), kind: 'change', amount: diff, saleId });
+      if (diff) d.ledger.push({ id: uid('l'), userId: s.sellerId, at: clockNow(), kind: 'change', amount: diff, saleId });
       s.price = price;
       s.fee = newFee;
       if (by === 'seller' && s.buyerId && (s.buyerStatus === 'pending' || s.buyerStatus === 'confirmed')) {
@@ -341,14 +344,14 @@ export const peopleRepo = {
     update((d) => {
       const amt = balanceOf(d, userId);
       if (amt <= 0) return;
-      d.ledger.push({ id: uid('l'), userId, at: Date.now(), kind: 'payment', amount: -amt, payMethod });
+      d.ledger.push({ id: uid('l'), userId, at: clockNow(), kind: 'payment', amount: -amt, payMethod });
       updateDue(d, userId);
     });
   },
   demoAgeBalance(userId: string, days: number) {
     update((d) => {
       if (balanceOf(d, userId) < d.settings.payAt) return;
-      d.dueSince[userId] = Date.now() - days * DAY;
+      d.dueSince[userId] = clockNow() - days * DAY;
       d.reminded[userId] = [];
     });
   },
@@ -356,7 +359,7 @@ export const peopleRepo = {
     update((d) => {
       const x = d.items.find((y) => y.id === itemId);
       if (!x) return;
-      Object.assign(x, { status: 'removed', removedAt: Date.now(), hold: undefined });
+      Object.assign(x, { status: 'removed', removedAt: clockNow(), hold: undefined });
       d.reports.forEach((r) => {
         if (r.targetId === itemId && r.status === 'open') r.status = 'removed';
       });

@@ -1,3 +1,4 @@
+import { clockNow } from '../core/clock';
 import { dayKey } from '../i18n';
 import { TEMPLATES } from './menu';
 import type {
@@ -5,7 +6,7 @@ import type {
 } from './types';
 
 export const DB_VERSION = 5;
-export const PATCH = 6;
+export const PATCH = 7;
 
 /** Demo accounts shown in the account switcher. */
 export const DEMO_ACCOUNTS: { id: string; label: L10n; mode: 'user' | 'store' | 'admin' }[] = [
@@ -234,11 +235,11 @@ function hhmm(min: number) {
   return `${Math.floor(min / 60).toString().padStart(2, '0')}:${(min % 60).toString().padStart(2, '0')}`;
 }
 
-export function makeSeed(now = Date.now()): DB {
+export function makeSeed(now = clockNow()): DB {
   pn = 0;
   const settings = {
     sellFee: 3, payAt: 10, blockDays: 14, editDays: 7, confirmDays: 3, storeFee: 10, holdMinutes: 120, minOrder: 30,
-    answerMinutes: 15, refundChoiceDays: 3, returnDays: 7, cardCostPct: 1.5,
+    answerMinutes: 10, refundChoiceDays: 3, returnDays: 7, cardCostPct: 1.5, bookDaysAhead: 10,
     categories: [
       { en: 'Furniture', ar: 'أثاث' }, { en: 'Electronics', ar: 'إلكترونيات' }, { en: 'Appliances', ar: 'أجهزة منزلية' },
       { en: 'Home', ar: 'المنزل' }, { en: 'Sports', ar: 'رياضة' }, { en: 'Kids', ar: 'أطفال' }, { en: 'Other', ar: 'أخرى' },
@@ -382,6 +383,7 @@ export function makeSeed(now = Date.now()): DB {
     { id: 'rv3', target: 'store', targetId: 'st_barber1', byUserId: 'u_user2', ref: orders[8].id, stars: 5, text: { orig: 'en', en: 'Ahmed is very good with beards.' }, at: now - 4 * D + 2 * H },
     { id: 'rv4', target: 'user', targetId: 'u_user1', byUserId: 'u_user2', ref: 's_tv', stars: 5, text: { orig: 'en', en: 'Honest seller, the TV is as described.' }, at: now - 3 * D + 2 * H },
   ];
+  seedPayments(orders, ledger, now, settings.answerMinutes);
 
   return {
     version: DB_VERSION,
@@ -398,4 +400,30 @@ export function makeSeed(now = Date.now()): DB {
     announcements: [],
     settings,
   };
+}
+
+/**
+ * Payment states for sample (and older saved) orders: future bookings before free cancellation ends are HELD,
+ * new food orders are HELD with an answer time, everything else was PAID (refunded ones REFUNDED).
+ */
+export function seedPayments(orders: StoreOrder[], ledger: LedgerEntry[], now: number, answerMinutes: number, legacy = false) {
+  for (const o of orders) {
+    if (o.kind === 'block' || o.pay) continue;
+    if (o.kind === 'booking' && o.status === 'new') o.status = 'accepted';
+    const ref = `PAY-DEMO-${o.id.slice(-6).toUpperCase()}`;
+    const startAt = o.booking ? new Date(o.booking.day + 'T' + o.booking.time + ':00').getTime() : 0;
+    const captureAt = o.booking ? startAt - 2 * H : undefined;
+    if (o.refundId) o.pay = { state: 'refunded', ref, heldAt: o.at, captureAt, capturedAt: o.at };
+    else if (!legacy && o.kind === 'order' && o.status === 'new') {
+      o.pay = { state: 'held', ref, heldAt: o.at };
+      o.answerBy = now + 6 * MIN;
+      o.nudged = [];
+      void answerMinutes;
+    } else if (!legacy && o.kind === 'booking' && o.status === 'accepted' && captureAt! > now) {
+      o.pay = { state: 'held', ref, heldAt: o.at, captureAt };
+      ledger.forEach((l) => {
+        if (l.orderId === o.id && (l.kind === 'payment' || l.kind === 'credit_used')) l.held = true;
+      });
+    } else o.pay = { state: 'paid', ref, heldAt: o.at, captureAt, capturedAt: Math.min(now, captureAt ?? o.at) };
+  }
 }

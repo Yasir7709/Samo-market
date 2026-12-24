@@ -4,6 +4,7 @@
  * "Next available" at the top. Off or full days stay visible, greyed out. Each barber shows a photo or initials, the
  * name in the app language and the next free time. The button shows the full choice: "Book Ahmed, Today 4:00 PM, SAR 50".
  */
+import { clockNow } from '../core/clock';
 import React, { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
@@ -15,11 +16,11 @@ import { Avatar, Btn, Chip, ChipRow, Header, Pic, Screen, T } from '../ui/kit';
 import { storeStatusLine } from './home';
 import type { ScreenProps } from './registry';
 
-const DAYS = 14;
+const DAYS = 10; // a card hold lasts 14 days at most: bookings up to 10 days ahead
 
 function whenText(day: string, time: string, L: ReturnType<typeof useL>) {
-  const today = dayKey(Date.now());
-  const tomorrow = dayKey(Date.now() + 86400000);
+  const today = dayKey(clockNow());
+  const tomorrow = dayKey(clockNow() + 86400000);
   const d = day === today ? L.t('todayWord') : day === tomorrow ? L.t('tomorrowWord') : `${dayKeyLabel(day, L.lang)} ${Number(day.slice(8))}`;
   return `${d} ${timeLabel(time, L.lang)}`;
 }
@@ -40,7 +41,7 @@ export function Booking({ params }: ScreenProps) {
   const L = useL();
   const db = useDB();
   const s = db.stores.find((x) => x.id === params.storeId) as Store | undefined;
-  const days = useMemo(() => Array.from({ length: DAYS }).map((_, i) => dayKey(Date.now() + i * 86400000)), []);
+  const days = useMemo(() => Array.from({ length: DAYS }).map((_, i) => dayKey(clockNow() + i * 86400000)), []);
   const [serviceId, setServiceId] = useState<string>(params.serviceId ?? s?.products.find((p) => p.kind === 'service' && p.available)?.id ?? '');
   const [staffId, setStaffId] = useState<string | 'any'>('any');
   const [day, setDay] = useState(days[0]);

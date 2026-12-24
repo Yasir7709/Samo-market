@@ -1,10 +1,13 @@
+import { clockNow } from '../core/clock';
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { freeCancelUntil, repo, staffName, startMs, useDB } from '../data/repo';
+import { isHeld } from '../data/payments';
+import { OfferSheet, PayBox } from './paybits';
 import { lineLabel } from '../data/menu';
 import type { OrderStatus, Refund, StoreOrder } from '../data/types';
-import { ago, cleanPriceInput, clockOf, countdown, dateLabel, dayKeyLabel, parsePrice, PAY_NAMES, STATUS_NAMES, timeLabel, tr } from '../i18n';
+import { ago, cleanPriceInput, clockOf, countdown, dateLabel, dayKey, dayKeyLabel, parsePrice, PAY_NAMES, STATUS_NAMES, timeLabel, tr } from '../i18n';
 import { REFUND_RULES } from '../strings';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -29,9 +32,9 @@ export function orderLine(o: StoreOrder, L: ReturnType<typeof useL>) {
   const how = o.delivery === 'delivery' ? L.t('storeDelivery') : L.t('pickup');
   return `${how}${o.readyAt ? `${c}${timeLabel(o.readyAt, L.lang)}` : ''}${c}${L.m(o.total)}`;
 }
-export function StatusPill({ s }: { s: OrderStatus }) {
+export function StatusPill({ s, booking }: { s: OrderStatus; booking?: boolean }) {
   const L = useL();
-  return <Pill text={L.tr(STATUS_NAMES[s])} tone={s === 'new' ? 'notice' : s === 'completed' ? 'olive' : s === 'cancelled' || s === 'noshow' ? 'brown' : 'gray'} />;
+  return <Pill text={booking && (s === 'accepted' || s === 'new') ? L.t('bookingConfirmed') : L.tr(STATUS_NAMES[s])} tone={s === 'new' ? 'notice' : s === 'completed' ? 'olive' : s === 'cancelled' || s === 'noshow' ? 'brown' : 'gray'} />;
 }
 export function orderPic(o: StoreOrder) {
   const s = repo.get().stores.find((x) => x.id === o.storeId);
@@ -65,7 +68,7 @@ export function Orders(_: ScreenProps) {
       <Gap h={8} />
       {seg === 'holds' ? (holds.length ? holds.map((it) => (
         <ItemRow key={it.id} pic={it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('hold', { itemId: it.id })}
-          line={<T size={15} w="b" color={C.primary}>{L.m(it.price)}</T>} line2={`${L.t('timeLeft')} ${countdown((it.hold?.until ?? 0) - Date.now())}`} />
+          line={<T size={15} w="b" color={C.primary}>{L.m(it.price)}</T>} line2={`${L.t('timeLeft')} ${countdown((it.hold?.until ?? 0) - clockNow())}`} />
       )) : <Empty text={L.t('noneHere')} />) : null}
       {seg === 'purchases' ? (purchases.length ? purchases.map((s) => {
         const it = db.items.find((x) => x.id === s.itemId);
@@ -108,7 +111,7 @@ export function OrderDetail({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
-  const [sheet, setSheet] = useState<null | 'cancelLate' | 'problem' | 'return' | 'review' | 'reject'>(null);
+  const [sheet, setSheet] = useState<null | 'cancelLate' | 'problem' | 'return' | 'review' | 'reject' | 'storeCancel' | 'offer'>(null);
   const [note, setNote] = useState('');
   const [stars, setStars] = useState(5);
   const o = db.orders.find((x) => x.id === params.orderId);
@@ -119,14 +122,17 @@ export function OrderDetail({ params }: ScreenProps) {
   const buyer = repo.user(o.buyerId);
   const rf = o.refundId ? db.refunds.find((r) => r.id === o.refundId) : undefined;
   const until = freeCancelUntil(o, s);
-  const untilText = until ? `${dayKeyLabel(new Date(until).toISOString().slice(0, 10), L.lang)} ${timeLabel(clockOf(until), L.lang)}` : undefined;
-  const step = FLOW.indexOf(o.status);
-  const startedPast = o.booking ? startMs(o.booking.day, o.booking.time) < Date.now() : false;
+  const untilText = until ? `${dayKeyLabel(dayKey(until), L.lang)} ${timeLabel(clockOf(until), L.lang)}` : undefined;
+  const flow = o.kind === 'booking' ? (['accepted', 'completed'] as const) : FLOW;
+  const step = (flow as readonly string[]).indexOf(o.status);
+  const startedPast = o.booking ? startMs(o.booking.day, o.booking.time) < clockNow() : false;
+  const held = isHeld(o);
 
   const cancel = () => {
-    if (o.booking && until && Date.now() >= until) return setSheet('cancelLate');
-    if (!o.booking && o.status !== 'new') return app.toast(L.t('cancelPreparing'));
+    if (!held && o.booking && until && clockNow() >= until) return setSheet('cancelLate');
+    if (!held && !o.booking && o.status !== 'new') return app.toast(L.t('cancelPreparing'));
     const r = repo.buyerCancel(o.id);
+    if (r === 'released') app.toast(L.t('releasedMsg'), { ms: 5000 });
     if (r === 'refund') {
       const id = repo.get().orders.find((x) => x.id === o.id)?.refundId;
       if (id) app.replace('refund', { refundId: id });
@@ -134,7 +140,23 @@ export function OrderDetail({ params }: ScreenProps) {
   };
 
   let footer: React.ReactNode = null;
-  if (owner && o.kind !== 'block') {
+  if (owner && o.kind === 'booking' && ['new', 'accepted'].includes(o.status)) {
+    // Bookings are confirmed at payment: no Accept or Reject. The store can cancel (all money back) or offer another time.
+    footer = (
+      <View style={{ gap: 10 }}>
+        <View style={{ flexDirection: L.row, gap: 12 }}>
+          <Btn flex v="danger" title={L.t('noShow')} disabled={!startedPast} onPress={() => repo.setOrderStatus(o.id, 'noshow')} />
+          <Btn flex title={L.t('markComplete')} onPress={() => repo.setOrderStatus(o.id, 'completed')} />
+        </View>
+        {!startedPast ? (
+          <View style={{ flexDirection: L.row, gap: 12 }}>
+            <Btn flex small v="outline" title={L.t('offerTime')} onPress={() => setSheet('offer')} />
+            <Btn flex small v="ghost" title={L.t('cancelFullMoney')} onPress={() => setSheet('storeCancel')} />
+          </View>
+        ) : null}
+      </View>
+    );
+  } else if (owner && o.kind !== 'block') {
     if (o.status === 'new') footer = (
       <View style={{ flexDirection: L.row, gap: 12 }}>
         <Btn flex v="outline" title={L.t('reject')} onPress={() => setSheet('reject')} />
@@ -152,8 +174,15 @@ export function OrderDetail({ params }: ScreenProps) {
     const open = ['new', 'accepted', 'ready'].includes(o.status);
     footer = (
       <View style={{ gap: 8 }}>
+        {o.pay?.state === 'failed' && open ? <Btn title={L.t('payAgainBtn')} onPress={async () => { if (await app.pay({ amount: o.charged, method: o.payMethod, label: L.tr(s.name) })) repo.payAgain(o.id); }} /> : null}
+        {o.proposal ? (
+          <View style={{ flexDirection: L.row, gap: 10 }}>
+            <Btn flex v="outline" title={L.t('declineNewTime')} onPress={() => repo.answerProposal(o.id, false)} />
+            <Btn flex title={L.t('agreeNewTime')} onPress={() => { if (!repo.answerProposal(o.id, true)) app.toast(L.t('slotTaken')); }} />
+          </View>
+        ) : null}
         {rf?.status === 'choose' ? <Btn title={L.t('refundTitle')} onPress={() => app.push('refund', { refundId: rf.id })} /> : null}
-        {open && !rf ? <Btn v="outline" title={o.booking && until && Date.now() >= until ? L.t('cancelLate') : L.t('cancelFree')} onPress={cancel} /> : null}
+        {open && !rf && !o.proposal ? <Btn v="outline" title={held ? L.t('cancelRelease') : o.booking && until && clockNow() >= until ? L.t('cancelLate') : L.t('cancelFree')} onPress={cancel} /> : null}
         {o.status === 'completed' && repo.canReview(me, o.id) ? <Btn title={L.t('writeReview')} onPress={() => setSheet('review')} /> : null}
         {['completed', 'cancelled', 'noshow'].includes(o.status) && o.kind === 'order' ? <Btn v="outline" title={L.t('orderAgain')} onPress={() => app.push('checkout', { storeId: s.id, lines: o.lines })} /> : null}
         <View style={{ flexDirection: L.row, justifyContent: 'center', gap: 16 }}>
@@ -179,7 +208,7 @@ export function OrderDetail({ params }: ScreenProps) {
             <T size={14} color={C.sub}>
               {orderLine(o, L)}
             </T>
-            <StatusPill s={o.status} />
+            <StatusPill s={o.status} booking={o.kind === 'booking'} />
           </View>
         </View>
         {o.block ? <T size={14} color={C.sub} style={{ marginTop: 8 }}>{[o.block.name, o.block.phone, o.block.note].filter(Boolean).join(' · ')}</T> : null}
@@ -188,19 +217,25 @@ export function OrderDetail({ params }: ScreenProps) {
         <Notice style={{ marginTop: 16 }} title={`${L.t('refundTitle')}: ${L.m(rf.amount)}`} text={owner ? refundReasonText(rf, L) : `${refundReasonText(rf, L)}. ${refundStatusText(rf, L)}`} />
       ) : null}
       {o.status === 'noshow' ? <Notice style={{ marginTop: 16 }} text={L.t('noShowNoRefund')} /> : null}
+      {o.kind !== 'block' && o.pay && !owner ? <PayBox o={o} /> : null}
+      {o.proposal ? (
+        <Notice style={{ marginTop: 12 }} title={owner ? L.t('waitingCustomer', { t: `${dayKeyLabel(o.proposal.day, L.lang)} ${timeLabel(o.proposal.time, L.lang)}` }) : L.t('proposalTitle')}
+          text={owner ? undefined : `${staffName(s.staff.find((x) => x.id === o.proposal!.staffId), L.lang)} · ${dayKeyLabel(o.proposal.day, L.lang)} ${Number(o.proposal.day.slice(8))}, ${timeLabel(o.proposal.time, L.lang)}`} />
+      ) : null}
+      {owner && o.kind === 'order' && o.status === 'new' && o.answerBy ? <Notice style={{ marginTop: 12 }} text={L.t('answerIn', { m: Math.max(0, Math.ceil((o.answerBy - clockNow()) / 60000)) })} /> : null}
       {o.rejectReason ? <Notice style={{ marginTop: 12 }} text={`${L.t('reasonLbl')}: ${o.rejectReason}`} /> : null}
       {o.kind !== 'block' && o.status !== 'cancelled' && o.status !== 'noshow' ? (
         <>
           <T size={17} w="b" style={{ marginTop: 22, marginBottom: 12 }}>
             {L.t('orderSteps')}
           </T>
-          {FLOW.map((f, i) => (
+          {flow.map((f, i) => (
             <View key={f} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, minHeight: 40 }}>
               <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: i <= step ? C.primary : C.card, borderWidth: i <= step ? 0 : 1.5, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
                 {i <= step ? <Icon name="check" size={16} color={C.white} stroke={2.6} /> : null}
               </View>
               <T size={16} w={i === step ? 'b' : 'r'} color={i <= step ? C.ink : C.sub}>
-                {L.tr(STATUS_NAMES[f])}
+                {o.kind === 'booking' && f === 'accepted' ? L.t('bookingConfirmed') : L.tr(STATUS_NAMES[f])}
               </T>
             </View>
           ))}
@@ -232,12 +267,14 @@ export function OrderDetail({ params }: ScreenProps) {
               <InfoLine k={L.tr(s.name)} v={L.m(o.total)} info={L.t('infoStoreLine')} />
               {o.extraFee ? <InfoLine k={L.tr(o.extraFeeNote ?? { en: L.t('unpaidFeeLine'), ar: L.t('unpaidFeeLine') })} v={L.m(o.extraFee)} info={L.t('infoFeeLine')} /> : null}
               {o.creditUsed ? <InfoLine k={L.t('balanceUsed')} v={L.m(-o.creditUsed)} info={L.t('infoCreditLine')} minus /> : null}
-              <InfoLine k={L.t('youPaid')} v={L.m(o.charged)} bold size={18} info={L.t('infoTotalLine')} />
+              <InfoLine k={held ? L.t('heldTotal') : L.t('youPaid')} v={L.m(o.charged)} bold size={18} info={L.t('infoTotalLine')} />
               <KV k={L.t('payWith')} v={tr(PAY_NAMES[o.payMethod], L.lang)} sub />
-              <View style={{ marginTop: 12 }}>
-                <RefundBox until={o.booking ? untilText : undefined} />
-              </View>
-              {REFUND_RULES.slice(2, 3).map((x, i) => (
+              {!held && o.pay?.state !== 'released' ? (
+                <View style={{ marginTop: 12 }}>
+                  <RefundBox until={o.booking ? untilText : undefined} />
+                </View>
+              ) : null}
+              {REFUND_RULES.slice(4, 5).map((x, i) => (
                 <T key={i} size={12} color={C.sub} style={{ marginTop: 6 }}>
                   {L.tr(x)}
                 </T>
@@ -267,6 +304,16 @@ export function OrderDetail({ params }: ScreenProps) {
         <Field style={{ marginTop: 12 }} label={L.t('yourReview')} value={note} onChangeText={setNote} multiline />
         <Btn title={L.t('send')} style={{ marginTop: 14 }} onPress={() => { repo.addReview('store', s.id, me, o.id, stars, note); setSheet(null); setNote(''); app.toast(L.t('reviewThanks')); }} />
       </Sheet>
+      <Sheet visible={sheet === 'storeCancel'} onClose={() => setSheet(null)}>
+        <T size={20} w="b">{L.t('cancelFullMoney')}</T>
+        <T size={15} color={C.sub} style={{ marginTop: 6 }}>{L.t('cancelSure')}</T>
+        <View style={{ gap: 10, marginTop: 14 }}>
+          {(['rrBusy', 'rrClosing', 'rrOther'] as const).map((k) => (
+            <Btn key={k} v="outline" title={L.t(k)} onPress={() => { repo.setOrderStatus(o.id, 'cancelled', L.t(k)); setSheet(null); }} />
+          ))}
+        </View>
+      </Sheet>
+      {o.booking ? <OfferSheet open={sheet === 'offer'} o={o} onClose={() => setSheet(null)} /> : null}
       <Sheet visible={sheet === 'reject'} onClose={() => setSheet(null)}>
         <T size={20} w="b">{L.t('rejectReason')}</T>
         <View style={{ gap: 10, marginTop: 14 }}>
@@ -298,7 +345,7 @@ export function RefundChoice({ params }: ScreenProps) {
       </T>
       {open ? (
         <>
-          <Btn style={{ marginTop: 22, height: 78 }} title={`${L.t('refundToBalance', { p: L.m(r.amount) })}\n${L.t('refundToBalanceSub')}`} onPress={() => { repo.chooseRefund(r.id, 'balance'); app.toast(L.t('refundDoneBalance', { d: dateLabel(Date.now(), L.lang) })); }} />
+          <Btn style={{ marginTop: 22, height: 78 }} title={`${L.t('refundToBalance', { p: L.m(r.amount) })}\n${L.t('refundToBalanceSub')}`} onPress={() => { repo.chooseRefund(r.id, 'balance'); app.toast(L.t('refundDoneBalance', { d: dateLabel(clockNow(), L.lang) })); }} />
           <Btn style={{ marginTop: 12 }} small v="outline" title={`${L.t('refundToCard')} · ${L.t('refundToCardSub')}`} onPress={() => repo.chooseRefund(r.id, 'card')} />
           <T size={13} color={C.sub} style={{ marginTop: 14 }}>{L.t('refundAutoCard')}</T>
         </>

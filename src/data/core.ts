@@ -2,10 +2,11 @@
  * Shared state and rules for the data layer: saving, time, store hours, staff availability, balance and prices.
  * Screens use repo.ts (which re-exports this and db.ts).
  */
+import { clockNow } from '../core/clock';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { dayKey, round2 } from '../i18n';
 import { fixOptions } from './menu';
-import { DEMO_PRODUCTS, demoBookedTimes, makeSeed, PATCH } from './seed';
+import { DEMO_PRODUCTS, demoBookedTimes, makeSeed, PATCH, seedPayments } from './seed';
 import type { DayHours, DB, Item, L10n, Lang, Notice, OrderLine, Range, Refund, RefundReason, Staff, Store, StoreOrder, Text } from './types';
 
 export const KEY = 'village-market-db';
@@ -53,14 +54,14 @@ export const itemName = (x: Item, lang: Lang) => x.title[lang] ?? x.title.en ?? 
 export const findStore = (d: DB, id: string) => d.stores.find((x) => x.id === id);
 
 export function notify(d: DB, userId: string, text: L10n, link?: Notice['link']) {
-  d.notices.push({ id: uid('n'), userId, text, at: Date.now(), link });
+  d.notices.push({ id: uid('n'), userId, text, at: clockNow(), link });
   if (d.notices.length > 300) d.notices = d.notices.slice(-300);
 }
 export function notifyAdmins(d: DB, text: L10n, link: Notice['link'] = { screen: 'adminHome' }) {
   d.users.filter((u) => u.admin).forEach((a) => notify(d, a.id, text, link));
 }
 export function logAdmin(d: DB, adminId: string, action: string, detail: string) {
-  d.adminLog.unshift({ id: uid('al'), at: Date.now(), adminId, action, detail });
+  d.adminLog.unshift({ id: uid('al'), at: clockNow(), adminId, action, detail });
 }
 
 // ---------- time ----------
@@ -95,15 +96,15 @@ export function storeDay(s: Store, day: string): DayHours {
 /** Customers can order or book unless the store is temporarily closed, suspended or not approved. Closed for the night is fine. */
 export function storeAccepting(s: Store) {
   if (s.status !== 'approved') return false;
-  if (s.tempClosed && (!s.tempClosed.until || dayKey(Date.now()) < s.tempClosed.until)) return false;
+  if (s.tempClosed && (!s.tempClosed.until || dayKey(clockNow()) < s.tempClosed.until)) return false;
   return true;
 }
-export function isOpenNow(s: Store, now = Date.now()) {
+export function isOpenNow(s: Store, now = clockNow()) {
   const h = storeDay(s, dayKey(now));
   const m = new Date(now).getHours() * 60 + new Date(now).getMinutes();
   return storeAccepting(s) && !h.closed && h.ranges.some((r) => m >= r.from && m < r.to);
 }
-export function nextOpening(s: Store, from = Date.now()): number | null {
+export function nextOpening(s: Store, from = clockNow()): number | null {
   for (let i = 0; i < 14; i++) {
     const day = dayKey(from + i * DAY);
     const h = storeDay(s, day);
@@ -128,10 +129,16 @@ export function staffDay(s: Store, st: Staff, day: string): Range[] {
   return out;
 }
 export const staffCanDo = (st: Staff, serviceId: string) => !st.serviceIds.length || st.serviceIds.includes(serviceId);
+/** Taken time for one barber: bookings (full service length), phone bookings, and times reserved by someone on the payment page. */
 function busyFor(d: DB, storeId: string, staffId: string, day: string, ignoreId?: string): Range[] {
-  return d.orders
+  const now = clockNow();
+  const booked = d.orders
     .filter((o) => o.storeId === storeId && o.booking && o.booking.staffId === staffId && o.booking.day === day && o.id !== ignoreId && o.status !== 'cancelled')
     .map((o) => ({ from: toMin(o.booking!.time), to: toMin(o.booking!.time) + o.booking!.minutes }));
+  const locked = (d.locks ?? [])
+    .filter((l) => l.storeId === storeId && l.staffId === staffId && l.day === day && l.id !== ignoreId && l.until > now)
+    .map((l) => ({ from: toMin(l.time), to: toMin(l.time) + l.minutes }));
+  return [...booked, ...locked];
 }
 /** Is this barber free for the whole service? (own hours, breaks, days off, store hours, bookings and blocks). Two bookings never overlap. */
 export function staffFree(d: DB, s: Store, st: Staff, day: string, startMin: number, minutes: number, ignoreId?: string) {
@@ -146,8 +153,8 @@ export function freeTimes(storeId: string, serviceId: string, day: string, staff
   if (!s || !p) return [];
   const minutes = p.minutes ?? 30;
   const team = s.staff.filter((st) => !st.removed && !st.paused && staffCanDo(st, serviceId) && (staffId === 'any' || st.id === staffId));
-  const now = new Date();
-  const nowMin = day === dayKey(Date.now()) ? now.getHours() * 60 + now.getMinutes() + 10 : -1;
+  const now = new Date(clockNow());
+  const nowMin = day === dayKey(clockNow()) ? now.getHours() * 60 + now.getMinutes() + 10 : -1;
   const out: { time: string; staff: string[] }[] = [];
   for (let m = 0; m + minutes <= 24 * 60; m += step) {
     if (m <= nowMin) continue;
@@ -166,8 +173,8 @@ export function allTimes(storeId: string, serviceId: string, day: string, staffI
   const minutes = p.minutes ?? 30;
   const step = minutes >= 30 ? 30 : 15;
   const team = s.staff.filter((st) => !st.removed && !st.paused && staffCanDo(st, serviceId) && (staffId === 'any' || st.id === staffId));
-  const now = new Date();
-  const nowMin = day === dayKey(Date.now()) ? now.getHours() * 60 + now.getMinutes() + 10 : day < dayKey(Date.now()) ? 99999 : -1;
+  const now = new Date(clockNow());
+  const nowMin = day === dayKey(clockNow()) ? now.getHours() * 60 + now.getMinutes() + 10 : day < dayKey(clockNow()) ? 99999 : -1;
   const map = new Map<number, Slot>();
   for (const st of team) {
     for (const r of staffDay(s, st, day)) {
@@ -190,14 +197,14 @@ export function dayStatus(storeId: string, serviceId: string, day: string, staff
   if (!all.length) {
     const s = findStore(state.db, storeId);
     const team = (s?.staff ?? []).filter((st) => !st.removed && !st.paused && (staffId === 'any' || st.id === staffId));
-    return s && team.some((st) => staffDay(s, st, day).length) && day === dayKey(Date.now()) ? 'full' : 'off';
+    return s && team.some((st) => staffDay(s, st, day).length) && day === dayKey(clockNow()) ? 'full' : 'off';
   }
   return all.some((x) => x.free) ? 'open' : 'full';
 }
 /** The first free time from today on (up to 14 days). */
 export function nextFree(storeId: string, serviceId: string, staffId: string | 'any', days = 14): { day: string; time: string; staff: string[] } | null {
   for (let i = 0; i < days; i++) {
-    const day = dayKey(Date.now() + i * DAY);
+    const day = dayKey(clockNow() + i * DAY);
     const hit = allTimes(storeId, serviceId, day, staffId).find((x) => x.free);
     if (hit) return { day, time: hit.time, staff: hit.staff };
   }
@@ -214,7 +221,7 @@ export function balanceOf(d: DB, userId: string) {
 export function updateDue(d: DB, userId: string) {
   if (balanceOf(d, userId) >= d.settings.payAt) {
     if (!d.dueSince[userId]) {
-      d.dueSince[userId] = Date.now();
+      d.dueSince[userId] = clockNow();
       d.reminded[userId] = [];
     }
   } else {
@@ -226,7 +233,7 @@ export function dueInfo(d: DB, userId: string) {
   const balance = balanceOf(d, userId);
   const since = d.dueSince[userId];
   const mustPay = balance >= d.settings.payAt;
-  return { balance, mustPay, days: since ? Math.floor((Date.now() - since) / DAY) : 0, blocked: mustPay && !!since && Date.now() - since >= d.settings.blockDays * DAY };
+  return { balance, mustPay, days: since ? Math.floor((clockNow() - since) / DAY) : 0, blocked: mustPay && !!since && clockNow() - since >= d.settings.blockDays * DAY };
 }
 export function unpaidFeeNote(d: DB, userId: string): L10n {
   const last = d.ledger.filter((l) => l.userId === userId && l.kind === 'fee' && l.saleId).sort((a, b) => b.at - a.at)[0];
@@ -251,7 +258,7 @@ export function quote(userId: string, storeId: string, lines: OrderLine[], deliv
   const d = state.db;
   const s = findStore(d, storeId)!;
   const subtotal = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
-  const offer = s.offers.find((o) => o.active && (!o.until || o.until >= dayKey(Date.now())));
+  const offer = s.offers.find((o) => o.active && (!o.until || o.until >= dayKey(clockNow())));
   const discount = offer ? round2((subtotal * offer.percent) / 100) : 0;
   const deliveryFee = delivery === 'delivery' ? s.deliveryFee : 0;
   const total = round2(subtotal - discount + deliveryFee);
@@ -265,21 +272,22 @@ export function freeCancelUntil(o: StoreOrder, s: Store): number | null {
   return o.booking ? startMs(o.booking.day, o.booking.time) - s.cancelHours * 3600 * 1000 : null;
 }
 export function settlePayment(d: DB, o: StoreOrder) {
-  if (o.extraFee > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: Date.now(), kind: 'payment', amount: -o.extraFee, orderId: o.id, payMethod: o.payMethod, note: o.extraFeeNote });
-  if (o.creditUsed > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: Date.now(), kind: 'credit_used', amount: o.creditUsed, orderId: o.id });
+  if (o.extraFee > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: clockNow(), kind: 'payment', amount: -o.extraFee, orderId: o.id, payMethod: o.payMethod, note: o.extraFeeNote });
+  if (o.creditUsed > 0) d.ledger.push({ id: uid('l'), userId: o.buyerId, at: clockNow(), kind: 'credit_used', amount: o.creditUsed, orderId: o.id });
   updateDue(d, o.buyerId);
 }
 /** Full refund of the store part only (never an earlier unpaid fee). The customer chooses where it goes; the store's 10% becomes 0. */
 export function createRefund(d: DB, o: StoreOrder, reason: RefundReason) {
   if (o.refundId || o.total <= 0) return;
-  const r: Refund = { id: uid('rf'), orderId: o.id, userId: o.buyerId, storeId: o.storeId, amount: o.total, reason, status: 'choose', createdAt: Date.now() };
+  const r: Refund = { id: uid('rf'), orderId: o.id, userId: o.buyerId, storeId: o.storeId, amount: o.total, reason, status: 'choose', createdAt: clockNow() };
   d.refunds.unshift(r);
   o.refundId = r.id;
   o.fee = 0;
+  if (o.pay) o.pay.state = 'refunded';
   notify(d, o.buyerId, { en: `Refund of SAR ${o.total}: choose app balance (instant) or your card.`, ar: `استرداد ${o.total} ريال: اختر رصيد التطبيق (فوري) أو بطاقتك.` }, { screen: 'refund', params: { refundId: r.id } });
 }
 export function releaseExpiredHolds() {
-  const now = Date.now();
+  const now = clockNow();
   const expired = state.db.items.filter((x) => x.status === 'hold' && x.hold && x.hold.until <= now);
   if (!expired.length) return;
   update((d) => {
@@ -308,17 +316,18 @@ export function normalize(d: DB): DB {
       });
     });
     if ((d.patch ?? 0) < PATCH) {
-      const b1 = d.stores.find((s) => s.id === 'st_bakery1');
+      const firstTime = (d.patch ?? 0) < 6;
+      const b1 = firstTime ? d.stores.find((s) => s.id === 'st_bakery1') : undefined;
       if (b1) DEMO_PRODUCTS().forEach((p) => {
         if (!b1.products.some((x) => x.id === p.id)) b1.products.push({ ...p, order: b1.products.length });
       });
       const br = d.stores.find((s) => s.id === 'st_barber1');
       const cut = br?.products.find((p) => p.id === 'p_br_cut');
-      if (br && cut) {
-        demoBookedTimes(Date.now()).forEach((b, i) => {
+      if (br && cut && firstTime) {
+        demoBookedTimes(clockNow()).forEach((b, i) => {
           const st = br.staff.find((x) => x.id === b.staffId);
           if (!st || !staffFree(d, br, st, b.day, toMin(b.time), 30)) return;
-          const now = Date.now();
+          const now = clockNow();
           d.orders.push({
             id: uid('o'), storeId: br.id, buyerId: ['u_noura', 'u_faisal', 'u_omar', 'u_user3'][i], kind: 'booking', lines: [{ productId: cut.id, name: cut.name, qty: 1, price: cut.price }],
             delivery: 'pickup', deliveryFee: 0, subtotal: cut.price, discount: 0, total: cut.price, feeRate: d.settings.storeFee, fee: fee(cut.price, d.settings.storeFee), extraFee: 0,
@@ -326,6 +335,9 @@ export function normalize(d: DB): DB {
           });
         });
       }
+      // Payment details for older saved orders (money already taken in the old version; new bookings are confirmed).
+      seedPayments(d.orders, d.ledger, clockNow(), d.settings.answerMinutes, true);
+      d.settings.bookDaysAhead = d.settings.bookDaysAhead ?? 10;
       d.patch = PATCH;
     }
   } catch {
