@@ -2,31 +2,39 @@ import type React from 'react';
 import type { L10n, Role, Store } from '../data/types';
 import type { IconName } from '../ui/Icon';
 import { AdminHome, AdminRefunds, AdminReports, AdminStores, AdminUsers } from './admin';
-import { Otp, Signup, Terms, Welcome } from './auth';
+import { Otp, Signup, Welcome } from './auth';
+import { HoursEdit } from './hours';
+import { StoreTerms, UserTerms } from './terms';
 import { ChatThread, Chats } from './chat';
 import { Home } from './home';
 import { HoldAsk, HoldScreen, ItemPage } from './item';
 import { Bookings, EditProfile, Help, Me, Notices, Purchases, Saved } from './me';
 import { ConfirmSale, OrderDetail, Orders, RefundChoice } from './orders';
-import { ProductEdit, StoreCalendar, StoreMore, StoreOrders, StoreProducts, StoreToday } from './owner';
-import { HoursEdit, Offers, StaffEdit, StaffList, StorePageEdit, StoreReviews, StoreSales, StoreSettings } from './owner2';
+import { StoreCalendar, StoreMore, StoreOrders } from './owner';
+import { StoreProducts } from './products';
+import { ProductEdit } from './productedit';
+import { ProductPage } from './productpage';
+import { StoreToday } from './storehome';
+import { Booking } from './booking';
+import { Offers, StaffEdit, StaffList, StorePageEdit, StoreReviews, StoreSales, StoreSettings } from './owner2';
 import { Balance, MyPost, MyPosts, PostEdit, ReviewClaim, Sold, SoldPrice, WhoBought } from './seller';
-import { Booking, Checkout, StorePage } from './store';
+import { AdminPayment, AdminPayments } from './payments';
+import { Checkout, StorePage } from './store';
 import { Wizard } from './wizard';
 
 export type ScreenProps = { params: Record<string, any>; route?: any };
 
 export const SCREENS: Record<string, React.ComponentType<ScreenProps>> = {
-  welcome: Welcome, otp: Otp, signup: Signup, terms: Terms,
+  welcome: Welcome, otp: Otp, signup: Signup, terms: UserTerms, storeTerms: StoreTerms,
   home: Home, item: ItemPage, pay: HoldAsk, hold: HoldScreen, chats: Chats, chat: ChatThread,
   orders: Orders, orderDetail: OrderDetail, storeOrder: OrderDetail, confirmSale: ConfirmSale, refund: RefundChoice,
-  store: StorePage, book: Booking, checkout: Checkout,
+  store: StorePage, book: Booking, checkout: Checkout, product: ProductPage,
   me: Me, editProfile: EditProfile, help: Help, notices: Notices, saved: Saved, purchases: Purchases, bookings: Bookings,
   myPosts: MyPosts, myPost: MyPost, postEdit: PostEdit, whoBought: WhoBought, soldPrice: SoldPrice, sold: Sold, reviewClaim: ReviewClaim, balance: Balance,
   storeToday: StoreToday, storeOrders: StoreOrders, storeCalendar: StoreCalendar, storeProducts: StoreProducts, storeMore: StoreMore, productEdit: ProductEdit,
   staff: StaffList, staffEdit: StaffEdit, hours: HoursEdit, storePageEdit: StorePageEdit, storeReviews: StoreReviews, storeSales: StoreSales, offers: Offers, storeSettings: StoreSettings,
   wizard: Wizard,
-  adminHome: AdminHome, adminStores: AdminStores, adminRefunds: AdminRefunds, adminReports: AdminReports, adminUsers: AdminUsers,
+  adminHome: AdminHome, adminStores: AdminStores, adminRefunds: AdminRefunds, adminReports: AdminReports, adminUsers: AdminUsers, adminPayments: AdminPayments, adminPayment: AdminPayment,
 };
 
 export type TabDef = { id: string; title: L10n; icon: IconName; plus?: string };
@@ -48,6 +56,7 @@ export function tabsFor(role: Role, store?: Store): TabDef[] {
     return [
       { id: 'adminHome', title: { en: 'Dashboard', ar: 'اللوحة' }, icon: 'chart' },
       { id: 'adminStores', title: { en: 'Stores', ar: 'المتاجر' }, icon: 'store' },
+      { id: 'adminPayments', title: { en: 'Payments', ar: 'المدفوعات' }, icon: 'tag' },
       { id: 'adminRefunds', title: { en: 'Refunds', ar: 'الاسترداد' }, icon: 'receipt' },
       { id: 'adminReports', title: { en: 'Reports', ar: 'البلاغات' }, icon: 'flag' },
       me,

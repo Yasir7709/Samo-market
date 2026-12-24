@@ -1,7 +1,7 @@
 /** Data actions for stores: orders, bookings, refunds, reviews, staff, blocks, store setup, and admin. */
 import { dayKey } from '../i18n';
 import {
-  balanceOf, createRefund, DAY, dateOf, fee, findStore, freeCancelUntil, freeTimes, hhmm, isOpenNow, logAdmin, MIN, nextOpening, notify, notifyAdmins,
+  balanceOf, createRefund, lastFeeSaleId, DAY, dateOf, fee, findStore, freeCancelUntil, freeTimes, hhmm, isOpenNow, logAdmin, MIN, nextOpening, notify, notifyAdmins,
   quote, settlePayment, staffFree, startMs, state, storeAccepting, textOf, toMin, uid, update, updateDue,
 } from './core';
 import type { AreaId, DayHours, L10n, OrderLine, PayMethod, Product, Refund, Settings, Staff, Store, StoreOrder } from './types';
@@ -20,7 +20,7 @@ export const shopRepo = {
       const rm = Math.ceil((ready.getHours() * 60 + ready.getMinutes()) / 15) * 15;
       const o: StoreOrder = {
         id, storeId, buyerId, kind: 'order', lines, delivery, deliveryFee: q.deliveryFee, subtotal: q.subtotal, discount: q.discount, total: q.total,
-        feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, creditUsed: q.creditUsed,
+        feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, extraSaleId: q.extraFee ? lastFeeSaleId(d, buyerId) : undefined, creditUsed: q.creditUsed,
         charged: q.charged, status: 'new', payMethod, readyAt: hhmm(Math.min(rm, 24 * 60 - 15)), readyDay: dayKey(ready.getTime()), at: Date.now(), updatedAt: Date.now(),
       };
       d.orders.unshift(o);
@@ -43,7 +43,7 @@ export const shopRepo = {
       const st = findStore(d, storeId)!;
       const o: StoreOrder = {
         id, storeId, buyerId, kind: 'booking', lines: [line], delivery: 'pickup', deliveryFee: 0, subtotal: q.subtotal, discount: q.discount, total: q.total,
-        feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, creditUsed: q.creditUsed,
+        feeRate: d.settings.storeFee, fee: fee(q.total, d.settings.storeFee), extraFee: q.extraFee, extraFeeNote: q.extraFeeNote, extraSaleId: q.extraFee ? lastFeeSaleId(d, buyerId) : undefined, creditUsed: q.creditUsed,
         charged: q.charged, status: 'new', payMethod, booking: { day, time, minutes: p.minutes ?? 30, staffId: chosen, anyStaff: staffId === 'any' }, at: Date.now(), updatedAt: Date.now(),
       };
       d.orders.unshift(o);
@@ -236,7 +236,7 @@ export const shopRepo = {
     update((d) => {
       const s = findStore(d, storeId);
       const p = s?.products.find((x) => x.id === productId);
-      if (s && p) s.products.push({ ...JSON.parse(JSON.stringify(p)), id: uid('p'), name: { en: p.name.en + ' (copy)', ar: p.name.ar + ' (نسخة)' }, order: s.products.length });
+      if (s && p) s.products.push({ ...JSON.parse(JSON.stringify(p)), id: uid('p'), name: { en: p.name.en ? p.name.en + ' (copy)' : '', ar: p.name.ar ? p.name.ar + ' (نسخة)' : '' }, order: s.products.length });
     });
   },
   deleteProduct(storeId: string, productId: string) {

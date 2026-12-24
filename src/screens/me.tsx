@@ -4,11 +4,12 @@ import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
 import { balanceOf, itemsSold, rating, repo, useDB } from '../data/repo';
 import { ago, areaName, normalizeDigits } from '../i18n';
-import { REFUND_RULES, TERMS } from '../strings';
+import { UserTermsBody } from './terms';
 import { C } from '../theme';
 import { Icon, IconName } from '../ui/Icon';
 import { Avatar, Btn, Card, Chip, Empty, Field, Gap, Header, Notice, Screen, SelectField, Sheet, SwitchRow, T } from '../ui/kit';
 import { DemoAccounts } from './auth';
+import { trActions, useTr } from '../core/translate';
 import { orderLine, orderPic, orderTitle } from './orders';
 import type { ScreenProps } from './registry';
 import { PayBalanceSheet } from './seller';
@@ -142,6 +143,23 @@ export function LangChips() {
         <Chip title="العربية" selected={app.session.lang === 'ar'} onPress={() => app.setSession({ lang: 'ar' })} style={{ flex: 1 }} />
         <Chip title="English" selected={app.session.lang === 'en'} onPress={() => app.setSession({ lang: 'en' })} style={{ flex: 1 }} />
       </View>
+      <TranslateSettings />
+    </View>
+  );
+}
+
+/** Settings > Language: Auto translate (on by default, remembered) and the language download status. */
+export function TranslateSettings() {
+  const L = useL();
+  const tr = useTr();
+  const status = { ready: L.t('trReady'), not_downloaded: L.t('trNotDownloaded'), downloading: L.t('trDownloading'), unsupported: L.t('trUnsupported') }[tr.status];
+  return (
+    <View style={{ marginTop: 12 }}>
+      <SwitchRow title={L.t('autoTranslate')} sub={L.t('autoTranslateSub')} on={tr.auto} onChange={trActions.setAuto} />
+      <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10 }}>
+        <View style={{ flex: 1 }}><T size={14} color={tr.status === 'ready' ? C.primary : C.sub} w="s">{L.t('trStatusLbl', { s: status })}</T></View>
+        {tr.status === 'not_downloaded' || tr.status === 'downloading' ? <Btn small title={L.t('downloadBtn')} busy={tr.status === 'downloading'} onPress={() => trActions.download()} /> : null}
+      </View>
     </View>
   );
 }
@@ -178,10 +196,8 @@ export function Help(_: ScreenProps) {
   const L = useL();
   return (
     <Screen header={<Header title={L.t('help')} />}>
-      <T size={18} w="b" style={{ marginBottom: 8 }}>{L.t('refundsLbl')}</T>
-      {REFUND_RULES.map((x, i) => <T key={i} size={15} lh={24} style={{ marginBottom: 10 }}>{`• ${L.tr(x)}`}</T>)}
-      <T size={18} w="b" style={{ marginTop: 10, marginBottom: 8 }}>{L.t('termsTitle')}</T>
-      {TERMS.map((x, i) => <T key={i} size={15} lh={24} style={{ marginBottom: 10 }}>{`${i + 1}. ${L.tr(x)}`}</T>)}
+      <T size={18} w="b" style={{ marginBottom: 8 }}>{L.t('userTermsTitle')}</T>
+      <UserTermsBody />
       <T size={13} color={C.sub} style={{ marginTop: 8 }}>{L.t('mlkitNote')}</T>
     </Screen>
   );

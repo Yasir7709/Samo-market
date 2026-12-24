@@ -4,7 +4,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { dayKey, round2 } from '../i18n';
-import { makeSeed } from './seed';
+import { fixOptions } from './menu';
+import { DEMO_PRODUCTS, demoBookedTimes, makeSeed, PATCH } from './seed';
 import type { DayHours, DB, Item, L10n, Lang, Notice, OrderLine, Range, Refund, RefundReason, Staff, Store, StoreOrder, Text } from './types';
 
 export const KEY = 'village-market-db';
@@ -74,10 +75,22 @@ export const dateOf = (key: string) => {
 };
 export const startMs = (day: string, time: string) => dateOf(day).getTime() + toMin(time) * MIN;
 
+/** Hours can pass midnight (e.g. 4:00 PM - 2:00 AM is saved as 16:00-26:00). The part after midnight belongs to the next day. */
+export function hoursOn(week: Record<number, DayHours> | undefined, day: string, skipPrev = false): Range[] {
+  if (!week) return [];
+  const wd = dateOf(day).getDay();
+  const today = week[wd];
+  const prev = skipPrev ? undefined : week[(wd + 6) % 7];
+  const spill = prev && !prev.closed ? prev.ranges.filter((r) => r.to > 1440).map((r) => ({ from: 0, to: r.to - 1440 })) : [];
+  const own = today && !today.closed ? today.ranges.map((r) => ({ from: r.from, to: Math.min(r.to, 1440) })) : [];
+  return [...spill, ...own].filter((r) => r.to > r.from).sort((a, b) => a.from - b.from);
+}
 export function storeDay(s: Store, day: string): DayHours {
   if (s.holidays.includes(day)) return { closed: true, ranges: [] };
   const src = s.ramadanOn && s.ramadan ? s.ramadan : s.week;
-  return src[dateOf(day).getDay()] ?? { closed: true, ranges: [] };
+  const prevKey = dayKey(dateOf(day).getTime() - 12 * 3600 * 1000);
+  const ranges = hoursOn(src, day, s.holidays.includes(prevKey));
+  return ranges.length ? { ranges } : { closed: true, ranges: [] };
 }
 /** Customers can order or book unless the store is temporarily closed, suspended or not approved. Closed for the night is fine. */
 export function storeAccepting(s: Store) {
@@ -103,14 +116,14 @@ export function nextOpening(s: Store, from = Date.now()): number | null {
 }
 
 // ---------- staff availability ----------
-function staffDay(s: Store, st: Staff, day: string): Range[] {
+export function staffDay(s: Store, st: Staff, day: string): Range[] {
   if (st.removed || st.paused) return [];
   const wd = dateOf(day).getDay();
   if (st.daysOff.includes(wd) || st.holidays.includes(day)) return [];
   const storeH = storeDay(s, day);
   if (storeH.closed) return [];
   const own = st.hours?.[wd];
-  let out: Range[] = (own ? (own.closed ? [] : own.ranges) : storeH.ranges).map((r) => ({ ...r }));
+  let out: Range[] = (own ? hoursOn(st.hours, day) : storeH.ranges).map((r) => ({ ...r }));
   for (const b of st.breaks) out = out.flatMap((r) => (b.to <= r.from || b.from >= r.to ? [r] : [{ from: r.from, to: b.from }, { from: b.to, to: r.to }].filter((x) => x.to > x.from)));
   return out;
 }
@@ -143,6 +156,55 @@ export function freeTimes(storeId: string, serviceId: string, day: string, staff
   }
   return out;
 }
+/** Every start time in working hours for the booking page: free ones can be picked; booked or blocked ones stay visible but greyed. Past times are left out. */
+export type Slot = { time: string; min: number; free: boolean; staff: string[] };
+export function allTimes(storeId: string, serviceId: string, day: string, staffId: string | 'any'): Slot[] {
+  const d = state.db;
+  const s = findStore(d, storeId);
+  const p = s?.products.find((x) => x.id === serviceId);
+  if (!s || !p) return [];
+  const minutes = p.minutes ?? 30;
+  const step = minutes >= 30 ? 30 : 15;
+  const team = s.staff.filter((st) => !st.removed && !st.paused && staffCanDo(st, serviceId) && (staffId === 'any' || st.id === staffId));
+  const now = new Date();
+  const nowMin = day === dayKey(Date.now()) ? now.getHours() * 60 + now.getMinutes() + 10 : day < dayKey(Date.now()) ? 99999 : -1;
+  const map = new Map<number, Slot>();
+  for (const st of team) {
+    for (const r of staffDay(s, st, day)) {
+      for (let m = r.from; m + minutes <= r.to; m += step) {
+        if (m <= nowMin) continue;
+        const cur = map.get(m) ?? { time: hhmm(m), min: m, free: false, staff: [] };
+        if (staffFree(d, s, st, day, m, minutes)) {
+          cur.free = true;
+          cur.staff.push(st.id);
+        }
+        map.set(m, cur);
+      }
+    }
+  }
+  return [...map.values()].sort((a, b) => a.min - b.min);
+}
+/** Day status for the day picker: off (nobody works), full (every time taken) or open. */
+export function dayStatus(storeId: string, serviceId: string, day: string, staffId: string | 'any'): 'open' | 'full' | 'off' {
+  const all = allTimes(storeId, serviceId, day, staffId);
+  if (!all.length) {
+    const s = findStore(state.db, storeId);
+    const team = (s?.staff ?? []).filter((st) => !st.removed && !st.paused && (staffId === 'any' || st.id === staffId));
+    return s && team.some((st) => staffDay(s, st, day).length) && day === dayKey(Date.now()) ? 'full' : 'off';
+  }
+  return all.some((x) => x.free) ? 'open' : 'full';
+}
+/** The first free time from today on (up to 14 days). */
+export function nextFree(storeId: string, serviceId: string, staffId: string | 'any', days = 14): { day: string; time: string; staff: string[] } | null {
+  for (let i = 0; i < days; i++) {
+    const day = dayKey(Date.now() + i * DAY);
+    const hit = allTimes(storeId, serviceId, day, staffId).find((x) => x.free);
+    if (hit) return { day, time: hit.time, staff: hit.staff };
+  }
+  return null;
+}
+/** Staff name in the app language (English and Arabic fields). */
+export const staffName = (st: Pick<Staff, 'name' | 'nameAr'> | undefined, lang: Lang) => (!st ? '' : lang === 'ar' ? st.nameAr?.trim() || st.name : st.name?.trim() || st.nameAr || '');
 export const staffWorksOn = (s: Store, st: Staff, day: string) => staffDay(s, st, day).length > 0;
 
 // ---------- one balance per user ----------
@@ -172,6 +234,11 @@ export function unpaidFeeNote(d: DB, userId: string): L10n {
   const it = s && d.items.find((x) => x.id === s.itemId);
   if (!it) return { en: 'Unpaid app fee', ar: 'رسوم تطبيق غير مدفوعة' };
   return { en: `Unpaid fee: ${itemName(it, 'en').toLowerCase()} sale`, ar: `رسوم غير مدفوعة: بيع ${itemName(it, 'ar')}` };
+}
+
+/** The newest used-item sale whose fee this user still had on their balance (for the Admin payment breakdown). */
+export function lastFeeSaleId(d: DB, userId: string): string | undefined {
+  return d.ledger.filter((l) => l.userId === userId && l.kind === 'fee' && l.saleId).sort((a, b) => b.at - a.at)[0]?.saleId;
 }
 
 // ---------- prices ----------
@@ -227,4 +294,42 @@ export function releaseExpiredHolds() {
     });
   });
   expired.forEach((x) => hooks.holdCleared?.(x.id));
+}
+
+// ---------- saved data from older versions ----------
+const AR_NAMES: Record<string, string> = { Ahmed: 'أحمد', Khalid: 'خالد', Saeed: 'سعيد', Yousef: 'يوسف' };
+/** Brings saved data up to date without losing stores, products, bookings or balances. Runs once per patch; never throws. */
+export function normalize(d: DB): DB {
+  try {
+    d.stores.forEach((s) => {
+      s.products = s.products.map(fixOptions);
+      s.staff.forEach((st) => {
+        if (!st.nameAr && AR_NAMES[st.name]) st.nameAr = AR_NAMES[st.name];
+      });
+    });
+    if ((d.patch ?? 0) < PATCH) {
+      const b1 = d.stores.find((s) => s.id === 'st_bakery1');
+      if (b1) DEMO_PRODUCTS().forEach((p) => {
+        if (!b1.products.some((x) => x.id === p.id)) b1.products.push({ ...p, order: b1.products.length });
+      });
+      const br = d.stores.find((s) => s.id === 'st_barber1');
+      const cut = br?.products.find((p) => p.id === 'p_br_cut');
+      if (br && cut) {
+        demoBookedTimes(Date.now()).forEach((b, i) => {
+          const st = br.staff.find((x) => x.id === b.staffId);
+          if (!st || !staffFree(d, br, st, b.day, toMin(b.time), 30)) return;
+          const now = Date.now();
+          d.orders.push({
+            id: uid('o'), storeId: br.id, buyerId: ['u_noura', 'u_faisal', 'u_omar', 'u_user3'][i], kind: 'booking', lines: [{ productId: cut.id, name: cut.name, qty: 1, price: cut.price }],
+            delivery: 'pickup', deliveryFee: 0, subtotal: cut.price, discount: 0, total: cut.price, feeRate: d.settings.storeFee, fee: fee(cut.price, d.settings.storeFee), extraFee: 0,
+            creditUsed: 0, charged: cut.price, status: 'accepted', payMethod: 'apple', booking: { day: b.day, time: b.time, minutes: 30, staffId: b.staffId }, at: now - (i + 1) * 3600000, updatedAt: now,
+          });
+        });
+      }
+      d.patch = PATCH;
+    }
+  } catch {
+    // keep what we have
+  }
+  return d;
 }

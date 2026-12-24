@@ -354,6 +354,39 @@ export const S2 = {
   termsTitle: { en: 'Terms and refund rules', ar: 'الشروط وقواعد الاسترداد' },
   acceptTerms: { en: 'I accept the terms and refund rules', ar: 'أوافق على الشروط وقواعد الاسترداد' },
   readTerms: { en: 'Read the terms', ar: 'اقرأ الشروط' },
+  // ---- admin payments ----
+  paymentsPage: { en: 'Payments', ar: 'المدفوعات' },
+  paymentDetail: { en: 'Payment', ar: 'الدفعة' },
+  customerPaid: { en: 'Customer paid', ar: 'دفع العميل' },
+  storeOrderLbl: { en: 'Store order', ar: 'طلب المتجر' },
+  unpaidSaleFee: { en: 'Unpaid sale fee', ar: 'رسوم بيع غير مدفوعة' },
+  balanceUsedLbl: { en: 'App balance used', ar: 'رصيد التطبيق المستخدم' },
+  storeReceives: { en: 'Store receives', ar: 'يستلم المتجر' },
+  appEarns: { en: 'App earns', ar: 'يكسب التطبيق' },
+  appEarnsParts: { en: '10% fee: {a} + sale fee: {b}', ar: 'رسوم 10٪: {a} + رسوم البيع: {b}' },
+  cardCostEst: { en: 'Estimated card cost ({r})', ar: 'تكلفة البطاقة التقديرية ({r})' },
+  appKeeps: { en: 'App keeps after card cost', ar: 'ما يبقى للتطبيق بعد تكلفة البطاقة' },
+  psPaid: { en: 'Paid', ar: 'مدفوع' },
+  psRefBalance: { en: 'Refunded to balance', ar: 'مسترد إلى الرصيد' },
+  psRefCard: { en: 'Refunded to card', ar: 'مسترد إلى البطاقة' },
+  psRefPending: { en: 'Refund: customer choosing', ar: 'استرداد: بانتظار اختيار العميل' },
+  psRefRequested: { en: 'Refund requested', ar: 'طلب استرداد' },
+  openSale: { en: 'Open that sale', ar: 'افتح ذلك البيع' },
+  pToday: { en: 'Today', ar: 'اليوم' },
+  pWeek: { en: 'This week', ar: 'هذا الأسبوع' },
+  pMonth: { en: 'This month', ar: 'هذا الشهر' },
+  pAll: { en: 'All', ar: 'الكل' },
+  storeFees10: { en: 'Store fees 10%', ar: 'رسوم المتاجر 10%' },
+  saleFees3: { en: 'Sale fees 3% (earned from cash sales)', ar: 'رسوم البيع 3% (من البيع النقدي)' },
+  saleFeesCollected: { en: 'Sale fees collected in store payments', ar: 'رسوم بيع حُصّلت ضمن مدفوعات المتاجر' },
+  refundsTotal: { en: 'Refunded', ar: 'المسترد' },
+  allStores: { en: 'All stores', ar: 'كل المتاجر' },
+  allUsers: { en: 'All customers', ar: 'كل العملاء' },
+  fromDate: { en: 'From date', ar: 'من تاريخ' },
+  toDate: { en: 'To date', ar: 'إلى تاريخ' },
+  exportFile: { en: 'Export file (CSV)', ar: 'تصدير ملف (CSV)' },
+  exported: { en: 'Exported {n} payments.', ar: 'تم تصدير {n} دفعة.' },
+  paymentsN: { en: '{n} payments', ar: '{n} دفعة' },
 } satisfies Record<string, L10n>;
 
 /** Refund rules, written by hand. Used on the Help page, the receipt and the terms. */
@@ -369,7 +402,7 @@ export const REFUND_RULES: L10n[] = [
 ];
 export const TERMS: L10n[] = [
   { en: 'Village Marketplace connects people who buy and sell used items, and local stores. You must be honest in your posts and messages.', ar: 'يربط سوق القرية بين من يشترون ويبيعون الأغراض المستعملة وبين المتاجر المحلية. يجب أن تكون صادقًا في إعلاناتك ورسائلك.' },
-  { en: 'Posting is free. After a used item sells, the seller pays the app 3% of the sale price. Stores pay 10% of each order or booking.', ar: 'النشر مجاني. بعد بيع غرض مستعمل يدفع البائع للتطبيق 3% من سعر البيع. تدفع المتاجر 10% من كل طلب أو حجز.' },
+  { en: 'You pay nothing until your item sells. Then you pay 3% of the sale price.', ar: 'لا تدفع شيئًا حتى يُباع غرضك. بعدها تدفع 3% من سعر البيع.' },
   { en: 'Meet in a public place and check items before paying. Report anything unsafe.', ar: 'التقِ في مكان عام وافحص الأغراض قبل الدفع. أبلغ عن أي شيء غير آمن.' },
   { en: 'We can remove posts and suspend accounts that break these rules.', ar: 'يمكننا حذف الإعلانات وإيقاف الحسابات المخالفة لهذه القواعد.' },
 ];

@@ -1,9 +1,11 @@
 import { dayKey } from '../i18n';
+import { TEMPLATES } from './menu';
 import type {
   AreaId, Chat, Condition, DayHours, DB, Item, ItemCategory, L10n, LedgerEntry, Product, Refund, Review, Sale, Staff, Store, StoreOrder, User,
 } from './types';
 
 export const DB_VERSION = 5;
+export const PATCH = 6;
 
 /** Demo accounts shown in the account switcher. */
 export const DEMO_ACCOUNTS: { id: string; label: L10n; mode: 'user' | 'store' | 'admin' }[] = [
@@ -117,13 +119,11 @@ function baseStore(s: Partial<Store> & Pick<Store, 'id' | 'ownerId' | 'type' | '
 }
 
 function stores(now: number): Store[] {
-  const sizes = { id: 'opt_size', name: { en: 'Size', ar: 'الحجم' }, choices: [
-    { id: 'small', name: { en: 'Small', ar: 'صغير' }, extra: 0 }, { id: 'large', name: { en: 'Large', ar: 'كبير' }, extra: 4 },
-  ] };
+  const sizes = demoGroups('coffee');
   const barberStaff: Staff[] = [
-    { id: 'sf_ahmed', name: 'Ahmed', serviceIds: [], breaks: [{ from: hm(14), to: hm(14, 30) }], daysOff: [], holidays: [] },
-    { id: 'sf_khalid', name: 'Khalid', serviceIds: ['p_br_cut', 'p_br_beard', 'p_br_kids'], breaks: [], daysOff: [4], holidays: [] }, // off every Thursday
-    { id: 'sf_saeed', name: 'Saeed', serviceIds: [], breaks: [{ from: hm(19), to: hm(19, 30) }], daysOff: [5], holidays: [] },
+    { id: 'sf_ahmed', name: 'Ahmed', nameAr: 'أحمد', serviceIds: [], breaks: [{ from: hm(14), to: hm(14, 30) }], daysOff: [], holidays: [] },
+    { id: 'sf_khalid', name: 'Khalid', nameAr: 'خالد', serviceIds: ['p_br_cut', 'p_br_beard', 'p_br_kids'], breaks: [], daysOff: [4], holidays: [] }, // off every Thursday
+    { id: 'sf_saeed', name: 'Saeed', nameAr: 'سعيد', serviceIds: [], breaks: [{ from: hm(19), to: hm(19, 30) }], daysOff: [5], holidays: [] },
   ];
   return [
     baseStore({
@@ -137,7 +137,8 @@ function stores(now: number): Store[] {
         prod('p_b1_bread', 'Fresh bread', 'خبز طازج', 12, 'bread', 'product', { category: 'Bread', description: desc('Baked this morning.', 'مخبوز صباح اليوم.') }),
         prod('p_b1_samoli', 'Samoli bread', 'خبز صامولي', 3, 'rolls', 'product', { category: 'Bread' }),
         prod('p_b1_croissant', 'Butter croissant', 'كرواسون بالزبدة', 8, 'croissant', 'product', { category: 'Pastry' }),
-        prod('p_b1_coffee', 'Coffee', 'قهوة', 14, 'coffee', 'product', { category: 'Drinks', options: [sizes] }),
+        prod('p_b1_coffee', 'Coffee', 'قهوة', 14, 'coffee', 'product', { category: 'Drinks', options: sizes }),
+        ...DEMO_PRODUCTS(),
       ],
     }),
     baseStore({
@@ -171,7 +172,7 @@ function stores(now: number): Store[] {
       week: wk([[hm(7), hm(24)]]), delivery: true, deliveryAreas: ['rsi'], deliveryFee: 7, minOrder: 20,
       products: [
         prod('p_c1_day', 'Coffee of the day', 'قهوة اليوم', 10, 'coffee'),
-        prod('p_c1_latte', 'Latte', 'لاتيه', 18, 'latte', 'product', { options: [sizes] }),
+        prod('p_c1_latte', 'Latte', 'لاتيه', 18, 'latte', 'product', { options: demoGroups('coffee', 18) }),
         prod('p_c1_capp', 'Cappuccino', 'كابتشينو', 16, 'espresso'),
         prod('p_c1_iced', 'Iced latte', 'لاتيه مثلج', 20, 'icedDrink'),
         prod('p_c1_saudi', 'Saudi coffee pot', 'دلة قهوة سعودية', 22, 'dallah'),
@@ -194,13 +195,39 @@ function stores(now: number): Store[] {
       id: 'st_barber2', ownerId: 'u_o_barber2', type: 'barber', sells: 'bookings', name: { en: 'Barber 2', ar: 'حلاق 2' },
       about: { en: 'New barber shop waiting for approval.', ar: 'صالون حلاقة جديد بانتظار الموافقة.' }, cover: 'art:barberChair', area: 'amaala',
       week: wk([[hm(12), hm(23)]]), status: 'pending', submittedAt: now - 5 * H, licence: { type: 'freelance', number: 'FL-55821', expiry: dayKey(now + 200 * D) },
-      staff: [{ id: 'sf_b2_1', name: 'Yousef', serviceIds: [], breaks: [], daysOff: [], holidays: [] }],
+      staff: [{ id: 'sf_b2_1', name: 'Yousef', nameAr: 'يوسف', serviceIds: [], breaks: [], daysOff: [], holidays: [] }],
       products: [
         prod('p_br2_cut', 'Haircut', 'قص شعر', 35, 'scissors', 'service', { minutes: 30 }),
         prod('p_br2_shave', 'Shave', 'حلاقة ذقن', 25, 'razor', 'service', { minutes: 30 }),
       ],
     }),
   ];
+}
+
+/** Template groups with fixed ids (so demo data is the same every time). */
+function demoGroups(t: string, base?: number) {
+  const gs = TEMPLATES.find((x) => x.id === t)!.groups();
+  return gs.map((gr, i) => ({ ...gr, id: `g_${t}_${i}`, choices: gr.choices.map((ch, j) => ({ ...ch, id: `c_${t}_${i}_${j}`, price: base !== undefined && gr.kind === 'size' ? base + (j - 1) * 2 : ch.price })) }));
+}
+/** New demo products: fries (3 sizes + extras), a cake with a text note. Also added to saved data once. */
+export function DEMO_PRODUCTS(): Product[] {
+  return [
+    prod('p_b1_fries', 'Fries', 'بطاطس مقلية', 8, 'croissant', 'product', { category: 'Snacks', description: desc('Crispy fries, made fresh.', 'بطاطس مقرمشة تُحضّر طازجة.'), prepMinutes: 10, calories: 320, options: demoGroups('fries') }),
+    prod('p_b1_bday', 'Birthday cake with your text', 'كيكة عيد ميلاد مع عبارتك', 85, 'cakeChoc', 'product', { category: 'Cakes', description: desc('Write the text for the top of the cake in the note.', 'اكتب العبارة التي تريدها على الكيكة في الملاحظة.'), prepMinutes: 120, noReturn: 'custom', allergy: desc('Contains milk, eggs and gluten.', 'يحتوي على الحليب والبيض والجلوتين.'), ingredients: desc('Flour, eggs, butter, sugar, cocoa, cream.', 'دقيق، بيض، زبدة، سكر، كاكاو، كريمة.'), options: demoGroups('cake') }),
+  ];
+}
+/** Today's (or tomorrow's) booked times for Barber 1, so the booking page shows greyed-out times. */
+export function demoBookedTimes(now: number): { day: string; time: string; staffId: string }[] {
+  const d = new Date(now);
+  const nowMin = d.getHours() * 60 + d.getMinutes();
+  const open = [[hm(10), hm(13)], [hm(16), hm(23)]];
+  const picks: number[] = [];
+  for (let m = Math.ceil((nowMin + 60) / 30) * 30; m + 30 <= hm(23) && picks.length < 4; m += 30) if (open.some(([a, b]) => m >= a && m + 30 <= b)) picks.push(m);
+  const today = picks.length >= 2 && d.getDay() !== 5 ? dayKey(now) : null;
+  const list = today ? picks : [hm(10), hm(11), hm(16, 30), hm(17)];
+  const day = today ?? dayKey(now + D);
+  const who = ['sf_ahmed', 'sf_ahmed', 'sf_saeed', 'sf_ahmed'];
+  return list.map((m, i) => ({ day, time: hhmm(m), staffId: who[i] }));
 }
 
 function hhmm(min: number) {
@@ -211,7 +238,7 @@ export function makeSeed(now = Date.now()): DB {
   pn = 0;
   const settings = {
     sellFee: 3, payAt: 10, blockDays: 14, editDays: 7, confirmDays: 3, storeFee: 10, holdMinutes: 120, minOrder: 30,
-    answerMinutes: 15, refundChoiceDays: 3, returnDays: 7,
+    answerMinutes: 15, refundChoiceDays: 3, returnDays: 7, cardCostPct: 1.5,
     categories: [
       { en: 'Furniture', ar: 'أثاث' }, { en: 'Electronics', ar: 'إلكترونيات' }, { en: 'Appliances', ar: 'أجهزة منزلية' },
       { en: 'Home', ar: 'المنزل' }, { en: 'Sports', ar: 'رياضة' }, { en: 'Kids', ar: 'أطفال' }, { en: 'Other', ar: 'أخرى' },
@@ -244,7 +271,7 @@ export function makeSeed(now = Date.now()): DB {
   sold('s_mw', 'i_microwave', 'u_user1', 'u_user3', 100, 2 * D, 'confirmed'); // User 1 owes SAR 3
   sold('s_hp_old', 'i_headphones', 'u_noura', 'u_user2', 95, 6 * D, 'confirmed');
   sold('s_ctrl', 'i_controller', 'u_omar', 'u_user3', 120, 1 * D, 'kept', { buyerClaim: 100, flagged: true });
-  sold('s_shelf', 'i_bookshelf', 'u_huda', 'u_user2', 140, 2 * H, 'pending');
+  sold('s_shelf', 'i_bookshelf', 'u_huda', 'u_user2', 140, 5 * H, 'pending');
   sold('s_wardrobe', 'i_wardrobe', 'u_faisal', 'u_user3', 520, 16 * D, 'auto');
 
   const chats: Chat[] = [
@@ -305,6 +332,23 @@ export function makeSeed(now = Date.now()): DB {
     booking('u_user3', 'p_br_cut', tomorrow, '17:00', 'sf_ahmed', 'accepted', 2 * H),
     booking('u_user1', 'p_br_beard', tomorrow, '18:00', 'sf_saeed', 'new', 30 * MIN),
   ];
+  // Some booked times (greyed out on the booking page) and a cake order with a text note.
+  const names = ['u_noura', 'u_faisal', 'u_omar', 'u_user3'];
+  demoBookedTimes(now).forEach((b, i) => {
+    const o = booking(names[i], i % 2 ? 'p_br_beard' : 'p_br_cut', now, b.time, b.staffId, 'accepted', (i + 2) * H);
+    o.booking!.day = b.day;
+    orders.push(o);
+  });
+  const cakeOrder = order('st_bakery1', 'u_user2', [['p_b1_bday', 1]], 'new', 5 * MIN, 'pickup', '19:00');
+  cakeOrder.lines[0] = { ...cakeOrder.lines[0], picks: { en: '6 people, Chocolate', ar: '6 أشخاص، شوكولاتة' }, note: 'Happy birthday Sara' };
+  orders.push(cakeOrder);
+  // Huda owed SAR 4.20 (bookshelf sale) and paid it inside a haircut booking: SAR 30 + SAR 4.20 = SAR 34.20.
+  const hb = booking('u_huda', 'p_br_cut', now + 2 * D, '17:30', 'sf_saeed', 'accepted', 1 * H);
+  hb.extraFee = 4.2;
+  hb.extraFeeNote = { en: 'Unpaid fee: bookshelf sale', ar: 'رسوم غير مدفوعة: بيع رف كتب' };
+  hb.extraSaleId = 's_shelf';
+  hb.charged = 34.2;
+  orders.push(hb);
   // A phone booking blocked by the barber (no app fee).
   const blk = base('st_barber1', 'u_barber', 'block', [{ productId: 'p_br_cut', name: P('st_barber1', 'p_br_cut').name, qty: 1, price: 30 }], 'accepted', 3 * H);
   blk.fee = 0;
@@ -329,6 +373,7 @@ export function makeSeed(now = Date.now()): DB {
     { id: 'rf_seed_u2', orderId: cancelled.id, userId: 'u_user2', storeId: 'st_barber1', amount: 30, reason: 'buyer_cancelled', status: 'balance', choice: 'balance', choiceAt: now - 3 * D + H, createdAt: now - 3 * D, doneAt: now - 3 * D + H },
     { id: 'rf_seed_u3', orderId: rejected.id, userId: 'u_user3', storeId: 'st_cafe1', amount: 42, reason: 'rejected', status: 'card_pending', choice: 'card', choiceAt: now - 11 * D + 2 * H, createdAt: now - 11 * D },
   ];
+  ledger.push({ id: 'l_pay_huda', userId: 'u_huda', at: now - 1 * H, kind: 'payment', amount: -4.2, orderId: hb.id, payMethod: 'apple', note: hb.extraFeeNote });
   ledger.push({ id: 'l_rf_u2', userId: 'u_user2', at: now - 3 * D + H, kind: 'refund', amount: -30, refundId: 'rf_seed_u2', orderId: cancelled.id });
 
   const reviews: Review[] = [
@@ -340,6 +385,7 @@ export function makeSeed(now = Date.now()): DB {
 
   return {
     version: DB_VERSION,
+    patch: PATCH,
     users: users(now),
     items, chats, sales, stores: st, orders, refunds, reviews,
     reports: [{ id: 'r_seed1', kind: 'item', targetId: 'i_camera', by: 'u_user3', reason: 'rWrong', at: now - 5 * H, status: 'open' }],

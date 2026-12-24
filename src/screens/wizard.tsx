@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Icon } from '../ui/Icon';
+import { StoreTermsBody } from './terms';
+import { WeekEditor } from './hours';
 import { useApp, useL } from '../core/ctx';
-import { repo, useDB } from '../data/repo';
+import { repo, staffName, useDB } from '../data/repo';
 import type { DayHours, StoreType } from '../data/types';
 import { WEEKDAYS_SHORT } from '../i18n';
 import { C } from '../theme';
@@ -23,24 +26,15 @@ export function Wizard(_: ScreenProps) {
   const s = me?.storeId ? db.stores.find((x) => x.id === me.storeId) : undefined;
   const [step, setStep] = useState(s?.wizardStep ?? 1);
   const [pick, setPick] = useState<null | 'logo' | 'cover' | 'licence'>(null);
-  const [hours, setHours] = useState('09:00-22:00');
-  const [closedDays, setClosedDays] = useState<number[]>([]);
   const [agree, setAgree] = useState({ fee: false, refunds: false, terms: false });
   const [f, setF] = useState(() => (s ? { nameEn: s.name.en, nameAr: s.name.ar, aboutEn: s.about.en, aboutAr: s.about.ar, location: s.locationText, phone: s.phone, whatsapp: s.whatsapp ?? '', area: s.area, pickup: s.pickup, delivery: s.delivery, fee: String(s.deliveryFee), min: String(s.minOrder), prep: String(s.prepMinutes), areas: s.deliveryAreas } : null));
   if (!s || !f) return null;
   const set = (p: any) => setF({ ...f, ...p });
   const persist = (nextStep: number) => {
-    const [a, b] = hours.split('-').map((x) => x.trim());
-    const toM = (t: string) => {
-      const [h, m] = (t ?? '').split(':').map(Number);
-      return (h || 0) * 60 + (m || 0);
-    };
-    const week: Record<number, DayHours> = {};
-    for (let d = 0; d < 7; d++) week[d] = closedDays.includes(d) ? { closed: true, ranges: [] } : { ranges: [{ from: toM(a), to: toM(b) || 22 * 60 }] };
     repo.updateStore(s.id, {
       name: { en: f.nameEn, ar: f.nameAr }, about: { en: f.aboutEn, ar: f.aboutAr }, locationText: f.location, phone: f.phone, whatsapp: f.whatsapp || undefined, area: f.area,
       pickup: f.pickup, delivery: f.delivery, deliveryFee: Number(f.fee) || 0, minOrder: Number(f.min) || 0, prepMinutes: Number(f.prep) || 20, deliveryAreas: f.areas,
-      ...(step === 4 ? { week } : {}), wizardStep: nextStep,
+      wizardStep: nextStep,
     });
     setStep(nextStep);
   };
@@ -58,7 +52,7 @@ export function Wizard(_: ScreenProps) {
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: L.row, gap: 10 }}>
           {step > 1 ? <Btn flex v="outline" title={L.t('back')} onPress={() => persist(step - 1)} /> : null}
-          {step < STEPS ? <Btn flex title={L.t('next')} disabled={!canNext} onPress={() => persist(step + 1)} /> : <Btn flex title={L.t('submitStore')} disabled={!(agree.fee && agree.refunds && agree.terms) || s.status === 'pending'} onPress={submit} />}
+          {step < STEPS ? <Btn flex title={L.t('next')} disabled={!canNext} onPress={() => persist(step + 1)} /> : <Btn flex title={L.t('submitStore')} disabled={s.status === 'pending'} onPress={() => (agree.terms ? submit() : app.toast(L.t('needStoreTerms')))} />}
         </View>
         <LinkBtn title={L.t('saveLater')} style={{ alignSelf: 'center' }} onPress={() => { persist(step); app.pop(); }} />
       </View>
@@ -91,11 +85,7 @@ export function Wizard(_: ScreenProps) {
       ) : null}
       {step === 4 ? (
         <>
-          <Field label={L.t('openingHours')} value={hours} onChangeText={setHours} dir="ltr" placeholder="09:00-22:00" />
-          <T size={15} w="s" style={{ marginTop: 12, marginBottom: 8 }}>{L.t('closedDay')}</T>
-          <ChipRow>{WEEKDAYS_SHORT.map((d, i) => <Chip key={i} title={L.tr(d)} selected={closedDays.includes(i)} onPress={() => setClosedDays(closedDays.includes(i) ? closedDays.filter((x) => x !== i) : [...closedDays, i])} />)}</ChipRow>
-          <T size={13} color={C.sub} style={{ marginTop: 10 }}>{`${L.t('addBreak')}, ${L.t('ramadanHours')}, ${L.t('holidays')} → ${L.t('openingHours')}`}</T>
-          <LinkBtn title={L.t('openingHours')} color={C.primary} onPress={() => { persist(4); app.push('hours'); }} />
+          <WeekEditor value={s.week} onChange={(week: Record<number, DayHours>) => repo.updateStore(s.id, { week })} />
         </>
       ) : null}
       {step === 5 ? <StoreFormFields s={s} f={f} set={set} onPick={setPick} part="delivery" /> : null}
@@ -127,7 +117,7 @@ export function Wizard(_: ScreenProps) {
           {s.sells !== 'products' ? (
             <>
               <T size={15} w="s" style={{ marginTop: 14 }}>{L.t('staff')}</T>
-              {s.staff.filter((x) => !x.removed).map((x) => <T key={x.id} size={15}>{`• ${x.name}`}</T>)}
+              {s.staff.filter((x) => !x.removed).map((x) => <T key={x.id} size={15}>{`• ${staffName(x, L.lang)}`}</T>)}
               <Btn style={{ marginTop: 10 }} v="outline" title={L.t('addStaff')} onPress={() => app.push('staffEdit', {})} />
             </>
           ) : null}
@@ -141,12 +131,14 @@ export function Wizard(_: ScreenProps) {
             <T size={14} color={C.sub}>{L.tr(s.about)}</T>
             <T size={13} color={C.sub}>{`${L.t(('s' + s.type) as any)} · ${s.products.length} ${L.t('tProducts')} · ${s.staff.length} ${L.t('staff')}`}</T>
           </Card>
-          <View style={{ marginTop: 12 }}>
-            <SwitchRow title={L.t('agreeFee')} on={agree.fee} onChange={(v) => setAgree({ ...agree, fee: v })} />
-            <SwitchRow title={L.t('agreeRefunds')} on={agree.refunds} onChange={(v) => setAgree({ ...agree, refunds: v })} />
-            <SwitchRow title={L.t('agreeTerms')} on={agree.terms} onChange={(v) => setAgree({ ...agree, terms: v })} />
-            <LinkBtn title={L.t('readTerms')} color={C.primary} onPress={() => app.push('terms')} />
-          </View>
+          <T size={18} w="b" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('storeTermsTitle')}</T>
+          <Card><StoreTermsBody /></Card>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agree.terms }} onPress={() => setAgree({ fee: !agree.terms, refunds: !agree.terms, terms: !agree.terms })} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, marginTop: 14, minHeight: 54 }}>
+            <View style={{ width: 28, height: 28, borderRadius: 7, borderWidth: 2, borderColor: C.primary, backgroundColor: agree.terms ? C.primary : C.card, alignItems: 'center', justifyContent: 'center' }}>
+              {agree.terms ? <Icon name="check" size={18} color={C.white} stroke={2.8} /> : null}
+            </View>
+            <View style={{ flex: 1 }}><T size={16} w="s">{L.t('agreeStoreTerms')}</T></View>
+          </Pressable>
         </>
       ) : null}
       <PhotoSheet store visible={!!pick} onClose={() => setPick(null)} onPicked={(ps) => { if (!ps[0]) return; if (pick === 'licence') repo.updateStore(s.id, { licence: { ...s.licence, photo: ps[0] } }); else repo.updateStore(s.id, pick === 'logo' ? { logo: ps[0] } : { cover: ps[0] }); }} max={1} />

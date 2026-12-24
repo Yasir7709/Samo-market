@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
-import { searchText } from '../core/translate';
+import { searchText, trActions, useTr } from '../core/translate';
 import { isOpenNow, nextOpening, rating, storeAccepting, useDB } from '../data/repo';
 import type { Condition, Item, ItemCategory, Store } from '../data/types';
 import { areaName, areaShort, CONDITIONS, normalizeDigits, timeLabel } from '../i18n';
@@ -95,10 +95,11 @@ export function Home(_: ScreenProps) {
         </View>
         {tab === 'items' ? (
           <Pressable accessibilityLabel={L.t('filters')} onPress={() => setFOpen(true)} style={{ width: 52, height: 52, borderRadius: R.field, backgroundColor: active ? C.primary : C.card, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="settings" size={22} color={active ? C.white : C.ink} />
+            <Icon name="sliders" size={22} color={active ? C.white : C.ink} />
           </Pressable>
         ) : null}
       </View>
+      <TranslateCard />
       <View style={{ marginTop: 14 }}>
         <Segments items={[{ id: 'items', title: L.t('usedItems') }, { id: 'stores', title: L.t('stores') }]} value={tab} onChange={(v) => setTab(v as any)} />
       </View>
@@ -256,5 +257,24 @@ function StoreCard({ s }: { s: Store }) {
         </T>
       </View>
     </Pressable>
+  );
+}
+
+/** Small card on Home (never the Apple window by itself): download the translation languages once, or Not now. */
+function TranslateCard() {
+  const L = useL();
+  const tr = useTr();
+  if (tr.cardHidden || !tr.auto || (tr.status !== 'not_downloaded' && tr.status !== 'downloading')) return null;
+  return (
+    <View style={{ marginTop: 14, backgroundColor: C.card, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: C.border, gap: 10 }}>
+      <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10 }}>
+        <Icon name="globe" color={C.primary} />
+        <View style={{ flex: 1 }}><T size={15} w="s">{L.t('trCardTitle')}</T></View>
+      </View>
+      <View style={{ flexDirection: L.row, gap: 10 }}>
+        <Btn flex small v="outline" title={L.t('notNow')} onPress={trActions.hideCard} />
+        <Btn flex small title={tr.status === 'downloading' ? L.t('trDownloading') : L.t('downloadBtn')} busy={tr.status === 'downloading'} onPress={() => trActions.download()} />
+      </View>
+    </View>
   );
 }

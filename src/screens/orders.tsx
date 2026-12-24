@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
-import { freeCancelUntil, repo, startMs, useDB } from '../data/repo';
+import { freeCancelUntil, repo, staffName, startMs, useDB } from '../data/repo';
+import { lineLabel } from '../data/menu';
 import type { OrderStatus, Refund, StoreOrder } from '../data/types';
 import { ago, cleanPriceInput, clockOf, countdown, dateLabel, dayKeyLabel, parsePrice, PAY_NAMES, STATUS_NAMES, timeLabel, tr } from '../i18n';
 import { REFUND_RULES } from '../strings';
@@ -16,14 +17,14 @@ type Seg = 'holds' | 'purchases' | 'storeOrders' | 'bookings';
 
 export function orderTitle(o: StoreOrder, L: ReturnType<typeof useL>) {
   if (o.kind === 'block') return `${L.t('phoneBooking')}${o.block?.name ? ' · ' + o.block.name : ''}`;
-  return o.lines.map((l) => `${l.qty} ${L.tr(l.name)}`).join(L.rtl ? '، ' : ', ');
+  return o.lines.map((l) => `${l.qty > 1 ? l.qty + ' × ' : ''}${lineLabel(l, L.lang)}`).join(L.rtl ? '، ' : ', ');
 }
 export function orderLine(o: StoreOrder, L: ReturnType<typeof useL>) {
   const c = L.rtl ? '، ' : ', ';
   const db = repo.get();
   if (o.booking) {
     const st = db.stores.find((s) => s.id === o.storeId)?.staff.find((x) => x.id === o.booking!.staffId);
-    return `${dayKeyLabel(o.booking.day, L.lang)} ${Number(o.booking.day.slice(8))}${c}${timeLabel(o.booking.time, L.lang)}${st ? c + st.name : ''}${o.kind === 'block' ? '' : c + L.m(o.total)}`;
+    return `${dayKeyLabel(o.booking.day, L.lang)} ${Number(o.booking.day.slice(8))}${c}${timeLabel(o.booking.time, L.lang)}${st ? c + staffName(st, L.lang) : ''}${o.kind === 'block' ? '' : c + L.m(o.total)}`;
   }
   const how = o.delivery === 'delivery' ? L.t('storeDelivery') : L.t('pickup');
   return `${how}${o.readyAt ? `${c}${timeLabel(o.readyAt, L.lang)}` : ''}${c}${L.m(o.total)}`;
@@ -147,7 +148,7 @@ export function OrderDetail({ params }: ScreenProps) {
       </View>
     );
     else if (o.status === 'ready') footer = <Btn title={L.t('markComplete')} onPress={() => repo.setOrderStatus(o.id, 'completed')} />;
-  } else if (!owner && o.kind !== 'block') {
+  } else if (!owner && o.kind !== 'block' && o.buyerId === me && app.session.role !== 'admin') {
     const open = ['new', 'accepted', 'ready'].includes(o.status);
     footer = (
       <View style={{ gap: 8 }}>
@@ -184,7 +185,7 @@ export function OrderDetail({ params }: ScreenProps) {
         {o.block ? <T size={14} color={C.sub} style={{ marginTop: 8 }}>{[o.block.name, o.block.phone, o.block.note].filter(Boolean).join(' · ')}</T> : null}
       </Card>
       {rf ? (
-        <Notice style={{ marginTop: 16 }} title={`${L.t('refundTitle')}: ${L.m(rf.amount)}`} text={`${refundReasonText(rf, L)}. ${refundStatusText(rf, L)}`} />
+        <Notice style={{ marginTop: 16 }} title={`${L.t('refundTitle')}: ${L.m(rf.amount)}`} text={owner ? refundReasonText(rf, L) : `${refundReasonText(rf, L)}. ${refundStatusText(rf, L)}`} />
       ) : null}
       {o.status === 'noshow' ? <Notice style={{ marginTop: 16 }} text={L.t('noShowNoRefund')} /> : null}
       {o.rejectReason ? <Notice style={{ marginTop: 12 }} text={`${L.t('reasonLbl')}: ${o.rejectReason}`} /> : null}
@@ -212,7 +213,10 @@ export function OrderDetail({ params }: ScreenProps) {
             {L.t('receipt')}
           </T>
           {o.lines.map((l) => (
-            <KV key={l.productId + (l.options ?? '')} k={`${l.qty} × ${L.tr(l.name)}${l.options ? ` (${l.options})` : ''}`} v={L.m(l.qty * l.price)} />
+            <View key={l.productId + (l.options ?? '') + (l.note ?? '')}>
+              <KV k={`${l.qty > 1 ? l.qty + ' × ' : ''}${lineLabel(l, L.lang)}`} v={L.m(l.qty * l.price)} />
+              {l.note ? <T size={13} color={C.sub}>{L.t('noteShown', { n: l.note })}</T> : null}
+            </View>
           ))}
           {o.discount ? <InfoLine k={L.t('discountLine')} v={L.m(-o.discount)} info={L.t('infoDiscountLine')} minus /> : null}
           {o.kind === 'order' ? <InfoLine k={o.delivery === 'delivery' ? L.t('delivery') : L.t('pickup')} v={o.deliveryFee ? L.m(o.deliveryFee) : L.t('free')} info={o.deliveryFee ? L.t('infoDeliveryLine') : undefined} /> : null}

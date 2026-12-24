@@ -10,6 +10,7 @@ import { Avatar, Btn, Card, Chip, ChipRow, Empty, Field, Gap, Header, KV, LinkBt
 import { useTitle } from './bits';
 import { CATS } from './home';
 import type { ScreenProps } from './registry';
+import { PhotoGrid } from '../ui/photos';
 import { AreaSheet, BALANCE_METHODS, ItemRow, PayMethods, PhotoSheet, statusLabel } from './shared';
 
 const feeOf = (price: number, rate: number) => (isNaN(price) || price <= 0 ? 0 : round2((price * rate) / 100));
@@ -98,23 +99,7 @@ export function PostEdit({ params }: ScreenProps) {
   return (
     <Screen header={<Header title={editing ? L.t('editItem') : L.t('sellItem')} />} footer={blocked ? <Btn title={L.t('payX', { p: L.m(due.balance) })} onPress={() => setPayOpen(true)} /> : <Btn title={editing ? L.t('saveChanges') : L.t('postItem')} onPress={submit} />}>
       {blocked ? <Notice style={{ marginBottom: 16 }} title={L.t('blockedTitle')} text={L.t('blockedText', { p: L.m(due.balance), d: due.days })} /> : null}
-      <ChipRow>
-        {photos.map((ph, i) => (
-          <View key={`${ph}-${i}`}>
-            <Pressable onPress={() => app.viewPhotos(photos, i)}><Pic pic={ph} w={84} h={84} radius={10} /></Pressable>
-            <Pressable accessibilityLabel="remove photo" onPress={() => setPhotos(photos.filter((_, j) => j !== i))} hitSlop={6} style={{ position: 'absolute', top: 4, [L.end]: 4, width: 24, height: 24, borderRadius: 12, backgroundColor: C.label, alignItems: 'center', justifyContent: 'center' } as any}>
-              <Icon name="x" size={14} color={C.white} stroke={2.4} />
-            </Pressable>
-          </View>
-        ))}
-        {photos.length < 6 ? (
-          <Pressable onPress={() => setPhotoOpen(true)} style={{ width: 84, height: 84, borderRadius: 10, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.primary, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: C.card }}>
-            <Icon name="camera" size={22} color={C.primary} />
-            <T size={12} w="s" color={C.primary} center lh={15}>{L.t('addPhoto')}</T>
-          </Pressable>
-        ) : null}
-      </ChipRow>
-      <T size={12} color={C.sub} style={{ marginTop: 6 }}>{L.t('photosMax')} · {photos.length}/6</T>
+      <PhotoGrid pics={photos} onChange={setPhotos} max={6} onAdd={() => setPhotoOpen(true)} />
       <Field style={{ marginTop: 16 }} label={L.t('whatSelling')} value={title} onChangeText={setTitle} placeholder={L.t('titlePh')} maxLength={80} />
       <Field style={{ marginTop: 16 }} label={L.t('priceSar')} value={price} onChangeText={(s) => setPrice(cleanPriceInput(s))} keyboardType="decimal-pad" placeholder="0" dir="ltr" suffix={L.t('riyals')} />
       <FeeLine price={p} />

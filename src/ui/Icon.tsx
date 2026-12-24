@@ -4,7 +4,7 @@ import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 export type IconName =
   | 'home' | 'chat' | 'plus' | 'receipt' | 'user' | 'search' | 'pin' | 'back' | 'forward' | 'down'
   | 'heart' | 'heartFill' | 'check' | 'camera' | 'image' | 'flag' | 'x' | 'info' | 'clock' | 'store'
-  | 'tag' | 'grid' | 'settings' | 'trash' | 'edit' | 'bell' | 'minus' | 'send' | 'shield' | 'chart' | 'list' | 'box';
+  | 'tag' | 'grid' | 'settings' | 'trash' | 'edit' | 'bell' | 'minus' | 'send' | 'shield' | 'chart' | 'list' | 'box' | 'sliders' | 'more' | 'phone' | 'drag' | 'globe' | 'wifiOff';
 
 const P: Record<IconName, (c: string) => React.ReactNode> = {
   home: (c) => <Path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" stroke={c} />,
@@ -77,6 +77,29 @@ const P: Record<IconName, (c: string) => React.ReactNode> = {
   minus: (c) => <Path d="M5 12h14" stroke={c} />,
   send: (c) => <Path d="M4 12 20 4l-5 16-3-7zM12 13l8-9" stroke={c} />,
   shield: (c) => <Path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6zM9 12l2.2 2.2L15.5 10" stroke={c} />,
+  sliders: (c) => (
+    <>
+      <Path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke={c} />
+      <Circle cx={15} cy={7} r={2} stroke={c} />
+      <Circle cx={9} cy={17} r={2} stroke={c} />
+    </>
+  ),
+  more: (c) => (
+    <>
+      <Circle cx={6} cy={12} r={1.3} stroke={c} fill={c} />
+      <Circle cx={12} cy={12} r={1.3} stroke={c} fill={c} />
+      <Circle cx={18} cy={12} r={1.3} stroke={c} fill={c} />
+    </>
+  ),
+  phone: (c) => <Path d="M6.5 4h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5L16 13l4 1.5v3A2 2 0 0 1 18 19.5 15.5 15.5 0 0 1 4.5 6 2 2 0 0 1 6.5 4z" stroke={c} />,
+  drag: (c) => <Path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke={c} />,
+  globe: (c) => (
+    <>
+      <Circle cx={12} cy={12} r={8.5} stroke={c} />
+      <Path d="M3.5 12h17M12 3.5c2.5 2.5 3.5 5.5 3.5 8.5s-1 6-3.5 8.5c-2.5-2.5-3.5-5.5-3.5-8.5s1-6 3.5-8.5z" stroke={c} />
+    </>
+  ),
+  wifiOff: (c) => <Path d="M4 4l16 16M8.5 16a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 5-2.6M14.5 10a10 10 0 0 1 4.5 2.5M2 9a14 14 0 0 1 4-2.5M12 19.5v.01" stroke={c} />,
   chart: (c) => <Path d="M4 20h16M7 16v-5M12 16V7M17 16v-8" stroke={c} />,
   list: (c) => <Path d="M8 6h12M8 12h12M8 18h12M4 6h.5M4 12h.5M4 18h.5" stroke={c} />,
   box: (c) => <Path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5zM4 7.5l8 3.5 8-3.5M12 11v9" stroke={c} />,

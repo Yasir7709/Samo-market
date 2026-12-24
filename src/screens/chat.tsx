@@ -1,15 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
-import { translateText } from '../core/translate';
+import { detectLang, useTranslated } from '../core/translate';
 import { isArabic, repo, useDB } from '../data/repo';
 import type { Message } from '../data/types';
 import { ago, clockOf, countdown, timeLabel } from '../i18n';
 import { C, F, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
-import { Chip, ChipRow, Empty, Header, LinkBtn, Pic, Screen, T, useInterval } from '../ui/kit';
-import { useTitle } from './bits';
+import { closeOnTap, dismissThen, useKbInset } from '../ui/keyboard';
+import { Choice, Chip, ChipRow, Empty, Header, IconBtn, Pic, Screen, Sheet, T, useInterval } from '../ui/kit';
+import { TrLink, useTitle } from './bits';
 import type { ScreenProps } from './registry';
 import { PhotoSheet } from './shared';
 
@@ -69,26 +70,30 @@ export function Chats(_: ScreenProps) {
   );
 }
 
+/** One message. Other people's messages follow Auto translate; your own messages never show "Translate". */
 function Bubble({ m, mine }: { m: Message; mine: boolean }) {
   const app = useApp();
   const L = useL();
-  const [tr, setTr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const arabic = isArabic(m.text);
-  const other = m.text && (arabic ? L.lang !== 'ar' : L.lang === 'ar');
+  const lang = detectLang(m.text || ' ');
+  const tr = useTranslated(!mine && m.text ? { orig: lang, [lang]: m.text } : undefined, L.lang);
   const side = mine ? (L.rtl ? 'flex-start' : 'flex-end') : L.rtl ? 'flex-end' : 'flex-start';
-  const shown = tr ?? m.text;
+  const shown = mine ? m.text : tr.text.trim() ? tr.text : m.text;
   const shownArabic = isArabic(shown);
+  const pics = m.photos ?? (m.photo ? [m.photo] : []);
   return (
     <View style={{ alignSelf: side, maxWidth: '80%' }}>
-      <View style={{ backgroundColor: mine ? C.primary : C.card, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 9 }}>
-        {m.photo ? (
-          <Pressable onPress={() => app.viewPhotos([m.photo!])}>
-            <Pic pic={m.photo} w={200} h={160} radius={10} />
-          </Pressable>
+      <View style={{ backgroundColor: mine ? C.primary : C.card, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8 }}>
+        {pics.length ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: shown ? 6 : 0 }}>
+            {pics.map((p, i) => (
+              <Pressable key={i} onPress={() => app.viewPhotos(pics, i)}>
+                <Pic pic={p} w={pics.length > 1 ? 110 : 210} h={pics.length > 1 ? 110 : 170} radius={10} />
+              </Pressable>
+            ))}
+          </View>
         ) : null}
         {shown ? (
-          <T size={16} color={mine ? C.white : C.ink} align={shownArabic ? 'right' : 'left'} style={{ writingDirection: shownArabic ? 'rtl' : 'ltr' }}>
+          <T size={16} color={mine ? C.white : C.ink} align={shownArabic ? 'right' : 'left'} style={{ writingDirection: shownArabic ? 'rtl' : 'ltr', paddingHorizontal: 4 }}>
             {shown}
           </T>
         ) : null}
@@ -96,22 +101,7 @@ function Bubble({ m, mine }: { m: Message; mine: boolean }) {
           {timeLabel(clockOf(m.at), L.lang)}
         </T>
       </View>
-      {other ? (
-        <Pressable
-          hitSlop={6}
-          onPress={async () => {
-            if (tr) return setTr(null);
-            setBusy(true);
-            const out = await translateText(m.text, arabic ? 'ar' : 'en', L.lang);
-            setBusy(false);
-            if (out) setTr(out);
-          }}
-        >
-          <T size={12} color={C.sub} align={side === 'flex-end' ? 'right' : 'left'}>
-            {busy ? L.t('translating') : tr ? L.t('showOriginal') : L.t('translate')}
-          </T>
-        </Pressable>
-      ) : null}
+      {!mine ? <TrLink link={tr.link} onPress={tr.toggle} align={side === 'flex-end' ? 'right' : 'left'} /> : null}
     </View>
   );
 }
@@ -121,8 +111,11 @@ export function ChatThread({ params }: ScreenProps) {
   const L = useL();
   const db = useDB();
   const insets = useSafeAreaInsets();
+  const kb = useKbInset();
   const [text, setText] = useState('');
+  const [attach, setAttach] = useState<string[]>([]);
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
   const sv = useRef<ScrollView>(null);
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
@@ -132,72 +125,77 @@ export function ChatThread({ params }: ScreenProps) {
     if (c) repo.markRead(c.id, me);
     setTimeout(() => sv.current?.scrollToEnd({ animated: false }), 50);
   }, [c?.messages.length]);
+  useEffect(() => {
+    if (kb.shown) setTimeout(() => sv.current?.scrollToEnd({ animated: true }), 80);
+  }, [kb.shown]);
   const it = c ? db.items.find((x) => x.id === c.itemId) : undefined;
   const itemTitle = useTitle(it?.title);
   if (!c) return null;
   const otherId = c.buyerId === me ? c.sellerId : c.buyerId;
   const other = repo.user(otherId);
   const iBlocked = !!db.users.find((u) => u.id === me)?.blocked.includes(otherId);
-  const send = (s: string, photo?: string) => {
-    repo.sendMessage(c.id, me, s, photo);
+  // Choosing a photo never sends it: it waits above the text box until Send.
+  const send = (s: string) => {
+    if (!s.trim() && !attach.length) return;
+    repo.sendMessage(c.id, me, s, attach);
     setText('');
+    setAttach([]);
   };
-  const holdLine = it?.status === 'hold' && it.hold?.buyerId === c.buyerId ? `${L.t('onHold')} · ${countdown(it.hold.until - Date.now())}` : it?.status === 'sold' ? L.t('sold') : null;
+  const onHold = it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
+  const holdLine = onHold ? `${L.t('onHold')} · ${countdown(it!.hold!.until - Date.now())}` : it?.status === 'sold' ? L.t('sold') : null;
+  const quick = onHold ? [L.t('quickOnWay'), L.t('quickWhere'), L.t('quickChangeTime')] : [L.t('quick1'), L.t('quick2'), L.t('quick3')];
   const rtlText = /[؀-ۿ]/.test(text) || (!text && L.rtl);
+  const can = !!text.trim() || attach.length > 0;
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Header
-          title={other?.name}
-          right={
-            <View style={{ flexDirection: L.row, gap: 4 }}>
-              <LinkBtn title={iBlocked ? L.t('unblockUser') : L.t('blockUser')} onPress={() => { repo.toggleBlock(me, otherId); if (!iBlocked) app.toast(L.t('blockedNote')); }} />
-              <LinkBtn title={L.t('reportUser')} onPress={() => { repo.report('user', otherId, me, 'chat'); app.toast(L.t('reportSent')); }} />
-            </View>
-          }
-        />
+    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} {...closeOnTap}>
+      <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
+        <Header title={other?.name} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (
           <Pressable onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', marginHorizontal: PAD, padding: 10, backgroundColor: C.card, borderRadius: 12 }}>
             <Pic pic={it.photos[0]} w={48} h={48} radius={8} />
             <View style={{ flex: 1 }}>
-              <T size={15} w="s">
-                {itemTitle}
-              </T>
-              <T size={14} w="b" color={C.primary}>
-                {L.m(it.price)}
-              </T>
-              {holdLine ? (
-                <T size={13} color={C.sub}>
-                  {holdLine}
-                </T>
-              ) : null}
+              <T size={15} w="s">{itemTitle}</T>
+              <T size={14} w="b" color={C.primary}>{L.m(it.price)}</T>
+              {holdLine ? <T size={13} color={C.sub}>{holdLine}</T> : null}
             </View>
             <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
           </Pressable>
         ) : null}
-        <View style={{ marginHorizontal: PAD, marginTop: 8, backgroundColor: C.notice, borderRadius: 10, padding: 10 }}>
-          <T size={13}>{iBlocked ? L.t('blockedNote') : L.t('safetyTip')}</T>
-        </View>
-        <ScrollView ref={sv} style={{ flex: 1 }} contentContainerStyle={{ padding: PAD, gap: 8 }} keyboardShouldPersistTaps="handled" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
-          {c.messages.map((m) => (
-            <Bubble key={m.id} m={m} mine={m.from === me} />
-          ))}
+        {!kb.shown ? (
+          <View style={{ marginHorizontal: PAD, marginTop: 8, backgroundColor: C.notice, borderRadius: 10, padding: 10 }}>
+            <T size={13}>{iBlocked ? L.t('blockedNote') : L.t('safetyTip')}</T>
+          </View>
+        ) : null}
+        <ScrollView ref={sv} style={{ flex: 1 }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
+          {c.messages.map((m) => <Bubble key={m.id} m={m} mine={m.from === me} />)}
         </ScrollView>
-        <View style={{ paddingBottom: 8, paddingHorizontal: PAD }}>
+        <View style={{ paddingTop: 10, paddingBottom: 8, paddingHorizontal: PAD, borderTopWidth: 1, borderTopColor: C.border }}>
           <ChipRow>
-            {[L.t('quick1'), L.t('quick2'), L.t('quick3')].map((q) => (
-              <Chip key={q} title={q} onPress={() => send(q)} />
-            ))}
+            {quick.map((q) => <Chip key={q} title={q} onPress={() => send(q)} />)}
           </ChipRow>
         </View>
-        <View style={{ flexDirection: L.row, alignItems: 'flex-end', gap: 8, paddingHorizontal: PAD, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 10), borderTopWidth: 1, borderTopColor: C.border }}>
-          <Pressable accessibilityLabel={L.t('photo')} onPress={() => setPhotoOpen(true)} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border }}>
+        {attach.length ? (
+          <View style={{ paddingHorizontal: PAD, paddingTop: 6 }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 8, paddingRight: 8 }}>
+              {attach.map((p, i) => (
+                <View key={p + i}>
+                  <Pic pic={p} w={72} h={72} radius={10} />
+                  <Pressable accessibilityLabel={L.t('removePhoto')} hitSlop={8} onPress={() => setAttach(attach.filter((_, j) => j !== i))} style={{ position: 'absolute', top: -8, right: -8, width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(28,30,22,0.88)', borderWidth: 2, borderColor: C.white, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="x" size={14} color={C.white} stroke={2.6} />
+                  </Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+        <View style={{ flexDirection: L.row, alignItems: 'flex-end', gap: 8, paddingHorizontal: PAD, paddingTop: 8, paddingBottom: kb.shown ? 8 : Math.max(insets.bottom, 10) }}>
+          <Pressable accessibilityLabel={L.t('photo')} onPress={() => dismissThen(() => setPhotoOpen(true))} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border }}>
             <Icon name="camera" size={22} color={C.primary} />
           </Pressable>
           <TextInput
             value={text}
             onChangeText={setText}
-            placeholder={L.t('typeMessage')}
+            placeholder={attach.length ? L.t('captionPh') : L.t('typeMessage')}
             placeholderTextColor="#8C8C7A"
             multiline
             style={{
@@ -206,14 +204,21 @@ export function ChatThread({ params }: ScreenProps) {
               ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
             }}
           />
-          <Pressable accessibilityLabel={L.t('send')} onPress={() => send(text)} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: text.trim() ? C.primary : C.tab, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="send" size={22} color={text.trim() ? C.white : C.sub} rtl={L.rtl} />
+          <Pressable accessibilityLabel={L.t('send')} onPress={() => send(text)} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: can ? C.primary : C.tab, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="send" size={22} color={can ? C.white : C.sub} rtl={L.rtl} />
           </Pressable>
         </View>
-      </KeyboardAvoidingView>
-      <PhotoSheet visible={photoOpen} onClose={() => setPhotoOpen(false)} onPicked={(ps) => ps[0] && send('', ps[0])} max={1} />
+      </View>
+      <PhotoSheet visible={photoOpen} onClose={() => setPhotoOpen(false)} onPicked={(ps) => setAttach((a) => [...a, ...ps].slice(0, 6))} max={Math.max(1, 6 - attach.length)} />
+      <Sheet visible={menu} onClose={() => setMenu(false)}>
+        <View style={{ gap: 10 }}>
+          <Choice title={iBlocked ? L.t('unblockUser') : L.t('blockUser')} left={<Icon name="shield" />} onPress={() => { repo.toggleBlock(me, otherId); setMenu(false); if (!iBlocked) app.toast(L.t('blockedNote')); }} />
+          <Choice title={L.t('reportUser')} left={<Icon name="flag" color={C.brown} />} onPress={() => { repo.report('user', otherId, me, 'chat'); setMenu(false); app.toast(L.t('reportSent')); }} />
+        </View>
+      </Sheet>
     </View>
   );
 }
 
 export const _s = Screen;
+

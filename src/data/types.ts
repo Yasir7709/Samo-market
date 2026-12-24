@@ -61,6 +61,7 @@ export interface Message {
   text: string;
   at: number;
   photo?: Pic;
+  photos?: Pic[]; // several photos in one message
 }
 
 export interface Chat {
@@ -111,12 +112,24 @@ export interface LedgerEntry {
   note?: L10n;
 }
 
-export interface ProductOption {
+/** Option groups: sizes (one, own price), choices (one, e.g. sauce), extras (many, + price), remove (many, no price). */
+export type OptKind = 'size' | 'choice' | 'extra' | 'remove';
+export interface OptChoice {
   id: string;
   name: L10n;
-  choices: { id: string; name: L10n; extra: number }[];
-  multi?: boolean; // extras (many) vs size (one)
+  price: number; // size: full price; choice/extra: added price; remove: 0
+  available: boolean;
 }
+export interface OptGroup {
+  id: string;
+  kind: OptKind;
+  name: L10n;
+  required?: boolean; // choices only (sizes are always required)
+  max?: number; // extras: most the customer can pick
+  choices: OptChoice[];
+}
+/** Why a product can't be returned (picked from a list, never free text). */
+export type NoReturn = 'food' | 'custom' | 'hygiene' | 'digital';
 
 export interface Product {
   id: string;
@@ -129,12 +142,14 @@ export interface Product {
   category?: string;
   minutes?: number; // service duration
   prepMinutes?: number;
-  options?: ProductOption[];
+  options?: OptGroup[];
+  calories?: number;
+  sellHours?: Range; // daily hours when it is sold (minutes from midnight)
   ingredients?: L10n;
   allergy?: L10n;
   stock?: number;
   returnable?: boolean;
-  noReturnReason?: L10n;
+  noReturn?: NoReturn;
   available: boolean;
   soldOutToday?: string; // dayKey
   staffIds?: string[]; // services: which staff can do it (empty = all)
@@ -153,7 +168,8 @@ export interface DayHours {
 
 export interface Staff {
   id: string;
-  name: string;
+  name: string; // English name
+  nameAr?: string; // Arabic name (shown when the app is in Arabic)
   photo?: Pic;
   serviceIds: string[]; // empty = all services
   hours?: Record<number, DayHours>; // per weekday; default = store hours
@@ -193,6 +209,7 @@ export interface Store {
   ramadan?: Record<number, DayHours>;
   ramadanOn?: boolean;
   holidays: string[]; // dayKeys closed
+  savedGroups?: OptGroup[]; // option groups the store saved to reuse on many products
   pickup: boolean;
   delivery: boolean;
   deliveryAreas: AreaId[];
@@ -215,7 +232,7 @@ export interface Store {
   staff: Staff[];
   offers: Offer[];
   wizardStep?: number;
-  agreedAt?: number;
+  agreedAt?: number; // agreed to the store terms (last step of Add my store)
 }
 
 export type OrderStatus = 'new' | 'accepted' | 'ready' | 'completed' | 'cancelled' | 'noshow';
@@ -224,8 +241,10 @@ export interface OrderLine {
   productId: string;
   name: L10n;
   qty: number;
-  price: number; // unit price incl. chosen options
-  options?: string; // e.g. "Large, extra cheese"
+  price: number; // unit price incl. chosen options, saved when ordered (never changes later)
+  options?: string; // old orders: e.g. "Large"
+  picks?: L10n; // every choice in both languages, e.g. "Large, extra cheese, no salt"
+  note?: string; // customer note, e.g. the text on a cake
 }
 
 export interface StoreOrder {
@@ -243,6 +262,7 @@ export interface StoreOrder {
   fee: number; // 10% of total (0 when refunded or a phone booking)
   extraFee: number; // the user's earlier unpaid fee paid in the same payment (goes to the app)
   extraFeeNote?: L10n;
+  extraSaleId?: string; // the earlier used-item sale that fee belongs to (Admin only)
   creditUsed: number; // app balance used
   charged: number; // paid by card / Apple Pay = total + extraFee − creditUsed
   status: OrderStatus;
@@ -331,10 +351,12 @@ export interface Settings {
   refundChoiceDays: number; // after this the refund goes to the card
   returnDays: number; // unused shop products can be returned
   categories: L10n[];
+  cardCostPct?: number; // estimated card / Apple Pay processing cost, % of what the customer paid
 }
 
 export interface DB {
   version: number;
+  patch?: number; // small data updates applied once (keeps saved stores, orders and balances)
   users: User[];
   items: Item[];
   chats: Chat[];

@@ -10,6 +10,7 @@ import { C, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Btn, Mark, T } from '../ui/kit';
 import { PhotoViewer } from '../ui/PhotoViewer';
+import { DoneBar } from '../ui/keyboard';
 import { AppCtx, Ctx, makeL, PayRequest, Route, Session, ToastOpts } from './ctx';
 import { playChime } from './sound';
 
@@ -46,10 +47,23 @@ function useKeepAwake(on: boolean) {
     };
   }, [on]);
 }
+/** Online or not, on phones and tablets (expo-network) and in the web preview. */
 function useOnline() {
   const [online, setOnline] = useState(true);
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (Platform.OS !== 'web') {
+      let sub: { remove: () => void } | null = null;
+      try {
+        const Net = require('expo-network');
+        const apply = (st: any) => setOnline(!(st?.isConnected === false || st?.isInternetReachable === false));
+        Net.getNetworkStateAsync().then(apply).catch(() => {});
+        sub = Net.addNetworkStateListener(apply);
+      } catch {
+        sub = null;
+      }
+      return () => sub?.remove();
+    }
+    if (typeof window === 'undefined') return;
     const up = () => setOnline(true), down = () => setOnline(false);
     window.addEventListener('online', up);
     window.addEventListener('offline', down);
@@ -244,6 +258,12 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
             </View>
           </View>
         ) : null}
+        {!online && !storeMode ? (
+          <View pointerEvents="none" style={{ position: 'absolute', left: PAD - 4, right: PAD - 4, top: insets.top + 6, zIndex: 85, backgroundColor: C.brown, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, flexDirection: L.row, alignItems: 'center', gap: 8 }}>
+            <Icon name="wifiOff" size={18} color={C.white} />
+            <View style={{ flex: 1 }}><T size={13} w="s" color={C.white}>{L.t('offlineBanner')}</T></View>
+          </View>
+        ) : null}
         {toasts.length ? (
           <Pressable
             onPress={() => {
@@ -277,6 +297,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
           </Pressable>
         ) : null}
         {payReq ? <TestPaySheet req={payReq} onDone={(ok) => { payReq.resolve(ok); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}
+        <DoneBar label={L.t('done')} rtl={L.rtl} />
         {viewer ? <PhotoViewer pics={viewer.pics} start={viewer.index} onClose={() => setViewer(null)} width={width} height={height} /> : null}
       </View>
     </Ctx.Provider>

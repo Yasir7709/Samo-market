@@ -1,8 +1,10 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleProp, Text, TextInput, TextInputProps,
+  ActivityIndicator, Animated, Image, Platform, Pressable, ScrollView, StyleProp, Text, TextInput, TextInputProps,
   TextStyle, View, ViewStyle,
 } from 'react-native';
+import { picUri } from '../core/pics';
+import { closeOnTap, useKbInset, useKeyboard } from './keyboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
 import { Art } from '../art/Art';
@@ -113,9 +115,45 @@ export function Pic({ pic, w, h, radius = 0, style, contain }: { pic?: string; w
       </View>
     );
   }
+  return <PhotoPic uri={picUri(pic)} box={box} style={style} contain={contain} />;
+}
+
+/** A real photo: a light pulse while it loads, then the photo. If the file is gone, a photo icon (never an empty box). */
+function PhotoPic({ uri, box, style, contain }: { uri: string; box: ViewStyle; style?: StyleProp<ViewStyle>; contain?: boolean }) {
+  const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading');
+  const [tries, setTries] = useState(0);
+  const pulse = useRef(new Animated.Value(0.45)).current;
+  useEffect(() => {
+    setState('loading');
+  }, [uri]);
+  useEffect(() => {
+    if (state !== 'loading') return;
+    const a = Animated.loop(Animated.sequence([
+      Animated.timing(pulse, { toValue: 1, duration: 650, useNativeDriver: Platform.OS !== 'web' }),
+      Animated.timing(pulse, { toValue: 0.45, duration: 650, useNativeDriver: Platform.OS !== 'web' }),
+    ]));
+    a.start();
+    return () => a.stop();
+  }, [state]);
   return (
     <View style={[box, style]}>
-      <Image source={{ uri: pic }} style={{ width: '100%', height: '100%' }} resizeMode={contain ? 'contain' : 'cover'} />
+      <Image
+        key={tries}
+        source={{ uri }}
+        style={{ width: '100%', height: '100%', opacity: state === 'ok' ? 1 : 0 }}
+        resizeMode={contain ? 'contain' : 'cover'}
+        onLoad={() => setState('ok')}
+        onError={() => {
+          if (tries < 1) setTimeout(() => setTries((n) => n + 1), 600);
+          else setState('error');
+        }}
+      />
+      {state === 'loading' ? <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#E6E0D4', opacity: pulse }} /> : null}
+      {state === 'error' ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="image" size={26} color={C.dim} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -230,6 +268,9 @@ export function Screen({
   contentStyle?: StyleProp<ViewStyle>; refScroll?: React.RefObject<ScrollView | null>;
 }) {
   const insets = useSafeAreaInsets();
+  const kb = useKbInset();
+  const layerApi = useRef<HostT | null>(null);
+  const hostVal = useRef<HostT>({ set: (id, el) => layerApi.current?.set(id, el) }).current;
   const own = useRef<ScrollView>(null);
   const sv = refScroll ?? own;
   const content = useRef<View>(null);
@@ -271,13 +312,16 @@ export function Screen({
   );
   return (
     <ScrollCtx.Provider value={ctx}>
-      <View style={{ flex: 1, backgroundColor: bg, paddingTop: top ? insets.top : 0 }}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {header}
-          <View style={{ flex: 1 }}>{body}</View>
-          {footer ? <Footer>{footer}</Footer> : null}
-        </KeyboardAvoidingView>
+      <View style={{ flex: 1, backgroundColor: bg, paddingTop: top ? insets.top : 0 }} {...closeOnTap}>
+        <HostCtx.Provider value={hostVal}>
+          <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
+            {header}
+            <View style={{ flex: 1 }}>{body}</View>
+            {footer ? <Footer>{footer}</Footer> : null}
+          </View>
+        </HostCtx.Provider>
         {sheets}
+        <SheetLayer api={layerApi} />
       </View>
     </ScrollCtx.Provider>
   );
@@ -285,8 +329,9 @@ export function Screen({
 
 export function Footer({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
+  const k = useKeyboard();
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bg, paddingHorizontal: PAD, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4 }}>
+    <View style={{ borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bg, paddingHorizontal: PAD, paddingTop: 12, paddingBottom: k.shown ? 10 : Math.max(insets.bottom, 12) + 4 }}>
       {children}
     </View>
   );
@@ -476,7 +521,7 @@ export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) =
       accessibilityState={{ checked: on }}
       onPress={() => onChange(!on)}
       hitSlop={8}
-      style={{ width: 54, height: 32, borderRadius: 16, backgroundColor: on ? C.ink : C.dim, padding: 3, alignItems: on ? onSide : offSide, justifyContent: 'center' }}
+      style={{ width: 54, height: 32, borderRadius: 16, backgroundColor: on ? C.primary : C.dim, padding: 3, alignItems: on ? onSide : offSide, justifyContent: 'center' }}
     >
       <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: C.white }} />
     </Pressable>
@@ -630,19 +675,38 @@ export function Empty({ text, icon = 'box' }: { text: string; icon?: IconName })
 }
 
 // ---------- bottom sheet (inside the phone, not a system dialog) ----------
-export function Sheet({ visible, onClose, children, dim = true }: { visible: boolean; onClose?: () => void; children: React.ReactNode; dim?: boolean }) {
+type HostT = { set: (id: string, el: React.ReactNode | null) => void };
+const HostCtx = createContext<HostT | null>(null);
+let sheetN = 0;
+/** Popups opened from inside a page (e.g. the time picker in the hours list) float over the whole screen. */
+function SheetLayer({ api }: { api: React.MutableRefObject<HostT | null> }) {
+  const [m, setM] = useState<Record<string, React.ReactNode>>({});
+  api.current = { set: (id, el) => setM((p) => (el === null && !(id in p) ? p : { ...p, [id]: el })) };
+  return <>{Object.entries(m).map(([id, el]) => (el ? <React.Fragment key={id}>{el}</React.Fragment> : null))}</>;
+}
+
+export function Sheet(props: { visible: boolean; onClose?: () => void; children: React.ReactNode; dim?: boolean }) {
+  const host = useContext(HostCtx);
+  const id = useRef(`s${++sheetN}`).current;
+  React.useLayoutEffect(() => {
+    if (host) host.set(id, props.visible ? <SheetView {...props} /> : null);
+  });
+  React.useEffect(() => () => host?.set(id, null), []);
+  return host ? null : <SheetView {...props} />;
+}
+
+function SheetView({ visible, onClose, children, dim = true }: { visible: boolean; onClose?: () => void; children: React.ReactNode; dim?: boolean }) {
   const insets = useSafeAreaInsets();
+  const kb = useKbInset();
   if (!visible) return null;
   return (
-    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 50 }}>
+    <View ref={kb.ref} onLayout={kb.onLayout} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 50, paddingBottom: kb.pad }} {...closeOnTap}>
       <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: dim ? C.overlay : 'transparent' }} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={{ backgroundColor: C.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: PAD, paddingTop: 26, paddingBottom: Math.max(insets.bottom, 16) + 8, maxHeight: 640 }}>
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            {children}
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
+      <View style={{ backgroundColor: C.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: PAD, paddingTop: 26, paddingBottom: kb.shown ? 12 : Math.max(insets.bottom, 16) + 8, maxHeight: 640 }}>
+        <ScrollView bounces={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}>
+          {children}
+        </ScrollView>
+      </View>
     </View>
   );
 }

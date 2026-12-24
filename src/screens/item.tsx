@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { trActions } from '../core/translate';
 import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
@@ -46,6 +47,8 @@ export function ItemPage({ params }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const it = db.items.find((x) => x.id === params.itemId);
   const [page, setPage] = useState(0);
+  // Opening a post tries any failed translation again.
+  useEffect(() => trActions.retry(), [params.itemId]);
   const [w, setW] = useState(app.width);
   const [reportOpen, setReportOpen] = useState(false);
   const [, tick] = useState(0);

@@ -1,11 +1,11 @@
 // End-to-end flows (a–j) against the data layer, compiled to plain JS.
-// Usage: npx tsc src/data/repo.ts src/core/translate.ts --outDir <dir> --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react
+// Usage: npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/core/translate.ts --outDir <dir> --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react
 //        node scripts/flows-test.js <dir>
 const Module = require('module');
 const path = require('path');
 const orig = Module._load;
 Module._load = function (req, ...rest) {
-  if (req === '@react-native-async-storage/async-storage') return { default: { getItem: async () => null, setItem: async () => {} } };
+  if (req === '@react-native-async-storage/async-storage') return { __esModule: true, default: { getItem: async () => null, setItem: async () => {} } };
   if (req === 'react') return { useSyncExternalStore: () => null, useEffect: () => {}, useState: (v) => [v, () => {}] };
   if (req === 'react-native') return { Platform: { OS: 'web' } };
   return orig.call(this, req, ...rest);
@@ -15,6 +15,7 @@ const R = require(path.join(dir, 'data', 'repo.js'));
 const core = require(path.join(dir, 'data', 'core.js'));
 const people = require(path.join(dir, 'data', 'people.js'));
 const { translateText } = require(path.join(dir, 'core', 'translate.js'));
+const pay = require(path.join(dir, 'data', 'payments.js'));
 const { repo, balanceOf, quote, freeTimes, storeAccepting, isOpenNow, storeStats, feeTotals } = R;
 const { dayKey } = require(path.join(dir, 'i18n.js'));
 let fails = 0;
@@ -42,6 +43,15 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   const o1 = db().orders.find((o) => o.id === b1);
   ok(!!b1 && bal('u_new') === 0, 'paid SAR 33 → balance 0');
   ok(o1.total === 30 && o1.fee === 3, 'the store sees SAR 30; its 10% fee is on SAR 30 only (SAR 3)');
+  const p1 = pay.paymentRows(db()).find((r) => r.orderId === b1);
+  ok(p1.customerPaid === 33 && p1.storeOrder === 30 && p1.saleFee === 3 && p1.storeReceives === 27 && p1.appEarns === 6, 'Admin payment: paid 33 = order 30 + sale fee 3; store receives 27; app earns 6 (10% fee 3 + sale fee 3)');
+  ok(p1.saleId && db().sales.find((x) => x.id === p1.saleId).itemId === item, 'the unpaid sale fee links to that sale');
+  ok(p1.cardCost === 0.5 && p1.appKeeps === 5.5 && p1.status === 'paid', 'estimated card cost 1.5% (0.50); app keeps 5.50; status paid');
+  const wk = R.storeStats(db(), 'st_barber1', 3650);
+  ok(Math.abs(wk.sales - wk.orders.reduce((a, o) => a + o.total, 0)) < 0.01, 'store sales are store order totals only (no customer fee or balance)');
+  const t0 = pay.paymentTotals(db(), pay.paymentRows(db()), pay.periodStart('today'));
+  ok(t0.storeFees >= 3 && t0.saleFeesCollected >= 3, 'today totals keep 10% store fees and 3% sale fees separate');
+  ok(pay.paymentsCsv(db(), [p1]).split('\n').length === 2, 'export: one CSV line per payment');
 
   // ---------- b) cancel in time → app balance → SAR 30 credit → use it in the bakery ----------
   ok(repo.buyerCancel(b1) === 'refund', 'cancelled in time: full refund');
@@ -51,6 +61,8 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(db().orders.find((o) => o.id === b1).fee === 0, 'a refunded booking has no 10% fee');
   repo.chooseRefund(rf1, 'balance');
   ok(bal('u_new') === -30 && db().refunds.find((r) => r.id === rf1).choiceAt > 0, 'chose app balance → SAR 30 credit, saved with the date');
+  const p1r = pay.paymentRows(db()).find((r) => r.orderId === b1);
+  ok(p1r.status === 'refunded_balance' && p1r.storeReceives === 0 && p1r.appEarns === 3, 'after the refund: status refunded to balance, store receives 0, app keeps only the earlier sale fee');
   const lines = [{ productId: 'p_b1_cherry', name: { en: 'Cherry cake', ar: 'كيكة الكرز' }, qty: 1, price: 85 }];
   const q2 = quote('u_new', 'st_bakery1', lines, 'pickup', true);
   ok(q2.creditUsed === 30 && q2.charged === q2.total - 30, `bakery: app balance used − SAR 30 (pay SAR ${q2.charged})`);
@@ -153,6 +165,69 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(back === 'لابتوب للبيع ماك ١٦ جيجا', 'English → Arabic gives the original back');
   ok(!!repo.cachedTranslation('ar>en|لابتوب للبيع ماك ١٦ جيجا'), 'translation saved so it is not repeated');
   ok((await translateText('كلمات غير معروفة تمامًا هنا', 'ar', 'en')) === null, 'unknown text: no translation → the original is shown (never empty)');
+
+  // ---------- product options, cart lines, prices kept ----------
+  const menu = require(path.join(dir, 'data', 'menu.js'));
+  repo.reset();
+  const fries = db().stores.find((s) => s.id === 'st_bakery1').products.find((p) => p.id === 'p_b1_fries');
+  const sz = fries.options.find((g) => g.kind === 'size');
+  const ex = fries.options.find((g) => g.kind === 'extra');
+  const rm = fries.options.find((g) => g.kind === 'remove');
+  ok(sz.choices.length === 3 && ex.choices.length >= 2, 'demo: fries with 3 sizes and extras');
+  const picks = { [sz.id]: [sz.choices[2].id], [ex.id]: [ex.choices[0].id], [rm.id]: [rm.choices[0].id] };
+  ok(menu.unitPriceOf(fries, picks) === 16, `Large fries + cheese = SAR ${menu.unitPriceOf(fries, picks)} (14 + 2; removing salt is free)`);
+  ok(menu.picksText(fries, picks).en === 'Large, extra cheese, no salt', `receipt text: "${menu.picksText(fries, picks).en}"`);
+  ok(menu.missingGroup(fries, {}) && menu.missingGroup(fries, {}).kind === 'size', 'a missing size is caught before adding');
+  menu.cart.add('st_bakery1', { productId: fries.id, qty: 1, picks });
+  menu.cart.add('st_bakery1', { productId: fries.id, qty: 1, picks });
+  menu.cart.add('st_bakery1', { productId: fries.id, qty: 1, picks: { [sz.id]: [sz.choices[0].id] } });
+  ok(menu.cart.get('st_bakery1').length === 2 && menu.cart.get('st_bakery1')[0].qty === 2, 'same choices add up; different choices are a separate line');
+  const ol = menu.toOrderLines(db().stores.find((s) => s.id === 'st_bakery1').products, menu.cart.get('st_bakery1'));
+  const fo = repo.placeOrder('st_bakery1', 'u_user3', ol, 'pickup', 'apple', false);
+  const before2 = db().orders.find((o) => o.id === fo).lines[0].price;
+  const p2 = JSON.parse(JSON.stringify(fries));
+  p2.options.find((g) => g.kind === 'size').choices[2].price = 99;
+  repo.upsertProduct('st_bakery1', p2);
+  ok(db().orders.find((o) => o.id === fo).lines[0].price === before2 && before2 === 16, 'old orders keep the price paid after the store changes prices');
+  const coffee = db().stores.find((s) => s.id === 'st_bakery1').products.find((p) => p.id === 'p_b1_coffee');
+  ok(coffee.options.some((g) => g.kind === 'size') && coffee.options.some((g) => g.kind === 'choice' && g.required), 'demo: coffee with sizes and a required milk choice');
+  const old = menu.fixOptions({ id: 'x', options: [{ id: 'o', name: { en: 'Size', ar: 'الحجم' }, choices: [{ id: 'a', name: { en: 'S', ar: 'S' }, extra: 0 }, { id: 'b', name: { en: 'L', ar: 'L' }, extra: 4 }] }], noReturnReason: { en: 'x', ar: 'x' } });
+  ok(old.options[0].kind === 'choice' && old.options[0].choices[1].price === 4 && old.noReturn === 'food', 'saved products with old options still work');
+
+  // ---------- booking page: booked times stay visible, greyed ----------
+  const bt = require(path.join(dir, 'data', 'seed.js')).demoBookedTimes(Date.now());
+  const grid = R.allTimes('st_barber1', 'p_br_cut', bt[0].day, bt[0].staffId);
+  const taken = grid.find((x) => x.time === bt[0].time);
+  ok(!!taken && taken.free === false, `a booked time (${bt[0].time}) is shown but cannot be picked`);
+  ok(grid.every((x) => bt[0].day !== dayKey(Date.now()) || x.min > new Date().getHours() * 60 + new Date().getMinutes()), 'past times are hidden');
+  ok(R.dayStatus('st_barber1', 'p_br_cut', nextWeekday(4), 'sf_khalid') === 'off', "Khalid's day off shows as Off (visible, greyed)");
+  ok(!!R.nextFree('st_barber1', 'p_br_cut', 'any'), 'next available time is found');
+  ok(R.staffName(db().stores.find((s) => s.id === 'st_barber1').staff[0], 'ar') === 'أحمد', 'barber names follow the app language');
+
+  // ---------- opening hours after midnight ----------
+  const night = { 1: { ranges: [{ from: 16 * 60, to: 26 * 60 }] } };
+  const mon = nextWeekday(1);
+  const tue = dayKey(R.dateOf(mon).getTime() + D);
+  ok(R.hoursOn(night, mon).some((r) => r.to === 1440) && R.hoursOn(night, tue).some((r) => r.from === 0 && r.to === 120), '4:00 PM - 2:00 AM: open until midnight, then until 2 AM the next day');
+
+  // ---------- owing SAR 10+ for 14 days blocks posting; reminders after 3 and 7 days ----------
+  ok(R.dueInfo(db(), 'u_faisal').blocked && repo.postItem('u_faisal', { title: 'x', price: 5, condition: 'good', category: 'other', description: '', area: 'rsi', leavingSoon: false, photos: ['art:lamp'] }) === null, 'owes SAR 10+ for 14 days: cannot post until paid');
+  core.state.db.dueSince.u_user3 = Date.now() - 4 * D;
+  core.state.db.ledger.push({ id: 'l_t', userId: 'u_user3', at: Date.now() - 4 * D, kind: 'fee', amount: 12 });
+  repo.runChecks();
+  ok(db().reminded.u_user3.includes(3) && !db().reminded.u_user3.includes(7), 'reminder after 3 days (7-day reminder not yet)');
+
+  // ---------- translation: language from the text itself; edits re-translate ----------
+  const tmod = require(path.join(dir, 'core', 'translate.js'));
+  ok(tmod.detectLang('دراجة') === 'ar' && tmod.detectLang('Bike') === 'en', 'short Arabic title "دراجة" is detected as Arabic');
+  const pid = repo.postItem('u_user2', { title: 'دراجة', price: 50, condition: 'good', category: 'sports', description: '', area: 'rsi', leavingSoon: false, photos: ['art:bike'] });
+  ok(db().items.find((x) => x.id === pid).title.orig === 'ar', 'an Arabic post made with the app in English is saved as Arabic');
+  ok((await translateText('دراجة', 'ar', 'en')) === 'Bike', 'Arabic post → English');
+  repo.editItem(pid, { title: 'كرسي مكتب', price: 50, condition: 'good', category: 'sports', description: '', area: 'rsi', leavingSoon: false, photos: ['art:bike'] });
+  ok(!repo.cachedTranslation('ar>en|دراجة'), 'editing a post deletes its old saved translation');
+  ok((await translateText('Office chair', 'en', 'ar')) === null && !repo.cachedTranslation('en>ar|Office chair'), 'a failed translation is never saved');
+  const withPhone = await translateText('دراجة 0555 111 222', 'ar', 'en');
+  ok(withPhone === 'Bike 0555 111 222', `phone numbers are kept as they are: "${withPhone}"`);
 
   // ---------- money totals match everywhere ----------
   const ft = feeTotals(db());

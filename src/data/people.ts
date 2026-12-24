@@ -1,7 +1,7 @@
 /** Data actions for people, used items, chat, holds, cash sales and the balance. */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  DAY, dueInfo, fee, hooks, itemName, KEY, logAdmin, MIN, notify, notifyAdmins, OLD_KEY, releaseExpiredHolds, state, textOf, uid, update, updateDue, emit, scheduleSave, balanceOf,
+  DAY, dueInfo, normalize, fee, hooks, itemName, KEY, logAdmin, MIN, notify, notifyAdmins, OLD_KEY, releaseExpiredHolds, state, textOf, uid, update, updateDue, emit, scheduleSave, balanceOf,
 } from './core';
 import { DB_VERSION, makeSeed, OLD_IDS } from './seed';
 import type { AreaId, Condition, DB, Item, ItemCategory, PayMethod, Pic } from './types';
@@ -36,10 +36,10 @@ export const peopleRepo = {
       const raw = await AsyncStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DB;
-        if (parsed && parsed.version === DB_VERSION) state.db = parsed;
+        if (parsed && parsed.version === DB_VERSION) state.db = normalize(parsed);
       } else {
         const old = await AsyncStorage.getItem(OLD_KEY);
-        if (old) state.db = migrateFromV4(JSON.parse(old));
+        if (old) state.db = normalize(migrateFromV4(JSON.parse(old)));
       }
     } catch {
       // keep the seed
@@ -105,8 +105,21 @@ export const peopleRepo = {
     update((d) => {
       const it = d.items.find((x) => x.id === id);
       if (!it) return;
-      if (f.title !== it.title.en && f.title !== it.title.ar) it.title = textOf(f.title);
-      if (f.description !== it.description.en && f.description !== it.description.ar) it.description = textOf(f.description || ' ');
+      // Editing a post deletes its old saved translations (both ways), so the new text is translated again.
+      const drop = (t: string | undefined) => {
+        if (!t) return;
+        for (const k of [`ar>en|${t.trim()}`, `en>ar|${t.trim()}`]) delete d.translations[k];
+      };
+      if (f.title !== it.title.en && f.title !== it.title.ar) {
+        drop(it.title.en);
+        drop(it.title.ar);
+        it.title = textOf(f.title);
+      }
+      if (f.description !== it.description.en && f.description !== it.description.ar) {
+        drop(it.description.en);
+        drop(it.description.ar);
+        it.description = textOf(f.description || ' ');
+      }
       Object.assign(it, { price: f.price, condition: f.condition, category: f.category, area: f.area, photos: f.photos });
       if (f.leavingSoon && !it.leavingSoon) it.leaveBy = Date.now() + 10 * DAY;
       it.leavingSoon = f.leavingSoon;
@@ -158,13 +171,15 @@ export const peopleRepo = {
     });
     return id;
   },
-  sendMessage(chatId: string, from: string, text: string, photo?: Pic) {
+  /** Text and/or photos (sent only when the person taps Send). */
+  sendMessage(chatId: string, from: string, text: string, photo?: Pic | Pic[]) {
     const clean = text.trim();
-    if (!clean && !photo) return;
+    const photos = (Array.isArray(photo) ? photo : photo ? [photo] : []).filter(Boolean);
+    if (!clean && !photos.length) return;
     update((d) => {
       const c = d.chats.find((x) => x.id === chatId);
       if (!c) return;
-      c.messages.push({ id: uid('m'), from, text: clean, at: Date.now(), photo });
+      c.messages.push({ id: uid('m'), from, text: clean, at: Date.now(), photo: photos[0], photos: photos.length > 1 ? photos : undefined });
       c.readBy[from] = Date.now();
       const to = from === c.buyerId ? c.sellerId : c.buyerId;
       if (d.users.find((u) => u.id === to)?.blocked.includes(from)) return;

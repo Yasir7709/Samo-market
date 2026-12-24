@@ -1,6 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
-import React, { useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Keyboard, Platform, Pressable, View } from 'react-native';
+import { picStored } from '../core/pics';
 import { ITEM_ART, STORE_ART } from '../art/Art';
 import { useApp, useL } from '../core/ctx';
 import type { AreaId, Item, PayMethod } from '../data/types';
@@ -43,7 +44,7 @@ async function keep(uri: string): Promise<string> {
       src = uri;
     }
     await FS.copyAsync({ from: src, to });
-    return to;
+    return picStored(to);
   } catch {
     return uri;
   }
@@ -53,6 +54,10 @@ export function PhotoSheet({ visible, onClose, onPicked, store, max = 6 }: { vis
   const L = useL();
   const app = useApp();
   const [samples, setSamples] = useState(false);
+  // Any photo or camera button closes the keyboard first.
+  useEffect(() => {
+    if (visible) Keyboard.dismiss();
+  }, [visible]);
   const camera = async () => {
     onClose();
     try {

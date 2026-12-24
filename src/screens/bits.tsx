@@ -18,16 +18,25 @@ export function TText({ t, l, size = 16, w = 'r', color, lh, store }: { t?: Text
       <T size={size} w={w} color={color} lh={lh}>
         {r.text}
       </T>
-      {r.translated || r.showingOriginal ? (
-        <Pressable onPress={r.toggle} hitSlop={6}>
-          <T size={12} color={C.sub}>
-            {r.translated ? `${L.t('translated')}${isAndroid ? ' · Google' : ''} · ${L.t('showOriginal')}` : L.t('showTranslation')}
-          </T>
-        </Pressable>
-      ) : null}
+      <TrLink link={r.link} onPress={r.toggle} />
     </View>
   );
 }
+
+/** "Translated · See original", "Show translation", "Translate" or "Translating…" under a text. */
+export function TrLink({ link, onPress, color = C.sub, align }: { link: null | 'seeOriginal' | 'showTranslation' | 'translate' | 'translating'; onPress: () => void; color?: string; align?: 'left' | 'right' }) {
+  const L = useL();
+  if (!link) return null;
+  const text = link === 'seeOriginal' ? `${L.t('translated')}${isAndroid ? ' · Google' : ''} · ${L.t('seeOriginal')}` : link === 'showTranslation' ? L.t('showTranslation') : link === 'translate' ? L.t('translate') : L.t('translating');
+  return (
+    <Pressable onPress={link === 'translating' ? undefined : onPress} hitSlop={6}>
+      <T size={12} color={color} w="s" align={align}>
+        {text}
+      </T>
+    </Pressable>
+  );
+}
+
 /** Plain string version (for titles in lists): translated if possible, never empty. */
 export function useTitle(t?: Text) {
   const L = useL();

@@ -25,7 +25,7 @@ Demo mode is ON. Everything happens on one phone: switch accounts on the first s
 | Bakery owner | Bakery 1 (opens in store mode) |
 | Barber owner | Barber 1 with 3 barbers: Ahmed, Khalid (off every Thursday), Saeed (off every Friday) |
 | New user | no store yet (try "Add my store") |
-| Admin | dashboard, stores, refunds, reports, users, settings |
+| Admin | dashboard, stores, payments, refunds, reports, users, settings |
 
 **a) Sell → owe SAR 3 → book a SAR 30 haircut → pay SAR 33 → balance 0** — New user: **+** → post an item for SAR 100. User 3: open it → **Buy** ("You pay the seller directly…") → **Hold it for me**. New user: Me → My posts → the item → **Close post** → tap User 3 → **Sold for SAR 100** → "Nice sale!" (you owe SAR 3). Stores → Barber 1 → Haircut → a barber → day and time → **Book and pay**. The summary shows *Barber 1 SAR 30 · Unpaid fee: … sale SAR 3 · Total SAR 33* (tap "!" on any line). Pay → Success → Me shows balance SAR 0. The barber sees SAR 30 and a 10% fee of SAR 3.
 **b) Cancel in time → app balance → use it in the bakery** — Orders → the booking → **Cancel (full refund)** → **Add SAR 30 to my app balance** → Me shows "SAR 30 credit". Stores → Bakery 1 → add items → Review order → "App balance used − SAR 30" (switch it off for that order if you want) → Pay.
@@ -33,9 +33,10 @@ Demo mode is ON. Everything happens on one phone: switch accounts on the first s
 **d) No-show gets no refund** — Barber owner: open a booking after its time → **No-show**; the customer gets no refund (they can still "Report a problem"; Admin can approve one).
 **e) Add a store → Admin approves → it appears** — New user: Me → **Add my store** → 9 steps (Use sample data only for the bank) → agree → Submit. Admin → Stores → tick the checklist → Approve. It now shows in Stores.
 **f) Book while the store is closed for the night** — late in the evening (or any day it is closed), open Barber 1 or Bakery 1: "Closed now · Opens …"; you can still book a future time or order for after opening. Only "Temporarily closed" (store setting) or "Suspended" (Admin) blocks.
+**Payments (Admin)** — Admin → **Payments**: totals for today / this week / this month (10% store fees and 3% sale fees shown apart), filter by store, customer and date, **Export file (CSV)**. Open Barber 1 · Huda to see the full breakdown (customer paid, store order, unpaid sale fee with a link to that sale, store receives, app earns, estimated card cost, what the app keeps, status). Log in as Barber 1 and open the same booking: the store sees only its order, the 10% fee and what it receives.
 **g) Block 7:30 PM for one barber** — Barber owner → Calendar → **+ Block time** → Khalid → 7:30 PM → Done (Undo available). Customers can no longer pick 7:30 PM with Khalid.
 **h) A barber's day off can't be picked** — on a Thursday Khalid shows "Day off" and has no times; "Any available" never gives him.
-**i) Translate** — the Arabic post "لابتوب للبيع ماك ١٦ جيجا" shows in English as "Mac laptop for sale, 16 GB" with "Translated · Show original"; post something in English and view it in Arabic. In chat, tap **Translate** under a message. (On iPhone this uses Apple Translation, iOS 18+; on Android Google ML Kit; on the web preview a small demo phrase list.)
+**i) Translate** — see *Translation: test on a real phone* below. On the web preview a small demo phrase list stands in for the phone's translator.
 **j) Zoom a photo** — tap any photo (item, product, store cover, chat): pinch or double-tap to zoom, drag while zoomed, swipe between photos, swipe down or X to close; the counter shows "2 / 6".
 
 Store tablet: Store mode works on 8–11 inch Android tablets in both orientations (side menu, orders list beside details, big buttons). The screen stays on; a sound repeats until new orders are accepted; warnings show when offline or when the sound is off. **More → Settings → Tablet mode** keeps it signed in on Orders and asks for the owner PIN (demo **1234**) for sales, bank, prices and settings.
@@ -45,8 +46,30 @@ Store tablet: Store mode works on 8–11 inch Android tablets in both orientatio
 ### Web and desktop preview
 `npm run build` then `npm run desktop` (or serve `dist/`). Wide windows show User 1, User 2 and the Barber owner side by side sharing the same data; add `?single` for one phone, `?single&w=1024&as=u_barber&mode=store&tablet=1` for the tablet layout.
 
+### What changed in the phone-test update
+- **Terms:** two pages. *Terms of use* (used items, 3% fee, safety, customer refunds) in Help, at sign-up and above every Pay button. *Store terms* (10% fee, payouts, duties, licences, refund duties) only in the last step of **Add my store** (with a checkbox) and later in **More → Settings → Store terms**. Not-returnable products need a reason from a list.
+- **Keyboard:** a **Done** bar sits on top of every keyboard (number keyboards too); tapping outside a field or scrolling closes it; photo buttons close it first; no gap above the chat box.
+- **Photos:** round x on each photo, drag to reorder (hold, then move), the first shows *Main*. Chat photos wait above the text box (with an x and an optional caption) until **Send**; several at once. Grey boxes on Home: photos were saved with the full file path, and on iPhone that folder path changes after every app update or reinstall. Photos are now saved as `doc:photos/…` and old paths are repaired; a light pulse shows while a photo loads.
+- **Booking:** booked or blocked times stay visible (greyed, crossed out, can't be picked); past times hidden; Morning / Afternoon / Evening; **Next available** at the top; off or full days greyed; barber cards with initials, name in the app language and next free time; the button reads *Book Ahmed, Today 4:00 PM, SAR 30*.
+- **Store home:** Open / Temporarily closed switch → Next customer (Call, Done, No-show) or New orders (Accept, Reject) → big buttons → today's list by barber → small money card (hidden behind the PIN on tablets).
+- **Opening hours:** switches per day and a scroll time picker (15-minute steps), Same hours every day, Copy to other days, Open 24 hours, Add break, Friday prayer break, after-midnight hours (e.g. 4:00 PM – 2:00 AM), **Special hours** (Ramadan, closed days). Same design for each barber.
+- **Products:** cards with Available switch, Edit and a … menu (Duplicate, Sold out today, Move, Delete); search, category tabs, **+ Add** (Product or Service). Editor: name in one language + price; **Add options** (Sizes, Choices, Extras, Remove — each with English and Arabic names, price and Available switch), ready templates (fries, burger, coffee, cake, juice, clothes), saved groups, **Add more details**, **Preview as customer**.
+- **Customer product page:** big size buttons, choices, extras, remove, note, quantity, live total; a missing required choice scrolls to it. Cart lines show every choice (*Fries, Large, extra cheese, no salt*) and can be edited; old orders keep the price paid.
+- **Demo data:** Bakery 1 has Fries (3 sizes, extras), Coffee (sizes + milk) and a Birthday cake with your text (note); Barber 1 has booked times today.
+
+### Translation: test on a real phone (the web preview can't)
+**Why new Arabic posts were not translated:** the iPhone translator does only one job at a time and refuses the rest ("A translation is already in progress"). Home asked for many titles at once, so most failed, and a failed text was never tried again. Now requests wait in one queue, failures are never saved, and failed texts are retried when the languages finish downloading, when the app opens again, or when the post is opened. Sample posts looked fine only because they have both languages written by hand.
+1. Install the new build. Home should **not** open Apple's *Required Downloads* window. A small card says *Translate posts automatically? Download once.* Tap **Download** → Apple's window → download. (Or **Not now**, then Me → Language → **Download** later.) Me → Language shows *Status: Ready*.
+2. App in **English**, User 1: post *دراجة* (and a longer Arabic description). Without restarting, check Home, search (type *bike*) and the post page: English text with *Translated · See original*.
+3. App in **Arabic**, User 2 (same phone): post an English title. It shows in Arabic.
+4. Edit both posts (change the title). The new text is translated; the old translation is gone.
+5. Me → Language → **Auto translate** off: every post shows the original with a small **Translate** link (only that text). Turn it on again: translations come back everywhere at once. Buttons and menus always follow the app language.
+6. Chat: messages from the other person translate; your own messages never show *Translate*.
+7. Airplane mode, then open a post: the original shows; after reconnecting/downloading it translates by itself.
+On Android the same steps use Google ML Kit (no Apple window; it downloads the language once).
+
 ## Checks
 - `npx tsc --noEmit` — passes.
 - `npx expo-doctor` — 18/18.
 - `npx expo prebuild --platform ios|android --clean --no-install` — passes; no iOS-only keys in Android strings; empty iOS entitlements.
-- Flow tests a–i: `npx tsc src/data/repo.ts src/core/translate.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm` — 45/45 pass.
+- Flow tests: `npx tsc src/data/repo.ts src/data/payments.ts src/data/menu.ts src/core/translate.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm` — 75/75 pass (flows a–j, payments, options and cart, booked times, overnight hours, debt block and reminders, translation).

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Pressable, Share, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
-import { hhmm, repo, staffFree, storeStats, toMin, useDB } from '../data/repo';
+import { hhmm, repo, staffFree, staffName, storeStats, toMin, useDB } from '../data/repo';
+import { StaffHours } from './hours';
 import type { AreaId, DayHours, Range, Staff, StoreOrder } from '../data/types';
 import { AREAS, dateLabel, dayKey, timeLabel, WEEKDAYS_SHORT } from '../i18n';
 import { C } from '../theme';
@@ -27,7 +28,7 @@ export function StaffList(_: ScreenProps) {
     <Screen header={<Header title={L.t('staff')} />} footer={<Btn title={L.t('addStaff')} onPress={() => app.push('staffEdit', {})} />}>
       {s.staff.filter((x) => !x.removed).map((st) => (
         <Pressable key={st.id} onPress={() => app.push('staffEdit', { staffId: st.id })} style={{ paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.border }}>
-          <T size={16} w="b">{st.name}{st.paused ? ` · ${L.t('paused')}` : ''}</T>
+          <T size={16} w="b">{staffName(st, L.lang)}{st.paused ? ` · ${L.t('paused')}` : ''}</T>
           <T size={13} color={C.sub}>
             {st.daysOff.length ? `${L.t('daysOff')}: ${st.daysOff.map((d) => L.tr(WEEKDAYS_SHORT[d])).join(', ')}` : ''}
             {st.breaks.length ? ` · ${st.breaks.map(rangeText).join(', ')}` : ''}
@@ -46,15 +47,14 @@ export function StaffEdit({ params }: ScreenProps) {
   const s = useMyStore();
   const existing = s?.staff.find((x) => x.id === params.staffId);
   const [st, setSt] = useState<Staff>(existing ?? { id: repo.newId('sf'), name: '', serviceIds: [], breaks: [], daysOff: [], holidays: [] });
-  const [breaks, setBreaks] = useState(st.breaks.map(rangeText).join(', '));
-  const [hol, setHol] = useState(st.holidays.join(', '));
   const [photoOpen, setPhotoOpen] = useState(false);
   const [affected, setAffected] = useState<StoreOrder[] | null>(null);
   if (!s) return null;
   const set = (p: Partial<Staff>) => setSt({ ...st, ...p });
-  const next: Staff = { ...st, breaks: parseRanges(breaks), holidays: hol.split(/[,،\s]+/).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) };
+  const next: Staff = st;
   const save = (remove = false) => {
-    if (!next.name.trim()) return app.toast(L.t('needTitle'));
+    if (!next.name.trim() && !next.nameAr?.trim()) return app.toast(L.t('needName'));
+    if (!next.name.trim()) next.name = next.nameAr!.trim();
     const list = repo.affectedBookings(s.id, st.id, remove ? { remove: true } : { daysOff: next.daysOff.filter((d) => !existing?.daysOff.includes(d)), holidays: next.holidays.filter((d) => !existing?.holidays.includes(d)) });
     repo.upsertStaff(s.id, { ...next, removed: remove || undefined });
     if (list.length) return setAffected(list);
@@ -63,7 +63,7 @@ export function StaffEdit({ params }: ScreenProps) {
   };
   const others = s.staff.filter((x) => x.id !== st.id && !x.removed && !x.paused);
   return (
-    <Screen header={<Header title={existing ? next.name : L.t('addStaff')} />} footer={affected ? <Btn title={L.t('done')} onPress={app.pop} /> : (
+    <Screen header={<Header title={existing ? staffName(next, L.lang) : L.t('addStaff')} />} footer={affected ? <Btn title={L.t('done')} onPress={app.pop} /> : (
       <View style={{ flexDirection: L.row, gap: 10 }}>
         {existing ? <Btn flex v="danger" title={L.t('removeStaff')} onPress={() => save(true)} /> : null}
         <Btn flex title={L.t('save')} onPress={() => save(false)} />
@@ -75,11 +75,11 @@ export function StaffEdit({ params }: ScreenProps) {
           {db.orders.filter((o) => affected.some((a) => a.id === o.id)).map((o) => (
             <Card key={o.id} style={{ marginTop: 10 }}>
               <T size={15} w="s">{orderTitle(o, L)}</T>
-              <T size={13} color={C.sub}>{o.booking!.day} · {timeLabel(o.booking!.time, L.lang)} · {s.staff.find((x) => x.id === o.booking!.staffId)?.name}</T>
+              <T size={13} color={C.sub}>{o.booking!.day} · {timeLabel(o.booking!.time, L.lang)} · {staffName(s.staff.find((x) => x.id === o.booking!.staffId), L.lang)}</T>
               {o.booking!.staffId === st.id && o.status !== 'cancelled' ? (
                 <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
                   {others.filter((x) => staffFree(db, s, x, o.booking!.day, toMin(o.booking!.time), o.booking!.minutes, o.id)).map((x) => (
-                    <Btn key={x.id} small title={L.t('moveTo', { n: x.name })} onPress={() => repo.moveBooking(o.id, x.id)} />
+                    <Btn key={x.id} small title={L.t('moveTo', { n: staffName(x, L.lang) })} onPress={() => repo.moveBooking(o.id, x.id)} />
                   ))}
                   <Btn small v="outline" title={L.t('moveBooking')} onPress={() => app.push('storeOrder', { orderId: o.id })} />
                   <Btn small v="danger" title={L.t('cancelRefund')} onPress={() => repo.setOrderStatus(o.id, 'cancelled', L.t('removeStaff'))} />
@@ -93,7 +93,8 @@ export function StaffEdit({ params }: ScreenProps) {
           <Pressable onPress={() => setPhotoOpen(true)} style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start' }}>
             {st.photo ? <Pic pic={st.photo} w={72} h={72} radius={36} /> : <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: C.tab, alignItems: 'center', justifyContent: 'center' }}><T size={12} color={C.sub} center>{L.t('photo')}</T></View>}
           </Pressable>
-          <Field style={{ marginTop: 12 }} label={L.t('staffName')} value={st.name} onChangeText={(t) => set({ name: t })} />
+          <Field style={{ marginTop: 12 }} label={L.t('staffNameEn')} value={st.name} onChangeText={(t) => set({ name: t })} dir="ltr" />
+          <Field style={{ marginTop: 10 }} label={L.t('staffNameAr')} value={st.nameAr ?? ''} onChangeText={(t) => set({ nameAr: t })} dir="rtl" />
           <T size={15} w="s" style={{ marginTop: 14, marginBottom: 8 }}>{L.t('services')}</T>
           <ChipRow>
             <Chip title={L.t('everyone')} selected={!st.serviceIds.length} onPress={() => set({ serviceIds: [] })} />
@@ -101,45 +102,11 @@ export function StaffEdit({ params }: ScreenProps) {
               <Chip key={p.id} title={L.tr(p.name)} selected={st.serviceIds.includes(p.id)} onPress={() => set({ serviceIds: st.serviceIds.includes(p.id) ? st.serviceIds.filter((x) => x !== p.id) : [...st.serviceIds, p.id] })} />
             ))}
           </ChipRow>
-          <T size={15} w="s" style={{ marginTop: 14, marginBottom: 8 }}>{L.t('daysOff')}</T>
-          <ChipRow>
-            {WEEKDAYS_SHORT.map((d, i) => <Chip key={i} title={L.tr(d)} selected={st.daysOff.includes(i)} onPress={() => set({ daysOff: st.daysOff.includes(i) ? st.daysOff.filter((x) => x !== i) : [...st.daysOff, i] })} />)}
-          </ChipRow>
-          <Field style={{ marginTop: 14 }} label={L.t('breaks')} value={breaks} onChangeText={setBreaks} dir="ltr" placeholder="14:00-14:30" />
-          <Field style={{ marginTop: 12 }} label={`${L.t('holidays')} (YYYY-MM-DD)`} value={hol} onChangeText={setHol} dir="ltr" />
+          <View style={{ marginTop: 18 }}><StaffHours st={st} store={s} onChange={set} /></View>
           <View style={{ marginTop: 12 }}><SwitchRow title={L.t('pause')} on={!!st.paused} onChange={(v) => set({ paused: v })} /></View>
         </>
       )}
       <PhotoSheet store visible={photoOpen} onClose={() => setPhotoOpen(false)} onPicked={(ps) => ps[0] && set({ photo: ps[0] })} max={1} />
-    </Screen>
-  );
-}
-
-/** Opening hours per day (split hours like "9-13, 16-23", closed days), Ramadan hours and holidays. */
-export function HoursEdit(_: ScreenProps) {
-  const app = useApp();
-  const L = useL();
-  const s = useMyStore();
-  const [ramadan, setRamadan] = useState(!!s?.ramadanOn);
-  const [txt, setTxt] = useState<Record<number, string>>(() => Object.fromEntries(Array.from({ length: 7 }).map((_, d) => [d, s?.week[d]?.closed ? '' : (s?.week[d]?.ranges ?? []).map(rangeText).join(', ')])));
-  const [rtxt, setRtxt] = useState<Record<number, string>>(() => Object.fromEntries(Array.from({ length: 7 }).map((_, d) => [d, (s?.ramadan?.[d]?.ranges ?? [{ from: 20 * 60, to: 23 * 60 + 59 }]).map(rangeText).join(', ')])));
-  const [hol, setHol] = useState((s?.holidays ?? []).join(', '));
-  if (!s) return null;
-  const toWeek = (m: Record<number, string>) => Object.fromEntries(Object.entries(m).map(([d, v]) => [Number(d), (v.trim() ? { ranges: parseRanges(v) } : { closed: true, ranges: [] }) as DayHours]));
-  const save = () => {
-    repo.updateStore(s.id, { week: toWeek(txt), ramadan: toWeek(rtxt), ramadanOn: ramadan, holidays: hol.split(/[,،\s]+/).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) });
-    app.toast(L.t('savedChanges'));
-    app.pop();
-  };
-  return (
-    <Screen header={<Header title={L.t('openingHours')} />} footer={<Btn title={L.t('save')} onPress={save} />}>
-      <T size={13} color={C.sub} style={{ marginBottom: 8 }}>{`${L.t('addBreak')}: 09:00-13:00, 16:00-23:00 · ${L.t('closedDay')}: ''`}</T>
-      {WEEKDAYS_SHORT.map((d, i) => (
-        <Field key={i} style={{ marginTop: 8 }} label={L.tr(d)} value={txt[i]} onChangeText={(v) => setTxt({ ...txt, [i]: v })} dir="ltr" placeholder={L.t('closedDay')} />
-      ))}
-      <View style={{ marginTop: 16 }}><SwitchRow title={L.t('ramadanHours')} on={ramadan} onChange={setRamadan} /></View>
-      {ramadan ? WEEKDAYS_SHORT.map((d, i) => <Field key={'r' + i} style={{ marginTop: 8 }} label={`${L.tr(d)} · ${L.t('ramadanHours')}`} value={rtxt[i]} onChangeText={(v) => setRtxt({ ...rtxt, [i]: v })} dir="ltr" />) : null}
-      <Field style={{ marginTop: 16 }} label={`${L.t('holidays')} (YYYY-MM-DD)`} value={hol} onChangeText={setHol} dir="ltr" />
     </Screen>
   );
 }
@@ -317,6 +284,13 @@ export function StoreSettings(_: ScreenProps) {
   return (
     <PinGate>
       <Screen header={<Header title={L.t('settingsLbl')} />}>
+        <Pressable onPress={() => app.push('storeTerms')} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 12, padding: 16, marginBottom: 12 }}>
+          <View style={{ flex: 1 }}>
+            <T size={16} w="s">{L.t('storeTermsTitle')}</T>
+            {s.agreedAt ? <T size={13} color={C.sub}>{L.t('agreedOn', { d: dateLabel(s.agreedAt, L.lang) })}</T> : null}
+          </View>
+          <T size={14} w="s" color={C.primary}>{L.t('readStoreTerms')}</T>
+        </Pressable>
         <Card>
           <SwitchRow title={L.t('tempClosedSwitch')} on={!!s.tempClosed} onChange={(v) => repo.setTempClosed(s.id, v ? { until: /^\d{4}-\d{2}-\d{2}$/.test(until) ? until : undefined } : null)} />
           {s.tempClosed ? <Field label={L.t('returnDate')} value={until} onChangeText={(t) => { setUntil(t); if (/^\d{4}-\d{2}-\d{2}$/.test(t)) repo.setTempClosed(s.id, { until: t }); }} dir="ltr" /> : null}

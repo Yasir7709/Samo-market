@@ -118,7 +118,7 @@ async function selfTest(win, base, file) {
   };
   await check('move', 'as=u_user2&lang=en', ['New near you', 'Used items', 'Stores', 'SAR 450']);
   await check('act', 'as=u_user2&lang=en&screen=pay&itemId=i_sofa', ['Buy in cash', 'Pay the seller in cash when you meet. Check the item first.', 'Hold it for me']);
-  await check('hud', 'as=u_bakery&mode=store&lang=ar', ['ستستلم هذا الأسبوع', 'طلبات جديدة', 'قبول']);
+  await check('hud', 'as=u_bakery&mode=store&lang=ar', ['مفتوح', 'طلبات جديدة', 'قبول', 'هذا الأسبوع']);
   const out = path.resolve(process.cwd(), file || 'shots/self-test.json');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify({ version: 1, steps }, null, 2));
