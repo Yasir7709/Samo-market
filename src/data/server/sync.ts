@@ -63,7 +63,28 @@ const side = {
   posts: new Map<string, any>(),
   moderation: new Map<string, { reason: HideReason; message: string; at: number; reviewRequestedAt?: number }>(),
   phones: new Map<string, { phone: string; verified: boolean }>(), // only my own (or all, for Admin): the server rules decide
+  /** my_chat_states(): open / closed / paused and can_message, per chat (never says why). */
+  chatStates: new Map<string, { state: 'open' | 'closed' | 'paused'; canSend: boolean }>(),
 };
+/** The server's chat states (open, closed, paused). Missing on a server that has not run the new setup.sql yet: then nothing changes. */
+async function fetchChatStates() {
+  const r = await sb().rpc('my_chat_states');
+  if (r.error) return false;
+  side.chatStates = new Map(((r.data ?? []) as any[]).map((x) => [x.chat_id, { state: x.state, canSend: !!x.can_send }]));
+  return true;
+}
+let statesTimer: ReturnType<typeof setTimeout> | null = null;
+/** Ask the server again which chats are open, closed or paused (after a post is removed, hidden or shown again). */
+export function refreshChatStates(now = false) {
+  if (statesTimer) clearTimeout(statesTimer);
+  statesTimer = setTimeout(async () => {
+    statesTimer = null;
+    if (!status.me || !(await fetchChatStates().catch(() => false))) return;
+    apply((d) => {
+      d.chats = d.chats.map((c) => { const st = side.chatStates.get(c.id); return st ? { ...c, state: st.state, canSend: st.canSend } : c; });
+    });
+  }, now ? 0 : 800);
+}
 
 /** An empty data copy: no sample posts, people or stores (demo data is never used or uploaded in server mode). */
 export function emptyDb(keep?: Partial<DB>): DB {
@@ -127,7 +148,9 @@ function toChat(c: any, messages: Message[]): Chat {
   const readBy: Record<string, number> = {};
   if (c.buyer_id) readBy[c.buyer_id] = ms(c.buyer_read_at);
   if (c.seller_id) readBy[c.seller_id] = ms(c.seller_read_at);
-  return { id: c.id, itemId: c.post_id ?? '', buyerId: c.buyer_id ?? 'deleted', sellerId: c.seller_id ?? 'deleted', messages, readBy };
+  const hiddenFor = [c.buyer_hidden_at ? c.buyer_id : null, c.seller_hidden_at ? c.seller_id : null].filter(Boolean) as string[];
+  const st = side.chatStates.get(c.id);
+  return { id: c.id, itemId: c.post_id ?? '', buyerId: c.buyer_id ?? 'deleted', sellerId: c.seller_id ?? 'deleted', messages, readBy, hiddenFor: hiddenFor.length ? hiddenFor : undefined, state: st?.state, canSend: st?.canSend };
 }
 function toSale(s: any, price?: any): Sale {
   return {
@@ -137,7 +160,7 @@ function toSale(s: any, price?: any): Sale {
   };
 }
 const toReview = (r: any): Review => ({ id: r.id, target: 'user', targetId: r.to_id, byUserId: r.from_id ?? 'deleted', ref: r.sale_id, stars: r.stars, text: textOf(r.body || ' '), at: ms(r.created_at) });
-const toNotice = (n: any): Notice => ({ id: n.id, userId: n.user_id, text: { en: n.text_en, ar: n.text_ar }, at: ms(n.created_at), link: n.link ?? undefined });
+const toNotice = (n: any): Notice => ({ id: n.id, userId: n.user_id, text: { en: n.text_en, ar: n.text_ar }, at: ms(n.created_at), link: n.link ?? undefined, readAt: ms(n.read_at) || undefined });
 const toReport = (r: any): Report => ({ id: r.id, kind: r.kind, targetId: r.target_id, by: r.reporter_id ?? 'deleted', reason: r.reason, note: r.note ?? undefined, at: ms(r.created_at), status: r.status, chatId: r.chat_id ?? undefined });
 const toModeration = (m: any) => ({ reason: m.reason as HideReason, message: m.message ?? '', at: ms(m.hidden_at), reviewRequestedAt: ms(m.review_requested_at) || undefined });
 const ticketPhoto = (p: string) => 'ticket:' + p;
@@ -269,6 +292,8 @@ export function loadAll(): Promise<void> {
       setNet({ admin: isAdmin });
       side.moderation = new Map(moderation.map((m) => [m.post_id, toModeration(m)]));
       side.phones = new Map(phones.map((p) => [p.user_id, { phone: p.phone, verified: !!p.verified }]));
+      await fetchChatStates().catch(() => false);
+      const prefs = await rows(c.from('notification_prefs').select('*').eq('user_id', me)).catch(() => [] as any[]);
       const chatIds = chatsRows.map((x) => x.id);
       const msgs: any[] = [];
       const offers: any[] = [];
@@ -292,6 +317,8 @@ export function loadAll(): Promise<void> {
       d.reviews = ratings.map(toReview);
       d.notices = notes.map(toNotice).reverse();
       d.savedSearches = searches.map(toSearch);
+      if (prefs[0]) d.notifPrefs = { [me]: { messages: prefs[0].messages !== false, offers: prefs[0].offers !== false, savedSearches: prefs[0].saved_searches !== false, tickets: prefs[0].tickets !== false } };
+      else if (prev.notifPrefs?.[me]) d.notifPrefs = { [me]: prev.notifPrefs[me] };
       d.storeWaitlist = interest.filter((x) => x.kind === 'waitlist').map((x) => x.user_id);
       d.storeInterest = interest.filter((x) => x.kind === 'owner').map((x) => ({ id: x.id, userId: x.user_id, name: x.store_name ?? '', type: x.store_type ?? '', area: x.area ?? '', at: ms(x.created_at) }));
       const byChat = new Map<string, Message[]>();
@@ -318,6 +345,8 @@ export function loadAll(): Promise<void> {
       const other: any[] = [];
       for (const part of chunks(postIds)) other.push(...(await rows(c.from('posts').select('*').in('id', part))));
       await withPostRows(other, d);
+      // Saved posts I can no longer read (removed, hidden by Admin, or gone): "This item is no longer available".
+      d.savedGone = saved.map((x) => x.post_id).filter((id) => !other.some((p) => p.id === id) && !myPosts.some((p) => p.id === id));
       // People: chat partners, buyers, raters.
       const people = uniq([
         ...chatsRows.flatMap((x) => [x.buyer_id, x.seller_id]), ...salesRows.flatMap((x) => [x.buyer_id, x.seller_id]), ...ratings.flatMap((x) => [x.from_id, x.to_id]),
@@ -443,6 +472,7 @@ export async function refreshChat(id: string) {
     offers.forEach((o) => side.offers.set(o.id, { amount: Number(o.amount), status: o.status, postId: o.post_id, chatId: o.chat_id, from: o.from_id, at: ms(o.answered_at ?? o.created_at) }));
     const people = await fetchProfiles([ch.buyer_id, ch.seller_id].filter((x) => x && !state.db.users.some((u) => u.id === x)));
     if (ch.post_id && !state.db.items.some((x) => x.id === ch.post_id)) await fetchPosts([ch.post_id]);
+    await fetchChatStates().catch(() => false);
     apply((d) => {
       putUsers(d, people);
       const waiting = d.chats.find((c) => c.id === id)?.messages.filter((m) => m.state && !msgs.some((x) => x.id === m.id)) ?? [];
@@ -462,6 +492,7 @@ async function onPostChange(p: any, deleted = false) {
     return;
   }
   side.posts.set(p.id, p);
+  if (state.db.chats.some((c) => c.itemId === p.id)) refreshChatStates();
   if (!side.photos.has(p.id)) await fetchPhotos([p.id]).catch(() => {});
   if (!state.db.users.some((u) => u.id === p.seller_id)) {
     const us = await fetchProfiles([p.seller_id]).catch(() => [] as User[]);
@@ -475,11 +506,37 @@ function remapItem(postId: string | null) {
   if (p) apply((d) => putItems(d, [toItem(p, d)]));
 }
 
+/**
+ * Found while testing on the real server: alerts were missed after the phone was idle. The live channel can be CLOSED by
+ * the server (for example when the login token runs out while the app is in the background, where it is not refreshed);
+ * the app only reconnected on CHANNEL_ERROR / TIMED_OUT, so after a CLOSED it stayed silent until the app was restarted.
+ * Now: any close or error reconnects (after a short wait) and loads what was missed, and ensureLive() checks the channel
+ * whenever the app comes back to the front, the login is refreshed, and every 30 seconds while the app is open.
+ */
+let stopping = false;
+let retry: ReturnType<typeof setTimeout> | null = null;
+function restartSoon(ms = 3000) {
+  if (retry) return;
+  retry = setTimeout(() => {
+    retry = null;
+    if (!status.me) return;
+    stopLive();
+    startLive();
+    loadAll();
+  }, ms);
+}
+/** Make sure the live channel is joined; if not, join again and load anything missed. */
+export function ensureLive() {
+  if (!status.me) return;
+  const st = (channel as any)?.state as string | undefined;
+  if (!channel || st === 'closed' || st === 'errored') restartSoon(0);
+}
 export function startLive() {
   const me = status.me;
   if (!me || channel) return;
-  channel = sb()
-    .channel(`vm-${me}`)
+  stopping = false;
+  const ch = sb()
+    .channel(`vm-${me}-${Date.now().toString(36)}`) // a new name each time, so a restart never reuses a closing channel
     .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (e: any) => { onPostChange(e.eventType === 'DELETE' ? e.old : e.new, e.eventType === 'DELETE'); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'post_photos' }, (e: any) => {
       const id = (e.new ?? e.old)?.post_id;
@@ -502,6 +559,7 @@ export function startLive() {
       apply((d) => {
         d.chats = d.chats.map((c) => (c.id !== ch.id ? c : { ...toChat(ch, c.messages) }));
       });
+      refreshChatStates();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'holds' }, (e: any) => {
       const h = e.new ?? e.old;
@@ -522,15 +580,15 @@ export function startLive() {
       const n = toNotice(e.new);
       apply((d) => { if (!d.notices.some((x) => x.id === n.id)) d.notices.push(n); });
     })
-    .subscribe((st: string) => {
-      if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') {
-        // Reconnect after a short wait, and reload what was missed.
-        stopLive();
-        setTimeout(() => { if (status.me) { startLive(); loadAll(); } }, 5000);
-      }
+    ;
+  channel = ch;
+  ch.subscribe((st: string) => {
+      if (channel !== ch || st === 'SUBSCRIBED') return; // an old channel closing after a restart is ignored
+      if ((st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') && !stopping) restartSoon(st === 'CLOSED' ? 1000 : 4000);
     });
 }
 export function stopLive() {
+  stopping = true;
   if (channel) sb().removeChannel(channel).catch(() => {});
   channel = null;
 }
@@ -541,7 +599,7 @@ const cacheKey = (me: string) => `village-server-cache-${me}`;
 export async function startFor(me: string) {
   if (status.me === me && status.phase !== 'signedOut') return;
   stopLive();
-  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear(); side.moderation.clear(); side.phones.clear();
+  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear(); side.moderation.clear(); side.phones.clear(); side.chatStates.clear();
   setNet({ me, phase: 'loading', error: undefined });
   storage.key = cacheKey(me);
   try {
@@ -563,6 +621,8 @@ export async function startFor(me: string) {
 }
 export function signedOut() {
   stopLive();
+  if (retry) { clearTimeout(retry); retry = null; }
+  side.chatStates.clear();
   storage.key = null;
   side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear();
   state.db = emptyDb(state.db);

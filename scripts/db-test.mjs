@@ -95,6 +95,66 @@ try {
 const left = await db.query(`select count(*)::int as n from auth.users where email like 'test-%@example.invalid'`);
 if (left.rows[0].n === 0) pass('the security check left nothing behind'); else fail('security check left test users');
 
+// Upgrade test: the setup.sql that is live now (tests/upgrade_from.sql) with real-looking accounts, posts, chats,
+// offers, holds and sales, then the new setup.sql twice. Nothing may be lost, the new columns must exist,
+// and the security check must still pass on the upgraded database.
+{
+  const up = new PGlite({ extensions: { pg_trgm } });
+  await up.exec(STUBS);
+  await up.exec(fs.readFileSync(path.join(root, 'supabase', 'tests', 'upgrade_from.sql'), 'utf8'));
+  await up.exec(`do $$
+  declare s uuid := '21111111-1111-4111-8111-111111111111'; b uuid := '22222222-2222-4222-8222-222222222222';
+    p1 uuid := '31111111-1111-4111-8111-111111111111'; p2 uuid := '32222222-2222-4222-8222-222222222222'; p3 uuid := '33333333-3333-4333-8333-333333333333';
+    c1 uuid; c2 uuid; r text;
+  begin
+    insert into auth.users (id, email, raw_user_meta_data) values
+      (s, 'real-seller@example.invalid', '{"first_name":"Sami","area":"rsi","terms_version":"2026-12-24","phone":"0599999301"}'),
+      (b, 'real-buyer@example.invalid', '{"first_name":"Huda","area":"rsi","terms_version":"2026-12-24","phone":"0599999302"}');
+    perform set_config('request.jwt.claims', json_build_object('sub', s, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.publish_post(p1, 'Sofa', 'Clean', 900, 'good', null, 'furniture', 'rsi', false, '[]');
+    perform public.publish_post(p2, 'Bike', '', 300, 'good', null, 'sports', 'rsi', false, '[]');
+    perform public.publish_post(p3, 'Lamp', '', 40, 'good', null, 'home', 'rsi', false, '[]');
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', b, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    c1 := public.open_chat(p1, gen_random_uuid());
+    insert into public.messages (id, chat_id, body) values (gen_random_uuid(), c1, 'Is it still available?');
+    r := public.make_offer(c1, gen_random_uuid(), gen_random_uuid(), 800);
+    c2 := public.open_chat(p2, gen_random_uuid());
+    insert into public.messages (id, chat_id, body) values (gen_random_uuid(), c2, 'I will take it');
+    r := public.place_hold(p2);
+    insert into public.saved_items (post_id) values (p3);
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', s, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    r := public.mark_sold(p2, gen_random_uuid(), b, 280);
+    reset role;
+  end $$;`);
+  const COUNT = `select (select count(*) from auth.users)::int u, (select count(*) from public.profiles)::int pr, (select count(*) from public.private_phones)::int ph,
+    (select count(*) from public.posts)::int po, (select count(*) from public.chats)::int ch, (select count(*) from public.messages)::int me,
+    (select count(*) from public.offers)::int o, (select count(*) from public.holds)::int h, (select count(*) from public.sales)::int sa,
+    (select count(*) from public.sale_prices)::int sp, (select count(*) from public.saved_items)::int sv, (select count(*) from public.notifications)::int n,
+    (select string_agg(status, ',' order by title) from public.posts) st`;
+  const before = (await up.query(COUNT)).rows[0];
+  let okUp = true;
+  for (const run of [1, 2]) {
+    try { await up.exec(setup); } catch (e) { okUp = false; fail(`upgrade: the new setup.sql failed on a database with data (run ${run}): ${e.message}`); }
+  }
+  const after = (await up.query(COUNT)).rows[0];
+  if (okUp && JSON.stringify(before) === JSON.stringify(after) && before.po === 3 && before.me >= 3 && before.sa === 1) pass(`upgrade: the new setup.sql ran twice on a database with accounts, posts, chats, messages, offers, holds and a sale, and kept every row (${JSON.stringify(after)})`);
+  else fail(`upgrade changed data: before ${JSON.stringify(before)} after ${JSON.stringify(after)}`);
+  const cols = await up.query(`select count(*)::int n from information_schema.columns where table_schema = 'public' and table_name = 'chats' and column_name in ('buyer_hidden_at', 'seller_hidden_at')`);
+  const tabs = await up.query(`select count(*)::int n from information_schema.tables where table_schema = 'public' and table_name in ('push_tokens', 'notification_prefs')`);
+  if (cols.rows[0].n === 2 && tabs.rows[0].n === 2) pass('upgrade: the new chat columns were added to the existing chats table, and the push tables exist'); else fail('upgrade: new columns or tables missing');
+  const sett = await up.query(`select count(*)::int n from public.settings where key in ('profile_required', 'push_enabled')`);
+  if (sett.rows[0].n === 2) pass('upgrade: the new settings were added (profile_required on, push_enabled off)'); else fail('upgrade: new settings missing');
+  try { await up.exec(check); fail('security check on the upgraded database did not finish'); } catch (e) {
+    if (/ALL \d+ SECURITY CHECKS PASSED/.test(e.message)) pass('upgrade: the security check also passes on the upgraded database'); else fail('security check on the upgraded database: ' + e.message);
+  }
+  await up.close();
+}
+
 // Server spelling rules = app spelling rules.
 const samples = ['دراجةٌ هوائية', 'أريكة إضافية آمنة', 'مستشفى', 'Sofa, 3-SEAT!', 'جوال ١٢٨ جيجا', 'كَنَبَة'];
 const { norm } = await (async () => {

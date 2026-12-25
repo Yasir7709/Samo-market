@@ -96,6 +96,12 @@ export interface Chat {
   sellerId: string;
   messages: Message[];
   readBy: Record<string, number>;
+  /** Server: open, closed (the item was removed) or paused (Admin is reviewing the post). Demo: worked out from the item. */
+  state?: 'open' | 'closed' | 'paused';
+  /** Server: can_message for me (true / false); undefined while not known. */
+  canSend?: boolean;
+  /** People who deleted this chat from their list (a new message brings it back). */
+  hiddenFor?: string[];
 }
 
 export interface PriceChange {
@@ -426,12 +432,15 @@ export interface Report {
   closedNote?: string;
 }
 
+export type NotifPrefs = { messages: boolean; offers: boolean; savedSearches: boolean; tickets: boolean };
+
 export interface Notice {
   id: string;
   userId: string;
   text: L10n;
   at: number;
   link?: { screen: string; params?: Record<string, string> };
+  readAt?: number;
 }
 
 export interface AdminLog {
@@ -527,6 +536,10 @@ export interface DB {
   recentSearches?: Record<string, string[]>;
   catList?: { id: string; name: L10n; emoji: string; hidden?: boolean }[]; // categories (Admin can edit)
   tickets?: Ticket[];
+  /** Saved posts that are no longer available (removed, hidden or gone): shown as "This item is no longer available". */
+  savedGone?: string[];
+  /** Which alerts pop up (and, later, which phone notifications are sent), per person. */
+  notifPrefs?: Record<string, NotifPrefs>;
   ticketNotes?: { id: string; ticketId: string; adminId: string; body: string; at: number }[]; // Admin only
   postNotes?: { id: string; postId: string; adminId: string; note: string; at: number }[]; // Admin only
   ticketDrafts?: Record<string, { id: string; subject: TicketSubject | ''; body: string; photos: Pic[] }>; // kept if sending fails

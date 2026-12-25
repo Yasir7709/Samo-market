@@ -7,7 +7,7 @@ import {
 import { DB_VERSION, makeSeed, OLD_IDS } from './seed';
 import type { AreaId, Condition, DB, Item, ItemCategory, PayMethod, Pic } from './types';
 import { alertSavedSearches } from './market';
-import { blockedWith, privacyRepo, sellerSuspended } from './privacy';
+import { blockedWith, chatStateOf, privacyRepo, sellerSuspended } from './privacy';
 import { hasContactInfo } from './contact';
 
 export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[]; issue?: string };
@@ -160,6 +160,7 @@ export const peopleRepo = {
       update((d) => {
         const x = d.items.find((y) => y.id === itemId)!;
         Object.assign(x, { status: 'active', removedAt: undefined, createdAt: clockNow() });
+        d.chats.forEach((c) => { if (c.itemId === itemId) c.hiddenFor = undefined; });
       });
       return itemId;
     }
@@ -208,11 +209,13 @@ export const peopleRepo = {
     if (!clean && !photos.length) return;
     const c0 = state.db.chats.find((x) => x.id === chatId);
     if (c0 && blockedWith(state.db, c0.buyerId, c0.sellerId)) return; // after a block nobody can send in this chat
+    if (c0 && chatStateOf(state.db, c0) !== 'open') return; // the item was removed, or Admin is reviewing it
     update((d) => {
       const c = d.chats.find((x) => x.id === chatId);
       if (!c) return;
       c.messages.push({ id: uid('m'), from, text: clean, at: clockNow(), photo: photos[0], photos: photos.length > 1 ? photos : undefined });
       c.readBy[from] = clockNow();
+      c.hiddenFor = undefined; // a new message brings the chat back into both lists
       const to = from === c.buyerId ? c.sellerId : c.buyerId;
       if (d.users.find((u) => u.id === to)?.blocked.includes(from)) return;
       const sender = d.users.find((u) => u.id === from);
@@ -284,6 +287,7 @@ export const peopleRepo = {
         x.lastHoldEndedAt = clockNow();
       }
       Object.assign(x, { status: 'removed', removedAt: clockNow(), hold: undefined });
+      d.chats.forEach((c) => { if (c.itemId === itemId) c.messages.forEach((m) => { if (m.offer?.status === 'pending') m.offer = { ...m.offer, status: 'cancelled' }; }); });
     });
     hooks.holdCleared?.(itemId);
     return snap;

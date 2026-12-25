@@ -20,7 +20,12 @@ import { isServer } from '../data/mode';
 import { TERMS_VERSION } from '../terms';
 import { PHONE_REQUIRED } from '../config/server';
 import { netHooks, setNet, useNet } from '../data/server/sync';
-import { backOnline } from '../data/server/auth';
+import { backOnline, signInProvider } from '../data/server/auth';
+import { myProfileMissing } from '../data/server/actions';
+import { alertsApi, noticeKind, prefsOf } from '../data/privacy';
+import { chatUnread, myChats } from '../screens/chat';
+import { Badge } from '../screens/alertsui';
+import { onPushTap, registerPush } from './push';
 import { ActivityIndicator } from 'react-native';
 
 let keyN = 0;
@@ -162,18 +167,41 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   // Phone required: an account without a phone number adds one before using the app.
   const mePhone = session?.userId ? db.users.find((u) => u.id === session.userId)?.phone : undefined;
   const meThere = !!(session?.userId && db.users.some((u) => u.id === session.userId));
+  // After Apple, Google or Facebook (or when the first name or email is missing): one short page with everything
+  // still needed (first name, phone, area, the 18+/Terms box, email if missing). The server refuses posting,
+  // messages, offers and holds until it is finished.
+  const [profileChecked, setProfileChecked] = useState(!server);
+  const [needProfile, setNeedProfile] = useState(false);
+  const meName = session?.userId ? db.users.find((u) => u.id === session.userId)?.name : undefined;
+  useEffect(() => {
+    if (!server || !session?.userId || netSt.phase !== 'ready') return;
+    let live = true;
+    (async () => {
+      const missing = await myProfileMissing();
+      const provider = await signInProvider();
+      if (!live) return;
+      const need = !!missing && (missing.includes('email') || missing.includes('first_name') || (provider !== 'email' && missing.length > 0));
+      setNeedProfile(need);
+      setProfileChecked(true);
+      if (need) setStack((st) => (st.some((r) => r.name === 'completeProfile') ? st : [...st, { key: rk(), name: 'completeProfile' }]));
+    })();
+    return () => { live = false; };
+  }, [server, session?.userId, netSt.phase, mePhone, meName]);
+  // Push (only when it is turned on): keep this phone's token up to date after logging in.
+  useEffect(() => { if (server && session?.userId) registerPush(session.lang); }, [server, session?.userId]);
   useEffect(() => {
     if (!PHONE_REQUIRED || !session?.userId || !meThere || mePhone || session.role === 'store') return;
-    if (server && netSt.phase !== 'ready') return;
+    if (server && (netSt.phase !== 'ready' || !profileChecked || needProfile)) return;
     setStack((st) => (st.some((r) => r.name === 'addPhone') ? st : [...st, { key: rk(), name: 'addPhone' }]));
-  }, [session?.userId, meThere, mePhone, netSt.phase]);
+  }, [session?.userId, meThere, mePhone, netSt.phase, profileChecked, needProfile]);
   // New terms: show them and ask again (the accepted version and date are saved).
   const meTerms = session?.userId ? db.users.find((u) => u.id === session.userId)?.termsVersion : undefined;
   const meLoaded = !!(session?.userId && db.users.some((u) => u.id === session.userId));
   useEffect(() => {
     if (!session?.userId || !meLoaded || meTerms === TERMS_VERSION || session.role === 'store') return;
-    setStack((st) => (st.some((r) => r.name === 'termsUpdate') ? st : [...st, { key: rk(), name: 'termsUpdate' }]));
-  }, [session?.userId, meLoaded, meTerms]);
+    if (server && (!profileChecked || needProfile)) return;
+    setStack((st) => (st.some((r) => r.name === 'termsUpdate' || r.name === 'completeProfile') ? st : [...st, { key: rk(), name: 'termsUpdate' }]));
+  }, [session?.userId, meLoaded, meTerms, profileChecked, needProfile]);
   useEffect(() => {
     if (server && netSt.recovery) setStack((st) => (st.some((r) => r.name === 'newPassword') ? st : [...st, { key: rk(), name: 'newPassword' }]));
   }, [server, netSt.recovery]);
@@ -227,13 +255,23 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     const h = setTimeout(() => setToasts((q) => q.slice(1)), toasts[0].ms ?? 3000);
     return () => clearTimeout(h);
   }, [toasts[0]?.id]);
+  // A new message, offer, hold, cancelled hold, sale, hidden post or ticket answer: a small banner at the top
+  // (tap it to open the right page). No banner for the chat that is already open (that alert is marked read).
+  const topRoute = useRef<Route | undefined>(undefined);
+  topRoute.current = stack[stack.length - 1];
   useEffect(() => {
     if (!session?.userId) return;
-    const fresh = db.notices.filter((n) => n.userId === session.userId && !session.seen.includes(n.id) && clockNow() - n.at < 15 * 60 * 1000);
+    const fresh = db.notices.filter((n) => n.userId === session.userId && !session.seen.includes(n.id) && !n.readAt && clockNow() - n.at < 15 * 60 * 1000);
     if (!fresh.length) return;
     const L = makeL(session.lang);
-    fresh.forEach((n) => toast(L.tr(n.text), { link: n.link }));
-    if (session.sound) playChime();
+    const prefs = prefsOf(db, session.userId);
+    const top = topRoute.current;
+    const inOpenChat = (n: (typeof fresh)[number]) => n.link?.screen === 'chat' && top?.name === 'chat' && !!n.link.params?.chatId && n.link.params.chatId === top.params?.chatId;
+    const quiet = fresh.filter(inOpenChat);
+    if (quiet.length) alertsApi.markRead(quiet.map((n) => n.id));
+    const show = fresh.filter((n) => !inOpenChat(n) && (noticeKind(n) === 'other' || prefs[noticeKind(n) as keyof typeof prefs] !== false));
+    show.forEach((n) => toast(L.tr(n.text), { link: n.link }));
+    if (show.length && session.sound) playChime();
     setSession({ seen: [...session.seen, ...fresh.map((n) => n.id)].slice(-400) });
   }, [db.notices, session?.userId]);
   useEffect(() => {
@@ -302,6 +340,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     if (link.screen === 'storeHome') return open ? resetTo(firstTab('store')) : push('comingSoon');
     if (SCREENS[link.screen]) push(link.screen, link.params);
   }, [session?.role, myStore?.id, push, resetTo, open]);
+  // A tapped phone notification (only when push is ON) opens the right page.
+  useEffect(() => onPushTap((l) => openLink(l)), [openLink]);
 
   const ctx: AppCtx | null = useMemo(() => (session ? {
     instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide, confirm,
@@ -395,7 +435,8 @@ function MainTabs() {
   const tabs = tabsFor(open || app.session.role !== 'store' ? app.session.role : 'user', store, open);
   const cur = tabs.find((t) => t.id === app.tab) ?? tabs[0];
   const Comp = SCREENS[cur.id];
-  const unread = db.chats.filter((c) => (c.buyerId === app.session.userId || c.sellerId === app.session.userId) && c.messages.length && c.messages[c.messages.length - 1].from !== app.session.userId && (c.readBy[app.session.userId!] ?? 0) < c.messages[c.messages.length - 1].at).length;
+  // Red number on Chats: chats with an unread message (not ones deleted from my list, not with someone blocked).
+  const unread = app.session.userId ? myChats(db, app.session.userId).filter((c) => chatUnread(c, app.session.userId!)).length : 0;
   const newOrders = store ? db.orders.filter((o) => o.storeId === store.id && o.status === 'new' && o.kind !== 'block').length : 0;
   const badge = (id: string) => (id === 'chats' && unread) || (id === 'storeOrders' && newOrders);
 
@@ -453,7 +494,7 @@ function MainTabs() {
             <Pressable key={t.id} onPress={() => app.setTab(t.id)} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
               <View>
                 <Icon name={t.icon} size={23} color={on ? C.primary : C.sub} />
-                {badge(t.id) ? <View style={{ position: 'absolute', top: -2, right: -6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.brown }} /> : null}
+                {t.id === 'chats' ? <Badge n={unread} style={{ position: 'absolute', top: -6, [L.rtl ? 'left' : 'right']: -12 }} /> : badge(t.id) ? <View style={{ position: 'absolute', top: -2, right: -6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.brown }} /> : null}
               </View>
               <T size={12} w={on ? 'b' : 'r'} color={on ? C.primary : C.sub} center lh={16}>
                 {L.tr(t.title)}

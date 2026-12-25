@@ -6,8 +6,8 @@
 import { clockNow } from '../core/clock';
 import { normalizeDigits } from '../i18n';
 import { DAY, itemName, logAdmin, MIN, notify, notifyAdmins, state, uid, update } from './core';
-import type { AreaId, Condition, DB, HideReason, Item, L10n, SavedSearch } from './types';
-import { blockedWith, sellerSuspended } from './privacy';
+import type { AreaId, Chat, Condition, DB, HideReason, Item, L10n, SavedSearch } from './types';
+import { blockedWith, chatStateOf, sellerSuspended } from './privacy';
 
 // ---------- categories (Admin can rename, hide or add) ----------
 export const DEFAULT_CATS: { id: string; name: L10n; emoji: string; words: string[] }[] = [
@@ -187,12 +187,22 @@ export function quickQuestions(it: Item | undefined, iAmBuyer: boolean, onHoldFo
   return [{ en: 'Is it still available?', ar: 'هل ما زال متوفرًا؟' }, { en: 'Is there any problem with it?', ar: 'هل فيه أي مشكلة؟' }, { en: 'Where can we meet?', ar: 'أين يمكن أن نلتقي؟' }, { en: 'Can you do a better price?', ar: 'هل يمكن تخفيض السعر؟' }];
 }
 
+/** A quick question I already sent in this chat is not offered again (only for me, only in this chat). */
+export function unsentQuick(list: L10n[], c: Chat, me: string): L10n[] {
+  const mine = new Set(c.messages.filter((m) => m.from === me).map((m) => m.text.trim()));
+  return list.filter((q) => !mine.has((q.en ?? '').trim()) && !mine.has((q.ar ?? '').trim()));
+}
+/** Old chats can hold the same "Accepted" offer twice (an earlier version wrote a second one): show it once. */
+export function withoutRepeatedAccept<T extends { from: string; offer?: { amount: number; status: string } }>(messages: T[]): T[] {
+  return messages.filter((m, i) => !(m.offer?.status === 'accepted' && messages.slice(0, i).some((x) => x.offer?.status === 'accepted' && x.offer.amount === m.offer!.amount && x.from !== m.from)));
+}
+
 export const marketRepo = {
   // ---------- offers ----------
   makeOffer(chatId: string, from: string, amount: number) {
     if (!(amount > 0)) return;
     const c0 = state.db.chats.find((x) => x.id === chatId);
-    if (!c0 || blockedWith(state.db, c0.buyerId, c0.sellerId)) return;
+    if (!c0 || blockedWith(state.db, c0.buyerId, c0.sellerId) || chatStateOf(state.db, c0) !== 'open') return;
     const it0 = state.db.items.find((x) => x.id === c0.itemId);
     if (!it0 || it0.hidden || sellerSuspended(state.db, it0.sellerId)) return;
     update((d) => {
@@ -211,7 +221,7 @@ export const marketRepo = {
       const c = d.chats.find((x) => x.id === chatId);
       const m = c?.messages.find((x) => x.id === messageId);
       const it = c && d.items.find((x) => x.id === c.itemId);
-      if (!c || !m?.offer || m.offer.status !== 'pending' || !it || m.from === by) return;
+      if (!c || !m?.offer || m.offer.status !== 'pending' || !it || m.from === by || chatStateOf(d, c) !== 'open') return;
       m.offer.status = answer;
       if (answer === 'accepted') {
         const buyer = c.buyerId;
@@ -220,7 +230,7 @@ export const marketRepo = {
           const now = clockNow();
           Object.assign(it, { status: 'hold', hold: { buyerId: buyer, until: now + 120 * MIN, startedAt: now } });
         }
-        c.messages.push({ id: uid('m'), from: by, text: '', at: clockNow(), offer: { amount: m.offer.amount, status: 'accepted' } });
+        // The accepted offer itself now shows "Accepted" (no second message, it showed twice).
         notify(d, buyer, { en: `Offer accepted: SAR ${m.offer.amount}. It is held for you for 2 hours.`, ar: `قُبل العرض: ${m.offer.amount} ريال. محجوز لك لمدة ساعتين.` }, { screen: 'chat', params: { chatId } });
       }
       if (answer === 'countered' && counter && counter > 0) c.messages.push({ id: uid('m'), from: by, text: '', at: clockNow(), offer: { amount: counter, status: 'pending' } });
@@ -305,6 +315,15 @@ export const marketRepo = {
       if (!it) return;
       Object.assign(it, { hidden: hide, hiddenBy: hide ? 'admin' : undefined });
       if (hide) {
+        // Chats about it are paused for both people: any hold ends and open offers are cancelled.
+        // The buyers get a short alert with no reason (the seller is never blamed).
+        const told = new Set<string>();
+        if (it.status === 'hold' && it.hold) { told.add(it.hold.buyerId); Object.assign(it, { status: 'active', hold: undefined, lastHoldEndedAt: clockNow() }); }
+        d.chats.forEach((c) => {
+          if (c.itemId !== itemId) return;
+          c.messages.forEach((m) => { if (m.offer?.status === 'pending') { m.offer = { ...m.offer, status: 'cancelled' }; told.add(c.buyerId); } });
+        });
+        told.forEach((u) => notify(d, u, { en: 'An item you were talking about is not available for now.', ar: 'غرض كنت تتحدث عنه غير متاح حاليًا.' }));
         it.moderation = { reason, message: message.trim(), at: clockNow() };
         notify(d, it.sellerId, { en: `Your post ${itemName(it, 'en')} was hidden. Tap to read why.`, ar: `تم إخفاء إعلانك ${itemName(it, 'ar')}. اضغط لمعرفة السبب.` }, { screen: 'myPost', params: { itemId } });
       } else {

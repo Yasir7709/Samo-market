@@ -15,7 +15,9 @@ import { deleteMyFiles, isRemote, Progress, uploadChatPhotos, uploadPostPhotos, 
 import { ticketApi, TicketResult } from '../tickets';
 import { phoneApi } from '../phoneActions';
 import type { HideReason, TicketMsg } from '../types';
-import { apply, ensurePost, fetchPosts, loadAll, loadTickets, net, refreshChat, reportError, signedOut, sideData } from './sync';
+import { apply, ensurePost, fetchPosts, loadAll, loadTickets, net, refreshChat, refreshChatStates, reportError, signedOut, sideData } from './sync';
+import { alertsApi, chatApi, prefsOf } from '../privacy';
+import { unregisterPush } from '../../core/push';
 
 const me = () => net().me!;
 type Res = { data: any; error: any };
@@ -89,6 +91,9 @@ export async function savePostEdit(id: string, f: ItemForm, onProgress?: Progres
 const sending = new Set<string>();
 /** New chats being made on the server: the first message waits for its chat. */
 const opening = new Map<string, Promise<unknown>>();
+/** A chat that already existed on the server gets that id: the open page follows it. */
+const alias = new Map<string, string>();
+const finalId = (id: string) => { let x = id; for (let i = 0; i < 5 && alias.has(x); i++) x = alias.get(x)!; return x; };
 async function deliver(chatId: string, msgId: string) {
   if (sending.has(msgId)) return;
   const c = state.db.chats.find((x) => x.id === chatId);
@@ -194,16 +199,16 @@ export function installServerActions() {
   };
   R.removeItem = (itemId: string) => {
     const snap = local.removeItem(itemId);
-    send(sb().rpc('remove_post', { p_post: itemId }), reloadPost(itemId), 'ok');
+    send(sb().rpc('remove_post', { p_post: itemId }), reloadPost(itemId), 'ok').then(() => refreshChatStates(true));
     return snap;
   };
   R.restoreItem = (itemId: string, snap: any) => {
     local.restoreItem(itemId, snap);
-    send(sb().rpc('repost', { p_post: itemId, p_new: uuid() }), reloadPost(itemId));
+    send(sb().rpc('repost', { p_post: itemId, p_new: uuid() }), reloadPost(itemId)).then(() => refreshChatStates(true));
   };
   R.repost = (itemId: string) => {
     const id = local.repost(itemId);
-    if (id) send(sb().rpc('repost', { p_post: itemId, p_new: id }), async () => { await reloadPost(itemId)(); await loadAll(); }).then(() => fetchPosts([id]).catch(() => {}));
+    if (id) send(sb().rpc('repost', { p_post: itemId, p_new: id }), async () => { await reloadPost(itemId)(); await loadAll(); }).then(() => { fetchPosts([id]).catch(() => {}); refreshChatStates(true); });
     return id;
   };
   M.answerStill = (itemId: string, answer: 'yes' | 'remove') => {
@@ -252,6 +257,23 @@ export function installServerActions() {
     local.addReview(target, targetId, byUserId, ref, stars, text);
     send(sb().rpc('rate_sale', { p_sale: ref, p_stars: stars, p_body: text ?? '' }), loadAll, 'ok');
   };
+  /** Rating with the server's answer: true when it is saved (or was already saved). */
+  R.addReviewAsync = async (target: 'store' | 'user', targetId: string, byUserId: string, ref: string, stars: number, text: string) => {
+    try {
+      const { data, error } = await sb().rpc('rate_sale', { p_sale: ref, p_stars: stars, p_body: text ?? '' });
+      if (error) throw error;
+      if (data === 'ok' || data === 'already') {
+        if (data === 'ok') local.addReview(target, targetId, byUserId, ref, stars, text);
+        loadAll();
+        return true;
+      }
+      (await import('./sync')).netHooks.onError?.(data === 'contact_info' ? ('contact_info' as any) : data === 'blocked' ? 'blocked' : 'not_allowed');
+      return false;
+    } catch (e) {
+      reportError(e);
+      return false;
+    }
+  };
 
   // ----- chats
   R.openChat = (itemId: string, buyerId: string) => {
@@ -261,6 +283,7 @@ export function installServerActions() {
     const p = Promise.resolve(sb().rpc('open_chat', { p_post: itemId, p_id: id })).then(async ({ data, error }) => {
       if (error) { reportError(error); return; }
       if (data && data !== id) {
+        alias.set(id, data);
         // The chat already existed on the server: move anything typed into that one.
         const waiting = state.db.chats.find((c) => c.id === id)?.messages ?? [];
         await refreshChat(data);
@@ -271,8 +294,44 @@ export function installServerActions() {
       }
     });
     opening.set(id, p);
-    p.finally(() => opening.delete(id));
+    p.finally(() => { opening.delete(id); refreshChatStates(true); });
     return id;
+  };
+  // The first tap on "Message" on a new post: the chat page waits here until the server has made the chat
+  // (before, it asked the server "can I send?" too early and got "no", so it showed "can't send").
+  chatApi.ready = async (chatId: string) => {
+    await opening.get(chatId)?.catch(() => {});
+    return finalId(chatId);
+  };
+  chatApi.hide = (chatId: string, userId: string) => {
+    apply((d) => { d.chats = d.chats.map((c) => (c.id !== chatId ? c : { ...c, hiddenFor: [...new Set([...(c.hiddenFor ?? []), userId])] })); });
+    send(sb().rpc('hide_chat', { p_chat: chatId }), () => refreshChat(chatId), 'ok');
+  };
+  chatApi.unsave = (itemId: string, userId: string) => {
+    sideData.saved.delete(itemId);
+    apply((d) => {
+      d.savedGone = (d.savedGone ?? []).filter((x) => x !== itemId);
+      d.items = d.items.map((x) => (x.id !== itemId ? x : { ...x, savedBy: x.savedBy.filter((u) => u !== userId) }));
+    });
+    send(sb().from('saved_items').delete().eq('user_id', userId).eq('post_id', itemId), loadAll);
+  };
+  // Alerts: read on the server too (read_at), so the red number is the same on every phone.
+  alertsApi.markRead = (ids: string[]) => {
+    const want = ids.filter((id) => state.db.notices.some((n) => n.id === id && !n.readAt));
+    if (!want.length) return;
+    const now = clockNow();
+    apply((d) => { d.notices = d.notices.map((n) => (want.includes(n.id) ? { ...n, readAt: now } : n)); });
+    send(sb().from('notifications').update({ read_at: new Date(now).toISOString() }).in('id', want));
+  };
+  alertsApi.markAllRead = (userId: string) => {
+    const now = clockNow();
+    apply((d) => { d.notices = d.notices.map((n) => (n.userId === userId && !n.readAt ? { ...n, readAt: now } : n)); });
+    send(sb().from('notifications').update({ read_at: new Date(now).toISOString() }).eq('user_id', userId).is('read_at', null));
+  };
+  alertsApi.setPrefs = (userId: string, p) => {
+    const next = { ...prefsOf(state.db, userId), ...p };
+    apply((d) => { d.notifPrefs = { ...(d.notifPrefs ?? {}), [userId]: next }; });
+    send(sb().from('notification_prefs').upsert({ user_id: userId, messages: next.messages, offers: next.offers, saved_searches: next.savedSearches, tickets: next.tickets, updated_at: new Date().toISOString() }));
   };
   R.sendMessage = (chatId: string, from: string, text: string, photo?: string | string[]) => {
     const clean = text.trim();
@@ -317,7 +376,6 @@ export function installServerActions() {
       const cc = d.chats.find((x) => x.id === chatId)!;
       const mm = cc.messages.find((x) => x.id === messageId)!;
       mm.offer = { amount: mm.offer!.amount, status: answer };
-      if (answer === 'accepted') cc.messages.push({ id: newMsg, from: by, text: '', at: clockNow(), offer: { amount: mm.offer.amount, status: 'accepted' }, offerId: newOffer });
       if (answer === 'countered' && counter && counter > 0) cc.messages.push({ id: newMsg, from: by, text: '', at: clockNow(), offer: { amount: counter, status: 'pending' }, offerId: newOffer });
     });
     send(sb().rpc('answer_offer', { p_offer: m.offerId, p_answer: answer, p_new_offer: answer === 'declined' ? null : newOffer, p_new_message: answer === 'declined' ? null : newMsg, p_counter: counter ?? null }),
@@ -347,6 +405,7 @@ export function installServerActions() {
   M.adminHidePost = (adminId: string, itemId: string, hide: boolean, reason: HideReason = 'other', message = '', note = '') => {
     localM.adminHidePost(adminId, itemId, hide, reason, message, note);
     send(sb().rpc('admin_hide_post', { p_post: itemId, p_hide: hide, p_reason: reason, p_message: message, p_note: note }), reloadPost(itemId), 'ok').then(() => loadAll());
+    refreshChatStates();
   };
   M.requestReview = (itemId: string) => {
     localM.requestReview(itemId);
@@ -464,6 +523,7 @@ export function installServerPhone() {
 export async function deleteAccount(): Promise<{ ok: boolean; kind?: string }> {
   try {
     const id = me();
+    await unregisterPush();
     await deleteMyFiles(id);
     const { error } = await sb().rpc('delete_my_account');
     if (error) throw error;
@@ -478,3 +538,29 @@ export async function deleteAccount(): Promise<{ ok: boolean; kind?: string }> {
 
 export { ensurePost };
 export type { Item };
+
+// ---------------------------------------------------------------- finish the profile (after Apple, Google or Facebook)
+/** What is still missing from my profile: first name, phone, terms, email (the server decides). */
+export async function myProfileMissing(): Promise<string[] | null> {
+  const { data, error } = await sb().rpc('my_profile_missing');
+  if (error) return null;
+  return (data ?? []) as string[];
+}
+export async function completeProfile(p: { firstName: string; area: string; phone: string; terms: string; email?: string }): Promise<'ok' | 'phone_invalid' | 'phone_used' | 'name_contact' | 'name_missing' | 'terms_missing' | 'email_sent' | 'offline' | 'other'> {
+  try {
+    const { data, error } = await sb().rpc('complete_profile', { p_first_name: p.firstName.trim(), p_area: p.area, p_phone: p.phone, p_terms: p.terms });
+    if (error) throw error;
+    if (data !== 'ok') return (['phone_invalid', 'phone_used', 'name_contact', 'name_missing', 'terms_missing'].includes(data) ? data : 'other') as any;
+    let sent = false;
+    if (p.email) {
+      // Some Facebook accounts have no email: it is added and confirmed by a link (until then the account cannot post or message).
+      const r = await sb().auth.updateUser({ email: p.email.trim() });
+      if (r.error) throw r.error;
+      sent = true;
+    }
+    await loadAll();
+    return sent ? 'email_sent' : 'ok';
+  } catch (e) {
+    return errorKind(e) === 'offline' ? 'offline' : 'other';
+  }
+}

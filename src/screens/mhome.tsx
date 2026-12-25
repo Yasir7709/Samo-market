@@ -21,6 +21,7 @@ import { useTitle } from './bits';
 import type { ScreenProps } from './registry';
 import { AreaSheet, statusLabel } from './shared';
 import { StoresSoon } from './msoon';
+import { BellBtn } from './alertsui';
 
 export function MarketHome(props: ScreenProps) {
   const app = useApp();
@@ -185,6 +186,7 @@ function ItemsBrowse({ f, setF, search }: { f: Filters; setF: (f: Filters) => vo
         <Pressable accessibilityLabel={L.t('filters')} onPress={() => setFOpen(true)} style={{ width: 52, height: 52, borderRadius: R.field, backgroundColor: tags.length ? C.primary : C.card, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="sliders" size={22} color={tags.length ? C.white : C.ink} />
         </Pressable>
+        <BellBtn size={52} />
       </View>
       {typing && (sugg.length || (!f.q && recents.length)) ? (
         <View style={{ backgroundColor: C.card, borderRadius: 12, marginTop: 6, paddingVertical: 4 }}>

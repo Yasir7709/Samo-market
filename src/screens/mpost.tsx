@@ -12,6 +12,7 @@ import { catList, catOf, condOf, CONDITIONS2, marketRepo, suggestCategory } from
 import { repo, useDB } from '../data/repo';
 import { isServer } from '../data/mode';
 import { publishPost, savePostEdit } from '../data/server/actions';
+import { maybeAskPush } from '../core/push';
 import type { AreaId, Condition, Item } from '../data/types';
 import { areaName, cleanPriceInput, parsePrice } from '../i18n';
 import { C } from '../theme';
@@ -95,9 +96,16 @@ export function PostEdit2({ params }: ScreenProps) {
     contact: hasContactInfo(title) || hasContactInfo(desc) || (needsIssue && hasContactInfo(issue)) ? L.t('pNoContact') : '',
   };
   const ok = !Object.values(errs).some(Boolean);
+  // One tap posts once (a second tap while it is being sent does nothing).
+  const sendingRef = useRef(false);
   const submit = async () => {
+    if (sendingRef.current) return;
     setTried(true);
     if (!ok) return app.toast(Object.values(errs).find(Boolean)!);
+    sendingRef.current = true;
+    try { await submitNow(); } finally { sendingRef.current = false; }
+  };
+  const submitNow = async () => {
     const f = { title: title.trim(), price: p, condition: cond as Condition, category: cat, description: desc.trim(), area, leavingSoon: leaving, photos, issue: needsIssue ? issue.trim() : undefined };
     posted.current = true;
     let id: string | null = null;
@@ -131,6 +139,8 @@ export function PostEdit2({ params }: ScreenProps) {
     app.resetTo('home', { name: 'myPost', params: { itemId: id } });
     const it = repo.get().items.find((x) => x.id === id);
     if (it && (await app.confirm({ title: L.t('mPostedShare'), yes: L.t('mShareWhatsApp'), no: L.t('mDone') }))) sharePost(it, L);
+    // Push (only when turned on): asked once, after the first post.
+    maybeAskPush(app.confirm, L);
   };
   const err = (k: keyof typeof errs) => (tried && errs[k] ? <T size={13} w="s" color={C.brown} style={{ marginTop: 4 }}>{errs[k]}</T> : null);
   return (

@@ -5,7 +5,8 @@
  */
 import { clockNow } from '../core/clock';
 import { state, update } from './core';
-import type { Chat, DB } from './types';
+import { isServer } from './mode';
+import type { Chat, DB, L10n, Notice, NotifPrefs } from './types';
 
 /** Did either of them block the other? */
 export function blockedWith(d: DB, a?: string | null, b?: string | null): boolean {
@@ -14,9 +15,27 @@ export function blockedWith(d: DB, a?: string | null, b?: string | null): boolea
 }
 export const iBlocked = (d: DB, me?: string | null, other?: string | null) => !!me && !!other && !!d.users.find((u) => u.id === me)?.blocked.includes(other);
 export const chatOther = (c: Chat, me: string) => (c.buyerId === me ? c.sellerId : c.buyerId);
+/**
+ * A chat is open, closed (the item was removed, or is gone) or paused (Admin is reviewing the post).
+ * Closed and paused chats keep their old messages; nobody can send messages, photos or offers.
+ * On the server the state comes from my_chat_states(); here it is worked out from the item.
+ */
+export type ChatState = 'open' | 'closed' | 'paused';
+export function chatStateOf(d: DB, c: Chat): ChatState {
+  if (c.state) return c.state;
+  const it = d.items.find((x) => x.id === c.itemId);
+  // Server: a post I cannot read yet is decided by the server state (and can_message); demo: a missing post is gone.
+  if (!it) return isServer() ? 'open' : 'closed';
+  if (it.status === 'removed') return 'closed';
+  if (it.hidden && it.hiddenBy === 'admin') return 'paused';
+  return 'open';
+}
+/** "Delete chat from my list" hides it only for me. */
+export const hiddenForMe = (c: Chat, me: string) => !!c.hiddenFor?.includes(me);
 /** Can I send in this chat? (never says who blocked) */
 export function canMessage(d: DB, c: Chat | undefined, me: string): boolean {
   if (!c) return false;
+  if (chatStateOf(d, c) !== 'open') return false;
   const other = chatOther(c, me);
   if (!other || other === 'deleted' || !d.users.some((u) => u.id === other && !u.deleted)) return false;
   if (d.users.find((u) => u.id === me)?.suspended) return false;
@@ -61,3 +80,57 @@ export const privacyRepo = {
 
 /** Is this seller suspended? Their posts are hidden from everyone except them and Admin; nobody can hold or make offers. */
 export const sellerSuspended = (d: DB, sellerId?: string | null) => !!sellerId && !!d.users.find((u) => u.id === sellerId)?.suspended;
+
+/** Chat list actions (demo here; the server versions are set in server/actions.ts). */
+export const chatApi = {
+  /** "Delete chat from my list" (the other person keeps it). */
+  hide(chatId: string, me: string) {
+    update((d) => {
+      const c = d.chats.find((x) => x.id === chatId);
+      if (c) c.hiddenFor = [...new Set([...(c.hiddenFor ?? []), me])];
+    });
+  },
+  /** Waits until the chat exists on the server (a new chat is made there first); gives its final id. */
+  ready: async (chatId: string): Promise<string> => chatId,
+  /** Take a saved post that is no longer available out of Saved items. */
+  unsave(itemId: string, me: string) {
+    update((d) => {
+      const it = d.items.find((x) => x.id === itemId);
+      if (it) it.savedBy = it.savedBy.filter((u) => u !== me);
+      d.savedGone = (d.savedGone ?? []).filter((x) => x !== itemId);
+    });
+  },
+};
+
+/** Saved posts I can no longer open (removed, hidden by Admin, seller suspended or blocked): "This item is no longer available". */
+export function savedGoneIds(d: DB, me: string): string[] {
+  const local = d.items.filter((x) => x.savedBy.includes(me) && x.sellerId !== me && (x.status === 'removed' || (x.hidden && x.hiddenBy === 'admin') || sellerSuspended(d, x.sellerId) || blockedWith(d, me, x.sellerId))).map((x) => x.id);
+  return [...new Set([...local, ...(d.savedGone ?? [])])];
+}
+
+// ---------------------------------------------------------------- alerts (read / unread) and which ones pop up
+export const DEFAULT_PREFS: NotifPrefs = { messages: true, offers: true, savedSearches: true, tickets: true };
+export const prefsOf = (d: DB, me?: string | null): NotifPrefs => ({ ...DEFAULT_PREFS, ...(me ? d.notifPrefs?.[me] : undefined) });
+/** Which switch an alert belongs to (the same rules are used by the push function on the server). */
+export function noticeKind(n: { text: L10n; link?: Notice['link'] }): keyof NotifPrefs | 'other' {
+  const en = n.text.en ?? '';
+  const screen = n.link?.screen ?? '';
+  if (/saved search/i.test(en)) return 'savedSearches';
+  if (/ticket/i.test(en) || /ticket/i.test(screen)) return 'tickets';
+  if (/^(Offer|Another price|Your offer)/.test(en) || /hold|on hold/i.test(en) || /sold|bought/i.test(en)) return 'offers';
+  if (screen === 'chat') return 'messages';
+  return 'other';
+}
+export const unreadNotices = (d: DB, me?: string | null) => d.notices.filter((n) => n.userId === me && !n.readAt);
+export const alertsApi = {
+  markRead(ids: string[]) {
+    if (!ids.length) return;
+    update((d) => { d.notices.forEach((n) => { if (ids.includes(n.id) && !n.readAt) n.readAt = clockNow(); }); });
+  },
+  markAllRead(me: string) {
+    alertsApi.markRead(unreadNotices(state.db, me).map((n) => n.id));
+  },
+  setPrefs(me: string, p: Partial<NotifPrefs>) {
+    update((d) => { d.notifPrefs = { ...(d.notifPrefs ?? {}), [me]: { ...prefsOf(d, me), ...p } }; });
+  },
+};

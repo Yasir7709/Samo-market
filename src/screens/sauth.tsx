@@ -4,14 +4,14 @@
  */
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { MIN_PASSWORD, SOCIAL_LOGIN_ENABLED } from '../config/server';
+import { MIN_PASSWORD } from '../config/server';
 import { useApp, useL } from '../core/ctx';
-import { forgotPassword, resendConfirm, setNewPassword, signIn, signInWithProvider, signUp, type AuthResult } from '../data/server/auth';
+import { forgotPassword, resendConfirm, setNewPassword, signIn, signUp, type AuthResult } from '../data/server/auth';
 import { useNet } from '../data/server/sync';
 import type { AreaId, Lang } from '../data/types';
 import { AREAS } from '../i18n';
 import { C, PAD } from '../theme';
-import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Screen, SwitchRow, T } from '../ui/kit';
+import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Screen, Segments, SwitchRow, T } from '../ui/kit';
 import { AgreeBox, LangRow } from './auth';
 import { HelpEmail } from './mcontact';
 import { PhoneField, phoneMessage } from '../ui/PhoneField';
@@ -50,20 +50,16 @@ function ErrorBox({ text }: { text: string }) {
   );
 }
 
-function Social() {
+/** "Continue with email": one page with "Log in" and "Create account" (and "Forgot password?"). */
+export function EmailAuth({ params }: ScreenProps) {
   const L = useL();
-  if (!SOCIAL_LOGIN_ENABLED) return null; // prepared for later: needs the providers in Supabase (and the paid Apple account)
-  return (
-    <View style={{ gap: 10, marginTop: 18 }}>
-      <T size={13} color={C.sub} center>{L.t('sOrWith')}</T>
-      <Btn v="outline" title={L.t('sApple')} onPress={() => signInWithProvider('apple')} />
-      <Btn v="outline" title={L.t('sGoogle')} onPress={() => signInWithProvider('google')} />
-    </View>
-  );
+  const [tab, setTab] = useState<'login' | 'create'>(params.tab === 'create' ? 'create' : 'login');
+  const top = <View style={{ marginBottom: 18 }}><Segments items={[{ id: 'login', title: L.t('sSignIn') }, { id: 'create', title: L.t('sSignUp') }]} value={tab} onChange={(x) => setTab(x as any)} /></View>;
+  return tab === 'login' ? <ServerWelcome params={params} top={top} /> : <ServerSignup params={params} top={top} />;
 }
 
-/** First screen in server mode: log in. */
-export function ServerWelcome(_: ScreenProps) {
+/** Log in with email and password (the "Log in" tab of "Continue with email"). */
+export function ServerWelcome({ top }: ScreenProps & { top?: React.ReactNode }) {
   const app = useApp();
   const L = useL();
   const net = useNet();
@@ -82,6 +78,7 @@ export function ServerWelcome(_: ScreenProps) {
   return (
     <Screen
       pad={false}
+      header={top ? <Header title={L.t('siEmail')} /> : undefined}
       footer={
         <View>
           <Btn title={L.t('sSignIn')} busy={busy} disabled={!email.trim() || pw.length < 1} onPress={go} />
@@ -89,23 +86,28 @@ export function ServerWelcome(_: ScreenProps) {
         </View>
       }
     >
-      <View style={{ flexDirection: L.row, gap: 6, paddingHorizontal: 6, paddingTop: 6 }}>
-        {STRIP.map((p) => <View key={p} style={{ flex: 1 }}><Pic pic={p} w="100%" h={122} radius={12} /></View>)}
-      </View>
-      <View style={{ paddingHorizontal: PAD, paddingTop: 24 }}>
-        <Logo />
-        <T size={28} w="b" style={{ marginTop: 18 }}>{L.t('welcomeTitle')}</T>
-        <T size={16} color={C.sub} style={{ marginTop: 6 }}>{L.t('welcomeSub')}</T>
+      {!top ? (
+        <View style={{ flexDirection: L.row, gap: 6, paddingHorizontal: 6, paddingTop: 6 }}>
+          {STRIP.map((p) => <View key={p} style={{ flex: 1 }}><Pic pic={p} w="100%" h={122} radius={12} /></View>)}
+        </View>
+      ) : null}
+      <View style={{ paddingHorizontal: PAD, paddingTop: top ? 4 : 24 }}>
+        {top ?? (
+          <>
+            <Logo />
+            <T size={28} w="b" style={{ marginTop: 18 }}>{L.t('welcomeTitle')}</T>
+            <T size={16} color={C.sub} style={{ marginTop: 6 }}>{L.t('welcomeSub')}</T>
+          </>
+        )}
         {net.confirmed ? <Notice style={{ marginTop: 14 }} text={L.t('sEmailConfirmed')} /> : null}
-        <Gap h={22} />
+        <Gap h={top ? 4 : 22} />
         <Field label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
         <Field style={{ marginTop: 14 }} label={L.t('sPassword')} value={pw} onChangeText={setPw} secure autoComplete="password" textContentType="password" dir="ltr" maxLength={72} onSubmitEditing={go} />
         <ErrorBox text={errText(err)} />
         <View style={{ flexDirection: L.row, justifyContent: 'space-between', flexWrap: 'wrap', marginTop: 6 }}>
           <LinkBtn title={L.t('sForgot')} color={C.primary} onPress={() => app.push('forgotPassword', { email })} />
         </View>
-        <Btn v="outline" style={{ marginTop: 10 }} title={L.t('sNoAccount')} onPress={() => app.push('signupEmail')} />
-        <Social />
+        {!top ? <Btn v="outline" style={{ marginTop: 10 }} title={L.t('sNoAccount')} onPress={() => app.push('signupEmail')} /> : null}
         <T size={15} w="b" style={{ marginTop: 22, marginBottom: 8 }}>{L.t('cContactUs')}</T>
         <HelpEmail />
       </View>
@@ -113,8 +115,8 @@ export function ServerWelcome(_: ScreenProps) {
   );
 }
 
-/** Create account: first name, area, language, email, password, terms. */
-export function ServerSignup(_: ScreenProps) {
+/** Create account: first name, area, language, email, phone, password, terms (the "Create account" tab). */
+export function ServerSignup({ top }: ScreenProps & { top?: React.ReactNode }) {
   const app = useApp();
   const L = useL();
   const errText = useErrText();
@@ -150,7 +152,8 @@ export function ServerSignup(_: ScreenProps) {
     }
   };
   return (
-    <Screen header={<Header title={L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || !phone.trim() || pw.length < MIN_PASSWORD} onPress={go} />}>
+    <Screen header={<Header title={top ? L.t('siEmail') : L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || !phone.trim() || pw.length < MIN_PASSWORD} onPress={go} />}>
+      {top}
       <Field label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} autoComplete="given-name" textContentType="givenName" />
       <T size={13} w={nameContact ? 's' : 'r'} color={nameContact ? C.brown : C.sub} style={{ marginTop: 6 }}>{nameContact ? L.t('pNoContact') : L.t('sFirstNameHint')}</T>
       <Field style={{ marginTop: 16 }} label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
@@ -173,7 +176,7 @@ export function ServerSignup(_: ScreenProps) {
         <AgreeBox on={agree} onChange={setAgree} />
       </View>
       <ErrorBox text={err && !err.ok && err.kind.startsWith('phone') ? '' : errText(err)} />
-      <LinkBtn title={L.t('sHaveAccount')} color={C.primary} onPress={app.pop} />
+      {!top ? <LinkBtn title={L.t('sHaveAccount')} color={C.primary} onPress={app.pop} /> : null}
     </Screen>
   );
 }

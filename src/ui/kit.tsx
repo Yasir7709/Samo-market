@@ -192,12 +192,19 @@ export function Btn({
   title: string; onPress?: () => void; v?: BV; disabled?: boolean; style?: StyleProp<ViewStyle>; small?: boolean; icon?: IconName; busy?: boolean; flex?: boolean;
 }) {
   const L = useL();
+  const last = useRef(0);
+  const press = () => {
+    const now = Date.now();
+    if (now - last.current < 800) return; // a quick second tap is ignored: Send, Post, Save and offers happen once
+    last.current = now;
+    onPress?.();
+  };
   const bg = v === 'ink' || v === 'red' ? C.primary : v === 'danger' ? C.brown : v === 'soft' ? C.tab : 'transparent';
   const fg = v === 'ink' || v === 'red' || v === 'danger' ? C.white : v === 'outline' ? C.primary : C.ink;
   return (
     <Pressable
       accessibilityRole="button"
-      onPress={disabled || busy ? undefined : onPress}
+      onPress={disabled || busy || !onPress ? undefined : press}
       style={({ pressed }) => [
         {
           height: small ? 40 : BTN_H, borderRadius: R.btn, backgroundColor: bg, alignItems: 'center', justifyContent: 'center',
@@ -244,7 +251,7 @@ export function IconBtn({ name, onPress, size = 40, bg = C.card, color = C.ink, 
 }
 
 // ---------- header ----------
-export function Header({ title, onBack, right, sub }: { title?: string; onBack?: () => void; right?: React.ReactNode; sub?: string }) {
+export function Header({ title, onBack, right, sub, onTitlePress, titleLabel }: { title?: string; onBack?: () => void; right?: React.ReactNode; sub?: string; onTitlePress?: () => void; titleLabel?: string }) {
   const L = useL();
   const app = useApp();
   return (
@@ -256,9 +263,9 @@ export function Header({ title, onBack, right, sub }: { title?: string; onBack?:
       ) : (
         <View style={{ width: 6 }} />
       )}
-      <View style={{ flex: 1 }}>
+      <Pressable disabled={!onTitlePress} onPress={onTitlePress} accessibilityRole={onTitlePress ? 'button' : undefined} accessibilityLabel={onTitlePress ? titleLabel : undefined} hitSlop={6} style={{ flex: 1 }}>
         {title ? (
-          <T size={20} w="b">
+          <T size={20} w="b" color={onTitlePress ? C.primary : C.ink}>
             {title}
           </T>
         ) : null}
@@ -267,7 +274,7 @@ export function Header({ title, onBack, right, sub }: { title?: string; onBack?:
             {sub}
           </T>
         ) : null}
-      </View>
+      </Pressable>
       {right}
     </Row>
   );

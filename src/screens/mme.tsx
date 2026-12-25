@@ -22,7 +22,8 @@ import { REFUND_RULES } from '../strings';
 import { MARKET_TERMS } from '../strings7';
 import { C } from '../theme';
 import { Icon, IconName } from '../ui/Icon';
-import { Avatar, Btn, Card, Empty, Gap, Header, Screen, SelectField, SwitchRow, T } from '../ui/kit';
+import { Avatar, Btn, Card, Choice, Empty, Gap, Header, IconBtn, Screen, SelectField, Sheet, SwitchRow, T } from '../ui/kit';
+import { Stars } from './bits';
 import { DemoAccounts } from './auth';
 import { Grid } from './mhome';
 import { LangChips } from './me';
@@ -151,6 +152,7 @@ export function Me2(_: ScreenProps) {
         </>
       ) : null}
       <T size={17} w="b" style={{ marginTop: 18, marginBottom: 2 }}>{L.t('bSettings')}</T>
+      <Row icon="bell" title={L.t('nTitle')} onPress={() => app.push('notifSettings')} />
       <Row icon="shield" title={L.t('bBlockedUsers')} sub={u.blocked.length ? String(u.blocked.length) : undefined} onPress={() => app.push('blockedUsers')} />
       <Gap h={16} />
       <LangChips />
@@ -173,26 +175,34 @@ export function Me2(_: ScreenProps) {
   );
 }
 
-/** Seller profile: first name, member since, rating, items sold (count only), other active items. Never the phone number. */
+/**
+ * A person's profile, the same page for everyone (sellers and buyers): first name, member since, rating and reviews,
+ * how many items they sold (a count, never SAR amounts), and their items for sale ("No items for sale" if none).
+ * Never a phone number or an email. Block and Report are in the "..." menu. Blocked people cannot open each other's profile.
+ */
 export function SellerProfile({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  const [looked, setLooked] = useState(!isServer());
+  const [menu, setMenu] = useState(false);
   useEffect(() => {
-    if (isServer()) ensureUser(params.userId);
+    if (isServer()) ensureUser(params.userId).finally(() => setLooked(true));
   }, [params.userId]);
   const blockFlow = useBlockFlow();
   const u = repo.user(params.userId);
-  if (!u) return null;
+  const title = L.t('profile');
+  if (!u) return <Screen header={<Header title={title} />}>{looked ? <T>{L.t('bNotAvailable')}</T> : <View style={{ alignItems: 'center', paddingVertical: 40 }}><ActivityIndicator color={C.primary} /></View>}</Screen>;
   // Blocked (either way): the profile is not shown.
-  if (u.id !== app.session.userId && app.session.role !== 'admin' && blockedWith(db, app.session.userId, u.id)) return <Screen header={<Header title={L.t('mSeller')} />}><T>{L.t('bNotAvailable')}</T></Screen>;
+  if (u.id !== app.session.userId && app.session.role !== 'admin' && blockedWith(db, app.session.userId, u.id)) return <Screen header={<Header title={title} />}><T>{L.t('bNotAvailable')}</T></Screen>;
   const r = rating(db, 'user', u.id);
   const soldN = itemsSold(db, u.id);
   const mine = app.session.userId === u.id || app.session.role === 'admin';
+  const other = u.id !== app.session.userId && app.session.role !== 'admin';
   const items = db.items.filter((x) => x.sellerId === u.id && (x.status === 'active' || x.status === 'hold') && !x.hidden && x.id !== params.exceptId);
-  const reviews = db.reviews.filter((x) => x.target === 'user' && x.targetId === u.id).slice(0, 5);
+  const reviews = db.reviews.filter((x) => x.target === 'user' && x.targetId === u.id).sort((a, b) => b.at - a.at).slice(0, 10);
   return (
-    <Screen header={<Header title={L.t('mSeller')} />}>
+    <Screen header={<Header title={title} right={other ? <IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} /> : undefined} />}>
       <Card>
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>
           <Avatar name={u.name} size={60} />
@@ -204,11 +214,27 @@ export function SellerProfile({ params }: ScreenProps) {
         </View>
         <T size={12} color={C.sub} style={{ marginTop: 8 }}>{L.t('pOnlyChat')}</T>
       </Card>
-      {u.id !== app.session.userId && app.session.role !== 'admin' ? <Btn small v="ghost" icon="shield" style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', marginTop: 6 }} title={L.t('bBlockUser')} onPress={async () => { if (await blockFlow(u.id, firstName(u.name))) app.pop(); }} /> : null}
       {mine ? <TotalSoldCard userId={u.id} /> : null}
-      {reviews.map((rv) => <T key={rv.id} size={14} color={C.sub} style={{ marginTop: 8 }}>{`${'★'.repeat(rv.stars)} ${rv.text.en ?? rv.text.ar ?? ''}`}</T>)}
-      <T size={18} w="b" style={{ marginTop: 18, marginBottom: 10 }}>{L.t('mOtherItems')}</T>
-      {items.length ? <Grid items={items} /> : <Empty text={L.t('noneHere')} />}
+      {reviews.length ? (
+        <>
+          <T size={18} w="b" style={{ marginTop: 18, marginBottom: 4 }}>{`${L.t('uReviews')} (${r.n})`}</T>
+          {reviews.map((rv) => (
+            <View key={rv.id} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.border }}>
+              <Stars value={rv.stars} size={16} />
+              {(rv.text.en ?? rv.text.ar ?? '').trim() ? <T size={14} color={C.ink} style={{ marginTop: 2 }}>{rv.text[L.lang] ?? rv.text.en ?? rv.text.ar ?? ''}</T> : null}
+              <T size={12} color={C.sub}>{dateLabel(rv.at, L.lang)}</T>
+            </View>
+          ))}
+        </>
+      ) : null}
+      <T size={18} w="b" style={{ marginTop: 18, marginBottom: 10 }}>{L.t('uItemsForSale')}</T>
+      {items.length ? <Grid items={items} /> : <Empty text={L.t('uNoItems')} />}
+      <Sheet visible={menu} onClose={() => setMenu(false)}>
+        <View style={{ gap: 10 }}>
+          <Choice title={L.t('bBlockUser')} left={<Icon name="shield" />} onPress={async () => { setMenu(false); if (await blockFlow(u.id, firstName(u.name))) app.pop(); }} />
+          <Choice title={L.t('reportUser')} left={<Icon name="flag" color={C.brown} />} onPress={() => { repo.report('user', u.id, app.session.userId!, 'profile'); setMenu(false); app.toast(L.t('reportSent')); }} />
+        </View>
+      </Sheet>
     </Screen>
   );
 }
@@ -249,7 +275,7 @@ export function Purchases2(_: ScreenProps) {
         return (
           <View key={s.id}>
             <ItemRow pic={it?.thumbs?.[0] ?? it?.photos[0] ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? ''} onPress={() => it && app.push('item', { itemId: it.id })} line={`${seller?.name ?? ''} · ${dateLabel(s.at, L.lang)}`} />
-            {seller && repo.canReview(me, s.id) ? <RateBox targetId={seller.id} name={seller.name} refId={s.id} /> : null}
+            {seller ? <RateBox targetId={seller.id} name={seller.name} refId={s.id} after="buyer" /> : null}
           </View>
         );
       }) : <Empty text={L.t('noneHere')} icon="tag" />}

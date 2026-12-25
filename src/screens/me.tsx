@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { blockedWith } from '../data/privacy';
+import { blockedWith, chatApi, savedGoneIds, sellerSuspended } from '../data/privacy';
 import { Platform, Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
@@ -229,12 +229,23 @@ export function Saved(_: ScreenProps) {
   const L = useL();
   const db = useDB();
   // Blocked either way: their posts do not show here either.
-  const list = db.items.filter((x) => x.savedBy.includes(app.session.userId!) && x.status !== 'removed' && !blockedWith(db, app.session.userId, x.sellerId) && !(x.hidden && x.hiddenBy === 'admin'));
+  const me = app.session.userId!;
+  const list = db.items.filter((x) => x.savedBy.includes(me) && x.status !== 'removed' && !blockedWith(db, me, x.sellerId) && !(x.hidden && x.hiddenBy === 'admin') && !sellerSuspended(db, x.sellerId));
+  // Saved posts that were removed or hidden: "This item is no longer available" (no photo, title or price), with a way to take them out.
+  const gone = savedGoneIds(db, me);
   return (
     <Screen header={<Header title={L.t('savedItems')} />}>
-      {list.length ? list.map((it) => (
+      {list.map((it) => (
         <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })} line={<T size={15} w="b" color={C.primary}>{L.m(it.price)}</T>} />
-      )) : <Empty text={L.t('noneHere')} icon="heart" />}
+      ))}
+      {gone.map((id) => (
+        <View key={id} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
+          <View style={{ width: 64, height: 64, borderRadius: 10, backgroundColor: C.tab, alignItems: 'center', justifyContent: 'center' }}><Icon name="heart" size={22} color={C.sub} /></View>
+          <View style={{ flex: 1 }}><T size={15} w="s" color={C.sub}>{L.t('shGone')}</T></View>
+          <Pressable hitSlop={10} accessibilityLabel={L.t('unsaved')} onPress={() => chatApi.unsave(id, me)}><Icon name="trash" color={C.brown} /></Pressable>
+        </View>
+      ))}
+      {!list.length && !gone.length ? <Empty text={L.t('noneHere')} icon="heart" /> : null}
     </Screen>
   );
 }

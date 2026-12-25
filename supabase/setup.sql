@@ -1,8 +1,9 @@
 -- =====================================================================================
 -- Village Marketplace / سوق القرية: the whole database for the marketplace.
 -- Paste this into Supabase > SQL Editor > New query > Run.
--- Safe to run more than once. It never deletes or changes your data:
--- it only creates what is missing and refreshes the rules and server functions.
+-- Safe to run more than once, also on a database that already has real accounts, posts, chats and sales.
+-- It never deletes or resets data: it only creates what is missing (new columns use "add column if not exists")
+-- and refreshes the rules and server functions.
 -- Stores are NOT part of this (they stay locked in the app).
 -- =====================================================================================
 
@@ -67,7 +68,7 @@ create table if not exists public.settings (
   updated_by uuid references auth.users(id) on delete set null
 );
 insert into public.settings (key, value) values
-  ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('last_checks', '0'), ('phone_required', 'true'), ('sms_verification', 'false')
+  ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('last_checks', '0'), ('phone_required', 'true'), ('sms_verification', 'false'), ('profile_required', 'true'), ('push_enabled', 'false')
 on conflict (key) do nothing;
 
 -- ---------------------------------------------------------------- people
@@ -190,8 +191,13 @@ create table if not exists public.chats (
   last_at timestamptz not null default now(),
   buyer_read_at timestamptz,
   seller_read_at timestamptz,
+  buyer_hidden_at timestamptz,
+  seller_hidden_at timestamptz,
   unique (post_id, buyer_id)
 );
+-- Databases made with an earlier version of this file get the new columns too (nothing is deleted).
+alter table public.chats add column if not exists buyer_hidden_at timestamptz;
+alter table public.chats add column if not exists seller_hidden_at timestamptz;
 
 create table if not exists public.offers (
   id uuid primary key,
@@ -328,6 +334,11 @@ language sql stable security definer set search_path = '' as $$
     -- phone required (setting phone_required): no posting, messages, offers or holds without a phone number
     and (exists (select 1 from public.private_phones ph where ph.user_id = auth.uid())
       or coalesce((select (s.value #>> '{}')::boolean from public.settings s where s.key = 'phone_required'), true) = false)
+    -- profile finished (also after Apple / Google / Facebook): first name, accepted terms and an email
+    and (coalesce((select (s.value #>> '{}')::boolean from public.settings s where s.key = 'profile_required'), true) = false
+      or (exists (select 1 from public.profiles pr where pr.id = auth.uid() and btrim(pr.first_name) <> '')
+        and exists (select 1 from public.private_profiles pp where pp.user_id = auth.uid() and pp.terms_version is not null)
+        and exists (select 1 from auth.users u where u.id = auth.uid() and coalesce(btrim(u.email), '') <> '')))
 $$;
 
 -- Is this seller suspended? (their posts are hidden from everyone except them and Admin while suspended)
@@ -357,8 +368,10 @@ $$;
 -- Can I send in this chat? (false after a block either way, for BOTH people; it never says who blocked)
 create or replace function public.can_message(p_chat uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.chats c where c.id = p_chat and auth.uid() is not null
+  select exists (select 1 from public.chats c join public.posts p on p.id = c.post_id
+    where c.id = p_chat and auth.uid() is not null
     and c.buyer_id is not null and c.seller_id is not null and auth.uid() in (c.buyer_id, c.seller_id)
+    and p.status <> 'removed' and p.hidden_by is distinct from 'admin'
     and not public.blocked_with(case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end))
     and public.can_act();
 $$;
@@ -435,7 +448,7 @@ begin
   insert into public.profiles (id, first_name, area, lang)
   values (
     new.id,
-    left(btrim(coalesce(new.raw_user_meta_data ->> 'first_name', '')), 40),
+    left(btrim(coalesce(nullif(new.raw_user_meta_data ->> 'first_name', ''), split_part(coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', ''), ' ', 1), '')), 40),
     (select a.id from public.areas a where a.id = new.raw_user_meta_data ->> 'area'),
     case when new.raw_user_meta_data ->> 'lang' = 'en' then 'en' else 'ar' end
   ) on conflict (id) do nothing;
@@ -629,7 +642,7 @@ language plpgsql security definer set search_path = '' as $$
 declare c record; other uuid; sender text; short text;
 begin
   select * into c from public.chats where id = new.chat_id;
-  update public.chats set last_at = new.created_at,
+  update public.chats set last_at = new.created_at, buyer_hidden_at = null, seller_hidden_at = null,
     buyer_read_at = case when new.sender_id = c.buyer_id then new.created_at else buyer_read_at end,
     seller_read_at = case when new.sender_id = c.seller_id then new.created_at else seller_read_at end
   where id = new.chat_id;
@@ -754,7 +767,7 @@ create policy posts_read on public.posts for select to authenticated using (
   or public.is_admin()
   or (not public.blocked_with(seller_id) and not public.is_suspended(seller_id) and (
     (status in ('active', 'hold') and not hidden)
-    or (hidden_by is distinct from 'admin' and (
+    or (status <> 'removed' and hidden_by is distinct from 'admin' and (
       exists (select 1 from public.saved_items s where s.post_id = posts.id and s.user_id = auth.uid())
       or exists (select 1 from public.chats c where c.post_id = posts.id and c.buyer_id = auth.uid())))
   ))
@@ -1067,16 +1080,14 @@ begin
   if not found or (me is distinct from c.buyer_id and me is distinct from c.seller_id) or c.buyer_id is null or c.seller_id is null then return 'not_allowed'; end if;
   if o.from_id is null or public.blocked_with(o.from_id) then return 'blocked'; end if;
   select * into p from public.posts where id = c.post_id for update;
+  if not found or p.status = 'removed' or p.hidden_by is not distinct from 'admin' then return 'not_available'; end if;
   if p_answer = 'accepted' then
     if not found or p.hidden or public.is_suspended(p.seller_id) or not (p.status = 'active' or (p.status = 'hold' and (p.hold_until <= now() or public.hold_buyer_of(p.id) = c.buyer_id))) then return 'not_available'; end if;
     update public.offers set status = 'accepted', answered_at = now() where id = p_offer;
     perform public.end_hold(p.id, 'expired');
     update public.posts set status = 'hold', hold_started = now(), hold_until = now() + make_interval(mins => mins) where id = p.id;
     insert into public.holds (post_id, buyer_id, seller_id, until, via_offer) values (p.id, c.buyer_id, c.seller_id, now() + make_interval(mins => mins), true);
-    if p_new_offer is not null and p_new_message is not null then
-      insert into public.offers (id, chat_id, post_id, from_id, amount, status, answered_at) values (p_new_offer, c.id, p.id, me, o.amount, 'accepted', now());
-      insert into public.messages (id, chat_id, sender_id, body, offer_id) values (p_new_message, c.id, me, '', p_new_offer);
-    end if;
+    -- (The accepted offer itself shows "Accepted"; no second message is written.)
     perform public.notify_user(c.buyer_id, format('Offer accepted: SAR %s. It is held for you for 2 hours.', public.sar(o.amount)), format('قُبل العرض: %s ريال. محجوز لك لمدة ساعتين.', public.sar(o.amount)),
       jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', c.id)));
   elsif p_answer = 'countered' then
@@ -1106,6 +1117,9 @@ begin
   end if;
   perform public.end_hold(p_post, 'removed');
   update public.posts set status = 'removed', removed_at = now(), hold_until = null, hold_started = null where id = p_post;
+  update public.offers set status = 'cancelled', answered_at = now() where post_id = p_post and status = 'pending';
+  -- Touch its chats so both people's apps hear about it at once (live update) and show the chat as closed.
+  update public.chats set last_at = last_at where post_id = p_post;
   return 'ok';
 end $$;
 
@@ -1120,6 +1134,7 @@ begin
   if p.status = 'removed' then
     update public.posts set status = 'active', removed_at = null, hidden = (hidden_by is not distinct from 'admin'),
       hidden_by = case when hidden_by = 'admin' then 'admin' end, asked_at = null, confirmed_at = null, created_at = now() where id = p_post;
+    update public.chats set buyer_hidden_at = null, seller_hidden_at = null where post_id = p_post;
     return p_post;
   elsif p.status = 'sold' then
     insert into public.posts (id, seller_id, title, description, price, condition, issue, category, area, leaving_soon, hidden, hidden_by)
@@ -1306,12 +1321,26 @@ $$;
 
 create or replace function public.admin_hide_post(p_post uuid, p_hide boolean, p_reason text default 'other', p_message text default '', p_note text default '') returns text
 language plpgsql security definer set search_path = '' as $$
-declare p record;
+declare p record; b record;
 begin
   if not public.is_admin() then return 'not_allowed'; end if;
   if p_hide and coalesce(p_reason, '') not in ('not_allowed', 'misleading', 'spam', 'wrong_category', 'contact_info', 'other') then return 'bad_reason'; end if;
+  if p_hide then
+    -- Chats about it are paused for both people; any hold ends and open offers are cancelled. Buyers get a short alert, no reason.
+    for b in select distinct x.uid from (
+        select public.hold_buyer_of(p_post) as uid from public.posts where id = p_post and status = 'hold' and hold_until > now()
+        union select c.buyer_id from public.offers o join public.chats c on c.id = o.chat_id where o.post_id = p_post and o.status = 'pending'
+      ) x where x.uid is not null loop
+      perform public.notify_user(b.uid, 'An item you were talking about is not available for now.', 'غرض كنت تتحدث عنه غير متاح حاليًا.');
+    end loop;
+    perform public.end_hold(p_post, 'cancelled');
+    update public.posts set status = 'active', hold_until = null, hold_started = null where id = p_post and status = 'hold';
+    update public.offers set status = 'cancelled', answered_at = now() where post_id = p_post and status = 'pending';
+  end if;
   update public.posts set hidden = p_hide, hidden_by = case when p_hide then 'admin' end where id = p_post returning * into p;
   if not found then return 'not_found'; end if;
+  -- Touch its chats so both people's apps pause (or reopen) the chat at once (live update).
+  update public.chats set last_at = last_at where post_id = p_post;
   if p_hide then
     insert into public.post_moderation (post_id, seller_id, reason, message, hidden_at, review_requested_at, decided_at)
     values (p_post, p.seller_id, p_reason, left(coalesce(p_message, ''), 500), now(), null, null)
@@ -1712,6 +1741,116 @@ begin
     'request_review(uuid)', 'admin_keep_hidden(uuid, text)', 'open_ticket(uuid, text, text, text[], text, text, text, text)',
     'reply_ticket(uuid, uuid, text, text[])', 'admin_reply_ticket(uuid, uuid, text, text[])', 'admin_ticket_note(uuid, text)', 'admin_close_ticket(uuid)',
     'accept_terms(text)'] loop
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
+
+-- =====================================================================================
+-- Chat states for the app: open, closed (the item was removed or is gone) or paused (Admin is reviewing the post).
+-- It never says why a post was hidden or who blocked whom. can_send = the server's can_message.
+-- =====================================================================================
+create or replace function public.my_chat_states() returns table (chat_id uuid, state text, can_send boolean, hidden_for_me boolean)
+language sql stable security definer set search_path = '' as $$
+  select c.id,
+    case when p.id is null or p.status = 'removed' then 'closed' when p.hidden_by = 'admin' then 'paused' else 'open' end,
+    public.can_message(c.id),
+    case when c.buyer_id = auth.uid() then c.buyer_hidden_at is not null else c.seller_hidden_at is not null end
+  from public.chats c left join public.posts p on p.id = c.post_id
+  where auth.uid() is not null and auth.uid() in (c.buyer_id, c.seller_id);
+$$;
+
+-- "Delete chat from my list" (only for me; the other person keeps it). A new message brings it back.
+create or replace function public.hide_chat(p_chat uuid) returns text
+language sql security definer set search_path = '' as $$
+  update public.chats set
+    buyer_hidden_at = case when buyer_id = auth.uid() then now() else buyer_hidden_at end,
+    seller_hidden_at = case when seller_id = auth.uid() then now() else seller_hidden_at end
+  where id = p_chat and auth.uid() in (buyer_id, seller_id);
+  select 'ok'::text;
+$$;
+
+-- =====================================================================================
+-- Push notifications (PREPARED, OFF: settings push_enabled = false). Each phone's token is private:
+-- only its owner can see or remove it. Tokens are removed at log out and with the account.
+-- =====================================================================================
+create table if not exists public.push_tokens (
+  token text primary key check (char_length(token) between 10 and 300),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  platform text not null check (platform in ('ios', 'android', 'web')),
+  lang text not null default 'ar' check (lang in ('ar', 'en')),
+  updated_at timestamptz not null default now()
+);
+create index if not exists push_tokens_user on public.push_tokens (user_id);
+create table if not exists public.notification_prefs (
+  user_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  messages boolean not null default true,
+  offers boolean not null default true,
+  saved_searches boolean not null default true,
+  tickets boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+alter table public.push_tokens enable row level security;
+alter table public.notification_prefs enable row level security;
+drop policy if exists push_tokens_own on public.push_tokens;
+create policy push_tokens_own on public.push_tokens for select to authenticated using (user_id = auth.uid());
+drop policy if exists push_tokens_own_delete on public.push_tokens;
+create policy push_tokens_own_delete on public.push_tokens for delete to authenticated using (user_id = auth.uid());
+drop policy if exists prefs_own on public.notification_prefs;
+create policy prefs_own on public.notification_prefs for select to authenticated using (user_id = auth.uid());
+drop policy if exists prefs_own_add on public.notification_prefs;
+create policy prefs_own_add on public.notification_prefs for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists prefs_own_edit on public.notification_prefs;
+create policy prefs_own_edit on public.notification_prefs for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+revoke all on public.push_tokens, public.notification_prefs from anon, authenticated;
+grant select, delete on public.push_tokens to authenticated;
+grant select on public.notification_prefs to authenticated;
+grant insert (messages, offers, saved_searches, tickets), update (messages, offers, saved_searches, tickets, updated_at) on public.notification_prefs to authenticated;
+
+-- Save this phone's token (a token moves to the account that registers it last).
+create or replace function public.register_push_token(p_token text, p_platform text, p_lang text) returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or p_token is null or char_length(p_token) not between 10 and 300 or p_platform not in ('ios', 'android', 'web') then return 'not_allowed'; end if;
+  insert into public.push_tokens (token, user_id, platform, lang) values (p_token, auth.uid(), p_platform, case when p_lang = 'en' then 'en' else 'ar' end)
+  on conflict (token) do update set user_id = excluded.user_id, platform = excluded.platform, lang = excluded.lang, updated_at = now();
+  return 'ok';
+end $$;
+
+-- Finish the profile (after Apple / Google / Facebook sign-in). Until it is finished, can_act() is false:
+-- no posting, messages, offers or holds.
+create or replace function public.complete_profile(p_first_name text, p_area text, p_phone text, p_terms text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); nm text := left(btrim(coalesce(p_first_name, '')), 40); r text;
+begin
+  if me is null then return 'not_allowed'; end if;
+  if nm = '' then return 'name_missing'; end if;
+  if public.has_contact(nm) then return 'name_contact'; end if;
+  if coalesce(p_terms, '') = '' then return 'terms_missing'; end if;
+  r := public.set_my_phone(p_phone);
+  if r = 'reauth' and exists (select 1 from public.private_phones where user_id = me) then r := 'ok'; end if; -- keeps the saved phone
+  if r <> 'ok' then return case when r = 'invalid' then 'phone_invalid' when r = 'used' then 'phone_used' else r end; end if;
+  update public.profiles set first_name = nm, area = coalesce((select a.id from public.areas a where a.id = p_area), area) where id = me;
+  update public.private_profiles set terms_version = left(p_terms, 20), terms_accepted_at = now() where user_id = me;
+  return 'ok';
+end $$;
+
+-- What is still missing from my profile (only about me).
+create or replace function public.my_profile_missing() returns text[]
+language sql stable security definer set search_path = '' as $$
+  select array_remove(array[
+    case when not exists (select 1 from public.profiles pr where pr.id = auth.uid() and btrim(pr.first_name) <> '') then 'first_name' end,
+    case when not exists (select 1 from public.private_phones ph where ph.user_id = auth.uid()) then 'phone' end,
+    case when not exists (select 1 from public.private_profiles pp where pp.user_id = auth.uid() and pp.terms_version is not null) then 'terms' end,
+    case when not exists (select 1 from auth.users u where u.id = auth.uid() and coalesce(btrim(u.email), '') <> '') then 'email' end
+  ], null);
+$$;
+
+-- Rights for these functions.
+do $$
+declare f text;
+begin
+  foreach f in array array['my_chat_states()', 'hide_chat(uuid)', 'register_push_token(text, text, text)', 'complete_profile(text, text, text, text)', 'my_profile_missing()'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to authenticated', f);
   end loop;
 end $$;

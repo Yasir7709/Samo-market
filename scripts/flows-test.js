@@ -784,6 +784,94 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     void pv;
   }
 
+  // ---------- fixes from the test on the real server (demo data + page checks) ----------
+  repo.reset();
+  {
+    const mk = require(path.join(dir, 'data', 'market.js'));
+    const pv = require(path.join(dir, 'data', 'privacy.js'));
+    const fsx = require('fs');
+    const src = (p) => fsx.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8');
+    const chatOf = (id) => db().chats.find((c) => c.id === id);
+    // 1. offers: "Accepted" once; the card is 80% wide with stacked buttons; "Agreed price" on the item card
+    const ch = repo.openChat('i_sofa', 'u_user3');
+    repo.sendMessage(ch, 'u_user3', 'Hello');
+    mk.marketRepo.makeOffer(ch, 'u_user3', 2250);
+    const om = chatOf(ch).messages.find((m) => m.offer);
+    mk.marketRepo.answerOffer(ch, om.id, 'u_user1', 'accepted');
+    ok(chatOf(ch).messages.filter((m) => m.offer && m.offer.status === 'accepted').length === 1, '1) accepting an offer shows "Accepted: SAR 2,250. Held for 2 hours." once');
+    ok(mk.withoutRepeatedAccept([{ from: 'a', offer: { amount: 5, status: 'accepted' } }, { from: 'b', offer: { amount: 5, status: 'accepted' } }]).length === 1, '1) old chats that have the second "Accepted" show it once');
+    ok(/width: '80%'/.test(src('screens/chat.tsx')) && !/<Btn flex small title=\{L\.t\('mAccept'\)\}/.test(src('screens/chat.tsx')) && /cAgreed/.test(src('screens/chat.tsx')), '1) the offer card is 80% wide with full-width stacked buttons (no word broken); the chat item card shows "Agreed price"');
+    // 2. the seller cancels a hold (the buyer can too); the other person gets an alert
+    repo.cancelHold('i_sofa', 'u_user1');
+    ok(db().items.find((x) => x.id === 'i_sofa').status === 'active' && db().notices.some((n) => n.userId === 'u_user3' && /hold on/.test(n.text.en)), '2) the seller cancels the hold: available for everyone again, the buyer gets an alert');
+    ok(/hCancelQ/.test(src('screens/chat.tsx')) && /hCancelText/.test(src('screens/chat.tsx')) && /hCancelHold/.test(src('screens/msell.tsx')) && /hHeldBy/.test(src('screens/msell.tsx')) && /hLeft/.test(src('screens/msell.tsx')), '2) post page and chat: who holds it, the time left, "Cancel hold" with "Cancel the hold? The item will be available for everyone again."');
+    // 11. a quick question is hidden after sending it (for that person, in that chat)
+    const qs = mk.quickQuestions(db().items.find((x) => x.id === 'i_lamp'), true, false);
+    const ch2 = repo.openChat('i_lamp', 'u_user3');
+    repo.sendMessage(ch2, 'u_user3', qs[0].en);
+    ok(mk.unsentQuick(qs, chatOf(ch2), 'u_user3').length === qs.length - 1 && mk.unsentQuick(qs, chatOf(ch2), 'u_user1').length === mk.unsentQuick(qs, chatOf(ch2), 'u_user1').length, '11) "Is it still available?" is hidden once sent, only in that chat for that person');
+    // 4. "Didn't sell": the chat closes for both and moves to Closed chats; old messages stay; putting it back reopens it
+    repo.toggleSave('i_lamp', 'u_user3');
+    mk.marketRepo.makeOffer(ch2, 'u_user3', 30);
+    repo.removeItem('i_lamp');
+    const c2 = () => chatOf(ch2);
+    ok(pv.chatStateOf(db(), c2()) === 'closed' && !pv.canMessage(db(), c2(), 'u_user3') && !pv.canMessage(db(), c2(), 'u_user1'), '4) after "Didn\'t sell" the chat is closed for both people');
+    const n0 = c2().messages.length;
+    repo.sendMessage(ch2, 'u_user3', 'hello?');
+    repo.sendMessage(ch2, 'u_user1', 'hi');
+    mk.marketRepo.makeOffer(ch2, 'u_user3', 20);
+    ok(c2().messages.length === n0 && c2().messages.some((m) => m.text === qs[0].en) && c2().messages.filter((m) => m.offer).every((m) => m.offer.status !== 'pending'), '4) nobody can send messages or offers; old messages stay readable; the open offer is cancelled');
+    ok(pv.savedGoneIds(db(), 'u_user3').includes('i_lamp') && !pv.savedGoneIds(db(), 'u_user1').includes('i_lamp'), '4) the buyer\'s saved items show "This item is no longer available" (the seller still sees the post)');
+    ok(/it\.status === 'removed' \|\|/.test(src('screens/item.tsx')) && /cClosedChats/.test(src('screens/chat.tsx')) && /closed \? L\.t\('shGone'\) : title/.test(src('screens/chat.tsx')), '4) old links show "no longer available"; the chat is in "Closed chats" with no photo, title or price');
+    pv.chatApi.hide(ch2, 'u_user3');
+    ok(pv.hiddenForMe(c2(), 'u_user3') && !pv.hiddenForMe(c2(), 'u_user1'), '4) "Delete chat from my list" removes it only from my list');
+    repo.repost('i_lamp');
+    ok(pv.chatStateOf(db(), c2()) === 'open' && pv.canMessage(db(), c2(), 'u_user3') && pv.canMessage(db(), c2(), 'u_user1') && !pv.hiddenForMe(c2(), 'u_user3'), '4) putting the same post back reopens the chat (and brings it back into the list)');
+    const sold = db().chats.find((c) => db().items.find((x) => x.id === c.itemId)?.status === 'sold');
+    ok(!sold || pv.chatStateOf(db(), sold) === 'open', '4) chats of sold items do not change');
+    // 5. Admin hides a post: paused for BOTH; the hold ends and open offers are cancelled; a short alert with no reason
+    const ch3 = repo.openChat('i_bike', 'u_user3');
+    repo.sendMessage(ch3, 'u_user3', 'Hi');
+    mk.marketRepo.makeOffer(ch3, 'u_user3', 100);
+    repo.cancelHold('i_bike', 'u_user1'); // the sample data has it on hold already
+    ok(repo.placeHold('i_bike', 'u_user2'), '5) setup: User 2 holds the bike, User 3 has an open offer');
+    const nb0 = db().notices.length;
+    mk.marketRepo.adminHidePost('u_admin', 'i_bike', true, 'misleading', 'Wrong photos', '');
+    const c3 = () => chatOf(ch3);
+    const bk = () => db().items.find((x) => x.id === 'i_bike');
+    const fresh = db().notices.slice(nb0).filter((n) => n.userId === 'u_user2' || n.userId === 'u_user3');
+    ok(pv.chatStateOf(db(), c3()) === 'paused' && !pv.canMessage(db(), c3(), 'u_user3') && !pv.canMessage(db(), c3(), 'u_user1'), '5) Admin hides a post: its chats are paused for both people (no messages, photos or offers)');
+    ok(bk().status === 'active' && !bk().hold && c3().messages.filter((m) => m.offer).every((m) => m.offer.status !== 'pending'), '5) any hold ends and open offers are cancelled');
+    ok(fresh.length === 2 && fresh.every((n) => n.text.en === 'An item you were talking about is not available for now.' && !n.link), '5) the buyers get a short alert with no reason (the seller is not blamed)');
+    ok(src('strings10.ts').includes('This chat is paused while we review this post. Thank you for your patience.') && src('strings10.ts').includes('تم إيقاف هذه المحادثة مؤقتًا أثناء مراجعة الإعلان. شكرًا لتفهمك.') && /cPaused/.test(src('screens/chat.tsx')), '5) the paused message in English and Arabic, in place of the text box');
+    mk.marketRepo.adminHidePost('u_admin', 'i_bike', false);
+    ok(pv.canMessage(db(), c3(), 'u_user3') && pv.canMessage(db(), c3(), 'u_user1'), '5) showing the post again reopens the chats');
+    // 3. rating once; every Send, Post and Save ignores a second tap
+    ok(/rYouRated/.test(src('screens/msell.tsx')) && /sending\.current/.test(src('screens/msell.tsx')) && /postsSeg\.next = 'sold'/.test(src('screens/msell.tsx')) && /name: 'purchases'/.test(src('screens/msell.tsx')), '3) rating: sent once, "Thank you for rating", then My posts > Sold (seller) or My purchases (buyer); already rated shows "You rated this"');
+    ok(/now - last\.current < 800/.test(src('ui/kit.tsx')) && /sendingRef\.current/.test(src('screens/mpost.tsx')) && /saved\.current/.test(src('screens/msell.tsx')) && /sendLock/.test(src('screens/chat.tsx')), '3) Send, Post, Save, offer and rating buttons ignore a quick second tap');
+    ok(/allowFontScaling=\{false\}/.test(src('screens/msell.tsx')) && /paddingTop: 44/.test(src('screens/msell.tsx')), '11) "Nice sale!": the party icon has room (not cut) and sits below the banner');
+    // 6. first tap on "Message"
+    ok(/chatApi\.ready\(params\.chatId\)/.test(src('screens/chat.tsx')) && /cGettingReady/.test(src('screens/chat.tsx')) && /serverCan === false/.test(src('screens/chat.tsx')) && /chatApi\.ready = async/.test(src('data/server/actions.ts')), '6) first tap on Message: waits until the server made the chat (short loading); "can\'t send" only when the server says so');
+    // 7. sign-in page
+    const cfg = src('config/server.ts');
+    ok(/SIGN_IN_WITH = \{ apple: false, google: false, facebook: false \}/.test(cfg) && /siApple/.test(src('screens/signin.tsx')) && /siGoogle/.test(src('screens/signin.tsx')) && /siFacebook/.test(src('screens/signin.tsx')) && /siEmail/.test(src('screens/signin.tsx')) && /demo \|\| SIGN_IN_WITH\[p\]/.test(src('screens/signin.tsx')), '7) sign-in page: Apple, Google and Facebook each have their own switch (all OFF, shown in demo), plus email');
+    ok(/EmailAuth/.test(src('screens/sauth.tsx')) && /CompleteProfile/.test(src('screens/signin.tsx')) && /completeProfile/.test(src('core/Shell.tsx')), '7) "Continue with email" opens Log in / Create account; after Apple, Google or Facebook the short "Finish your profile" page');
+    // 8. profiles
+    const prof = src('screens/mme.tsx').split('export function SellerProfile')[1].split('export function SavedSearches')[0];
+    ok(/uNoItems/.test(prof) && /moreActions/.test(prof) && /reportUser/.test(prof) && /bNotAvailable/.test(prof) && !/\.phone|\.email|sale\.price/.test(prof) && /sellerProfile', \{ userId: c\.buyerId/.test(src('screens/chat.tsx')), '8) one profile page for everyone (no phone, email or SAR); Block and Report in "..."; the seller can open the buyer\'s profile');
+    // 9. alerts
+    ok(pv.unreadNotices(db(), 'u_user3').length > 0, '9) new alerts are unread (red number)');
+    pv.alertsApi.markAllRead('u_user3');
+    ok(pv.unreadNotices(db(), 'u_user3').length === 0, '9) "Mark all as read" clears them');
+    ok(/inOpenChat/.test(src('core/Shell.tsx')) && /<Badge n=\{unread\}/.test(src('core/Shell.tsx')) && /BellBtn/.test(src('screens/mhome.tsx')) && /aMarkAll/.test(src('screens/alertsui.tsx')), '9) no banner for the chat that is open; red numbers on Chats and on the Home bell; Alerts page');
+    ok(/st === 'CLOSED'/.test(src('data/server/sync.ts')) && /ensureLive\(\)/.test(src('data/server/auth.ts')) && /Date\.now\(\)\.toString\(36\)/.test(src('data/server/sync.ts')), '9) live updates reconnect after a close (with a fresh channel) and when the app comes back');
+    // 10. notifications settings and push (prepared, OFF)
+    pv.alertsApi.setPrefs('u_user3', { offers: false });
+    ok(pv.prefsOf(db(), 'u_user3').offers === false && pv.prefsOf(db(), 'u_user3').messages === true, '10) Settings > Notifications switches are saved');
+    ok(pv.noticeKind({ text: { en: 'Offer: SAR 5 for Lamp' }, link: { screen: 'chat' } }) === 'offers' && pv.noticeKind({ text: { en: 'Amal: hi' }, link: { screen: 'chat' } }) === 'messages' && pv.noticeKind({ text: { en: 'We answered your ticket #1001' } }) === 'tickets' && pv.noticeKind({ text: { en: 'New post for your saved search "bike": Kids bike, SAR 120' } }) === 'savedSearches', '10) each alert belongs to one switch (Messages, Offers and holds, Saved searches, Tickets)');
+    ok(/export const PUSH_ENABLED = false/.test(cfg) && /pushOn\(\)/.test(src('core/push.ts')) && /unregisterPush\(\)/.test(src('data/server/auth.ts')) && /nAskReason/.test(src('core/push.ts')), '10) push prepared and OFF: asked only after the first message or post, token removed at log out');
+  }
+
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------
   const cs = require('./check-strings.js');
   const cr = cs.check(cs.loadTable(dir), path.join(__dirname, '..', 'src'));

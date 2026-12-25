@@ -12,7 +12,8 @@ import { normalizeRaw } from '../phone';
 import { errorKind, sb } from './client';
 import { chatPhotoUrl, ticketPhotoUrl } from './photos';
 import { picResolvers } from '../../core/pics';
-import { loadAll, net, setNet, signedOut, startFor } from './sync';
+import { ensureLive, loadAll, net, setNet, signedOut, startFor } from './sync';
+import { unregisterPush } from '../../core/push';
 
 export type AuthResult = { ok: true; needsConfirm?: boolean } | { ok: false; kind: ReturnType<typeof errorKind> | 'short' | 'bad_email' | 'phone_missing' | 'phone_invalid' | 'phone_used' };
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e.trim());
@@ -70,15 +71,31 @@ export async function setNewPassword(password: string): Promise<AuthResult> {
   return { ok: true };
 }
 export async function signOut() {
+  await unregisterPush(); // this phone stops getting notifications for the account
   await sb().auth.signOut().catch(() => {});
   signedOut();
 }
-/** Prepared for later (hidden now). Needs the providers set up in Supabase; Apple also needs the paid Apple account. */
-export async function signInWithProvider(provider: 'apple' | 'google'): Promise<AuthResult> {
+/**
+ * Apple, Google and Facebook (each OFF until it is set up in Supabase, see README "Sign in with Apple, Google, Facebook").
+ * The sign-in page opens in the browser and comes back to the app (villagemarket://auth). No Apple entitlement is used.
+ * After the first sign-in the person finishes a short profile page (first name, phone, area, terms, and email if missing);
+ * until then the server refuses posting, messages, offers and holds.
+ */
+export async function signInWithProvider(provider: 'apple' | 'google' | 'facebook'): Promise<AuthResult> {
   const { data, error } = await sb().auth.signInWithOAuth({ provider, options: { redirectTo: redirect(), skipBrowserRedirect: Platform.OS !== 'web' } });
   if (error) return { ok: false, kind: errorKind(error) };
   if (data?.url && Platform.OS !== 'web') await Linking.openURL(data.url);
   return { ok: true };
+}
+
+/** How this account signs in: 'email', 'apple', 'google' or 'facebook'. */
+export async function signInProvider(): Promise<string> {
+  try {
+    const { data } = await sb().auth.getSession();
+    return String(data.session?.user?.app_metadata?.provider ?? 'email');
+  } catch {
+    return 'email';
+  }
 }
 
 /** Links from emails: confirm email, reset password (and later Apple/Google). */
@@ -117,6 +134,7 @@ export async function initServer() {
     if (event === 'PASSWORD_RECOVERY') setNet({ recovery: true });
     const id = session?.user?.id ?? null;
     if (id && id !== net().me) startFor(id);
+    if (event === 'TOKEN_REFRESHED') ensureLive();
     if (!id && event === 'SIGNED_OUT') signedOut();
   });
   if (Platform.OS !== 'web') {
@@ -125,12 +143,16 @@ export async function initServer() {
     AppState.addEventListener('change', (st) => {
       if (st === 'active') {
         client.auth.startAutoRefresh();
-        if (net().me) { loadAll(); retryWaiting(); }
+        // Back from the background: load missed messages and alerts, and make sure live updates are connected again.
+        if (net().me) { loadAll(); retryWaiting(); ensureLive(); }
       } else client.auth.stopAutoRefresh();
     });
   } else if (typeof window !== 'undefined') {
     await handleAuthUrl(window.location.href);
+    window.addEventListener('focus', () => { if (net().me) ensureLive(); });
   }
+  // While the app is open: check the live channel every 30 seconds.
+  setInterval(() => { if (net().me && (Platform.OS === 'web' || AppState.currentState === 'active')) ensureLive(); }, 30000);
   const { data } = await client.auth.getSession();
   const id = data.session?.user?.id ?? null;
   if (id) startFor(id);

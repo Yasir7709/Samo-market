@@ -91,9 +91,11 @@ export function Welcome(_: ScreenProps) {
   const L = useL();
   const [email, setEmail] = useState('');
   const okEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
+  const pushed = app.stack.length > 1;
   return (
     <Screen
       pad={false}
+      header={pushed ? <Header title={L.t('siEmail')} /> : undefined}
       footer={
         <View>
           <Btn title={L.t('continue')} disabled={!okEmail} onPress={() => app.push('otp', { email: email.trim() })} />
@@ -101,7 +103,7 @@ export function Welcome(_: ScreenProps) {
         </View>
       }
     >
-      <PhotoStrip pics={STRIP} />
+      {!pushed ? <PhotoStrip pics={STRIP} /> : null}
       <View style={{ paddingHorizontal: PAD, paddingTop: 24 }}>
         <Logo />
         <T size={28} w="b" style={{ marginTop: 18 }}>

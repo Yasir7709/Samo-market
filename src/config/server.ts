@@ -26,9 +26,14 @@ export const AUTH_REDIRECT = `${APP_SCHEME}://auth`;
  */
 export const SHARE_BASE_URL = '';
 
-/** Apple and Google sign-in are prepared but hidden. Turn on only after adding them in Supabase
- *  (Authentication > Providers) and, for Apple, the paid Apple account (Sign in with Apple capability). */
-export const SOCIAL_LOGIN_ENABLED = false;
+/**
+ * Sign in with Apple, Google or Facebook: each has its own ON/OFF switch, ALL OFF NOW. A button is hidden while it is OFF
+ * (demo mode shows all of them). Turn one on only after it is set up in Supabase (Authentication > Sign In / Providers),
+ * see README "Sign in with Apple, Google and Facebook". They use the web sign-in page, so no Apple entitlement is added.
+ */
+export const SIGN_IN_WITH = { apple: false, google: false, facebook: false };
+/** Older name: true when any of them is on. */
+export const SOCIAL_LOGIN_ENABLED = SIGN_IN_WITH.apple || SIGN_IN_WITH.google || SIGN_IN_WITH.facebook;
 
 /** Push notifications need the paid Apple account; alerts work inside the app until then. */
 export const PUSH_ENABLED = false;

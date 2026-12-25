@@ -281,6 +281,7 @@ export function makeSeed(now = clockNow()): DB {
     { id: 'c_sofa_u2', itemId: 'i_sofa', buyerId: 'u_user2', sellerId: 'u_user1', readBy: {}, messages: [
       { id: 'm1', from: 'u_user2', text: 'Hello, is the sofa still available?', at: now - 3 * H },
       { id: 'm2', from: 'u_user1', text: 'Yes, it is. You can see it today after 5.', at: now - 170 * MIN },
+      { id: 'm2b', from: 'u_user2', text: '', at: now - 160 * MIN, offer: { amount: 400, status: 'pending' } },
     ] },
     { id: 'c_sofa_u3', itemId: 'i_sofa', buyerId: 'u_user3', sellerId: 'u_user1', readBy: {}, messages: [
       { id: 'm3', from: 'u_user3', text: 'السلام عليكم، هل تقبل 400 ريال؟', at: now - 26 * H },

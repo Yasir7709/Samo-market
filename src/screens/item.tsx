@@ -74,7 +74,8 @@ export function ItemPage({ params }: ScreenProps) {
   const mine = it.sellerId === me;
   // Blocked (either way): the post is not shown, even from an old link, a chat or saved items.
   if (!mine && app.session.role !== 'admin' && blockedWith(db, me, it.sellerId)) return <Screen header={<Header />}><T>{L.t('bNotAvailable')}</T></Screen>;
-  if (!mine && app.session.role !== 'admin' && ((it.hidden && it.hiddenBy === 'admin') || sellerSuspended(db, it.sellerId))) return <Screen header={<Header />}><T>{L.t('shGone')}</T></Screen>;
+  // Removed ("Didn't sell"), hidden by Admin, or a suspended seller: only the seller and Admin can open it (also from saved items and old links).
+  if (!mine && app.session.role !== 'admin' && (it.status === 'removed' || (it.hidden && it.hiddenBy === 'admin') || sellerSuspended(db, it.sellerId))) return <Screen header={<Header />}><T>{L.t('shGone')}</T></Screen>;
   const seller = repo.user(it.sellerId);
   const saved = it.savedBy.includes(me);
   const heldForMe = it.status === 'hold' && it.hold?.buyerId === me;
