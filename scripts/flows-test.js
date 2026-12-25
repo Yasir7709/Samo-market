@@ -609,11 +609,29 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     const F = (viewer) => mk.searchItems(db(), mk.NO_FILTERS, viewer);
     // 1. No phone numbers, no WhatsApp contact (outside the locked stores)
     const marketUsers = db().users.filter((u) => !u.storeId);
-    ok(marketUsers.every((u) => !u.phone) && db().items.every((it) => !('whatsapp' in it)), 'no phone numbers in marketplace accounts, no WhatsApp contact on posts');
-    const marketScreens = ['screens/mhome.tsx', 'screens/mpost.tsx', 'screens/msell.tsx', 'screens/mme.tsx', 'screens/item.tsx', 'screens/chat.tsx', 'screens/sauth.tsx', 'screens/sprofile.tsx', 'screens/madmin.tsx', 'screens/mcontact.tsx', 'screens/mprivacy.tsx', 'screens/auth.tsx'];
-    const phoneUi = marketScreens.filter((p) => /mAllowWa|mWhatsApp'|whatsappNumber|get_whatsapp|phoneLabel|sPhoneOptional|keyboardType="phone-pad"|u\.phone|\.phone\}/.test(src(p)));
-    ok(!phoneUi.length, `no phone field, phone number or WhatsApp contact button on marketplace pages (${phoneUi.join(', ') || 'none'})`);
-    ok(!/phone/i.test(fsx.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8').replace(/phones|-- .*$/gim, '')), 'the marketplace database has no phone column and no phone function');
+    // 1. Phone numbers: required at sign-up, private (only the owner and Admin), one international format; no WhatsApp contact
+    const ph = require(path.join(dir, 'data', 'phone.js'));
+    const pa = require(path.join(dir, 'data', 'phoneActions.js'));
+    ok(marketUsers.filter((u) => u.demo).every((u) => /^\+9665\d{8}$/.test(u.phone)) && db().items.every((it) => !('whatsapp' in it)), 'demo accounts have a private phone in one international format; no WhatsApp contact on posts');
+    const same = ['0512345678', '512345678', '+966512345678', '٠٥١٢٣٤٥٦٧٨'].map((x) => ph.normalizePhone(x, 'SA').e164);
+    ok(same.every((x) => x === '+966512345678'), '0512345678, 512345678, +966512345678 and ٠٥١٢٣٤٥٦٧٨ are the same number');
+    const badPh = ph.PHONE_SAMPLES.filter(([inp, cc, want]) => ph.normalizePhone(inp, cc).e164 !== want);
+    ok(!badPh.length && ph.normalizePhone('', 'SA').error === 'empty' && ph.normalizePhone('0412345678', 'SA').error === 'invalid', `wrong numbers refused, other countries work (${badPh.map((x) => x[0]).join(' | ') || 'all samples right'})`);
+    const marketScreens = ['screens/mhome.tsx', 'screens/mpost.tsx', 'screens/msell.tsx', 'screens/item.tsx', 'screens/chat.tsx', 'screens/mprivacy.tsx'];
+    const leak = marketScreens.filter((p) => /\.phone\b|displayPhone|userPhone|mAllowWa|mWhatsApp'|whatsappNumber|get_whatsapp/.test(src(p)));
+    const sellerPage = src('screens/mme.tsx').split('export function SellerProfile')[1].split('export function SavedSearches')[0];
+    ok(!leak.length && !/\.phone|\.email/.test(sellerPage), `other people's phone or email never appear on posts, profiles, chat, offers, search or sharing (${leak.join(', ') || 'none'})`);
+    ok(/PhoneField/.test(src('screens/sauth.tsx')) && /PhoneField/.test(src('screens/auth.tsx')) && /phHint/.test(src('ui/PhoneField.tsx')) && /displayPhone\(u\.phone\)/.test(src('screens/madmin.tsx')) && /phoneSearchKey/.test(src('screens/madmin.tsx')) && /userPhone/.test(src('screens/mcontact.tsx')), 'phone field at sign-up (with "Other users can\'t see your number."), Admin sees phone and email, searches by phone, sees the phone on tickets');
+    const sql = fsx.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    ok(/create table if not exists public\.private_phones/.test(sql) && /raw_user_meta_data, '\{\}'::jsonb\) - 'phone'/.test(sql) && !/get_whatsapp/.test(sql), 'database: phones only in the private phone table (no copy in the login account data); no WhatsApp number function');
+    const nPh = db().users.length;
+    const okNew = await pa.phoneApi.check('0599990001');
+    const usedNew = await pa.phoneApi.check('٠٥٠٠٠٠٠٠٠١');
+    const badNew = await pa.phoneApi.check(ph.normalizePhone('12345', 'SA').e164);
+    ok(okNew === 'ok' && usedNew === 'used' && badNew === 'invalid' && db().users.length === nPh, 'sign-up check: a free number is ok, a number already used (any way of writing it) is refused, a wrong one is refused');
+    ok(await pa.phoneApi.set('u_user2', ph.normalizePhone('0500000001', 'SA').e164) === 'used' && await pa.phoneApi.set('u_user2', null) === 'invalid', 'changing to a number another account uses (or a wrong one) is refused');
+    ok(await pa.phoneApi.set('u_user2', ph.normalizePhone('0599990002', 'SA').e164) === 'ok' && db().users.find((u) => u.id === 'u_user2').phone === '+966599990002' && db().users.find((u) => u.id === 'u_user2').phoneVerified === false, 'changing my phone saves it in one format, marked "not verified"');
+    ok(/phPassword/.test(src('screens/sprofile.tsx')) && /addPhone/.test(src('core/Shell.tsx')) && /PHONE_REQUIRED/.test(src('core/Shell.tsx')) && require(path.join(dir, 'config', 'features.js')) && /export const PHONE_REQUIRED = true/.test(src('config/server.ts')), 'changing the phone asks for the password; an account without a phone must add one (PHONE_REQUIRED = true)');
     // contact details in posts are refused (phone, Arabic digits, email, link); prices, sizes, years and models are fine
     const bad = ct.CONTACT_SAMPLES.filter(([t, want]) => ct.hasContactInfo(t) !== want);
     ok(!bad.length, `phone numbers (also ٠٥…), emails and links are found; prices, sizes, years and model numbers pass (${bad.map((b) => b[0]).join(' | ') || 'all 20 samples right'})`);
@@ -623,7 +641,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(refused === null && !!okPost && db().items.length === before + 1, 'a post with a phone number is refused on the phone; a normal post with model numbers is fine');
     ok(/pNoContact/.test(src('screens/mpost.tsx')) && /pChatTip/.test(src('screens/chat.tsx')) && ct.hasPhone('call me on 0551234567') && !ct.hasPhone('SAR 1,500 for both'), 'Sell page shows "For your privacy…"; chat shows the safety tip when a phone number is typed (not blocked)');
     const privacy = require(path.join(dir, 'i18n.js')).t('pPrivacyText', 'en');
-    ok(/do not ask for your phone number/.test(privacy) && /sale totals/.test(privacy) && /reported/.test(privacy), 'Privacy text updated and keeps sold prices and reported chats');
+    ok(/We ask for your phone number and email/.test(privacy) && /Only you and the app admin can/.test(privacy) && /sale totals/.test(privacy) && /reported/.test(privacy), 'Privacy text updated and keeps sold prices and reported chats');
 
     // 2. Block: User 1 blocks User 2, both sides
     repo.toggleSave('i_sofa', 'u_user2');
@@ -717,8 +735,8 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(terms.TERMS.en.sections.length === 8 && terms.TERMS.ar.sections.length === 8 && terms.TERMS.ar.title === 'شروط الاستخدام' && terms.TERMS.en.updated === 'Last updated: 24 December 2026' && terms.TERMS.ar.sections[7].items[3].endsWith('villagemarket.help@gmail.com'), 'Terms replaced with the new text in both languages (8 numbered sections, email at the end)');
     const allTerms = JSON.stringify(terms.TERMS) + JSON.stringify(mk.NOT_ALLOWED);
     ok(!/[Ff]ake brand|مقلدة/.test(allTerms) && require(path.join(dir, 'i18n.js')).t('rBanned', 'en') === 'Illegal item', '"Fake brands" removed everywhere; "Illegal item" stays as a report reason');
-    const nu = repo.createUser('newperson@example.com', 'rsi', 'Nora', terms.TERMS_VERSION);
-    ok(db().users.find((u) => u.id === nu).termsVersion === terms.TERMS_VERSION && !db().users.find((u) => u.id === nu).phone && /tAgree18/.test(src('screens/auth.tsx')) && /AgreeBox/.test(src('screens/sauth.tsx')), 'sign-up: "I am 18 or older and I agree…" box; the accepted version and date are saved; no phone asked');
+    const nu = repo.createUser('newperson@example.com', 'rsi', 'Nora', terms.TERMS_VERSION, '+966599990003');
+    ok(db().users.find((u) => u.id === nu).termsVersion === terms.TERMS_VERSION && db().users.find((u) => u.id === nu).phone === '+966599990003' && /tAgree18/.test(src('screens/auth.tsx')) && /AgreeBox/.test(src('screens/sauth.tsx')), 'sign-up: "I am 18 or older and I agree…" box; the accepted version and date are saved; phone saved privately');
     ok(/termsUpdate/.test(src('core/Shell.tsx')) && /meTerms === TERMS_VERSION/.test(src('core/Shell.tsx')), 'when the terms change, the new version is shown and accepted again');
   }
 

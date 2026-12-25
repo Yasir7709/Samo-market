@@ -65,10 +65,11 @@ export const peopleRepo = {
   user: (id: string | null | undefined) => state.db.users.find((u) => u.id === id),
   /** Demo login is by email (no phone numbers are collected). */
   findUserByEmail: (email: string) => state.db.users.find((u) => !u.deleted && !!u.email && u.email.toLowerCase() === email.trim().toLowerCase()),
-  createUser(email: string, area: AreaId, name: string, termsVersion?: string): string {
+  findUserByPhone: (e164: string) => state.db.users.find((u) => !u.deleted && !!u.phone && u.phone === e164),
+  createUser(email: string, area: AreaId, name: string, termsVersion?: string, phone = ''): string {
     const id = uid('u');
     update((d) => {
-      d.users.push({ id, name: name || email.split('@')[0], phone: '', email: email.trim(), area, blocked: [], createdAt: clockNow(), acceptedTermsAt: clockNow(), termsVersion });
+      d.users.push({ id, name: name || email.split('@')[0], phone, phoneVerified: false, email: email.trim(), area, blocked: [], createdAt: clockNow(), acceptedTermsAt: clockNow(), termsVersion });
     });
     return id;
   },

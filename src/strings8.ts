@@ -34,7 +34,7 @@ export const S8 = {
   sBadLogin: { en: 'Email or password is not right.', ar: 'البريد أو كلمة المرور غير صحيحة.' },
   sBadEmail: { en: 'Please enter a valid email.', ar: 'يرجى إدخال بريد إلكتروني صحيح.' },
   sShortPassword: { en: 'The password needs at least 8 characters.', ar: 'كلمة المرور تحتاج 8 أحرف على الأقل.' },
-  sExists: { en: 'This email already has an account. Log in instead.', ar: 'لهذا البريد حساب بالفعل. سجّل الدخول.' },
+  sExists: { en: 'This email is already used. Log in or contact us.', ar: 'البريد الإلكتروني مستخدم من قبل. سجّل الدخول أو تواصل معنا.' },
   sUnconfirmed: { en: 'Please confirm your email first (check your inbox).', ar: 'يرجى تأكيد بريدك أولًا (تحقق من صندوق الوارد).' },
   // ---- states ----
   sLoading: { en: 'Loading…', ar: 'جارٍ التحميل…' },

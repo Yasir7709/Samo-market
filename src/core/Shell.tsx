@@ -18,6 +18,7 @@ import { AppCtx, ConfirmRequest, Ctx, makeL, PayRequest, Route, Session, ToastOp
 import { playChime } from './sound';
 import { isServer } from '../data/mode';
 import { TERMS_VERSION } from '../terms';
+import { PHONE_REQUIRED } from '../config/server';
 import { netHooks, setNet, useNet } from '../data/server/sync';
 import { backOnline } from '../data/server/auth';
 import { ActivityIndicator } from 'react-native';
@@ -158,6 +159,14 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     const sub = Lk.addEventListener('url', (e: any) => open(e.url));
     return () => sub?.remove?.();
   }, [session?.userId]);
+  // Phone required: an account without a phone number adds one before using the app.
+  const mePhone = session?.userId ? db.users.find((u) => u.id === session.userId)?.phone : undefined;
+  const meThere = !!(session?.userId && db.users.some((u) => u.id === session.userId));
+  useEffect(() => {
+    if (!PHONE_REQUIRED || !session?.userId || !meThere || mePhone || session.role === 'store') return;
+    if (server && netSt.phase !== 'ready') return;
+    setStack((st) => (st.some((r) => r.name === 'addPhone') ? st : [...st, { key: rk(), name: 'addPhone' }]));
+  }, [session?.userId, meThere, mePhone, netSt.phase]);
   // New terms: show them and ask again (the accepted version and date are saved).
   const meTerms = session?.userId ? db.users.find((u) => u.id === session.userId)?.termsVersion : undefined;
   const meLoaded = !!(session?.userId && db.users.some((u) => u.id === session.userId));

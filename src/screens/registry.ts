@@ -30,7 +30,7 @@ import { PostEdit2 } from './mpost';
 import { MyPost2, MyPosts2, NiceSale, SoldPrice2, WhoBought2 } from './msell';
 import { Help2, MarketTerms, Me2, Privacy, Purchases2, SavedSearches, SellerProfile } from './mme';
 import { CheckEmail, ForgotPassword, NewPassword, ServerSignup, ServerWelcome } from './sauth';
-import { ServerEditProfile } from './sprofile';
+import { AddPhone, ServerEditProfile } from './sprofile';
 import { AdminTicket, AdminTickets, ContactUs, MyTickets, NewTicket, TicketThread } from './mcontact';
 import { BlockedUsers, HelpPage, PrivacyPage, TermsPage, TermsUpdate } from './mprivacy';
 import { isServer } from '../data/mode';
@@ -59,7 +59,7 @@ const MARKET: Record<string, React.ComponentType<ScreenProps>> = {
 /** Real accounts (server mode): email and password instead of demo accounts and the 123456 code. */
 const ACCOUNTS: Record<string, React.ComponentType<ScreenProps>> = {
   signupEmail: ServerSignup, checkEmail: CheckEmail, forgotPassword: ForgotPassword, newPassword: NewPassword,
-  editProfile: ServerEditProfile, help: HelpPage, terms: TermsPage, privacy: PrivacyPage, termsUpdate: TermsUpdate, blockedUsers: BlockedUsers,
+  editProfile: ServerEditProfile, addPhone: AddPhone, help: HelpPage, terms: TermsPage, privacy: PrivacyPage, termsUpdate: TermsUpdate, blockedUsers: BlockedUsers,
   contactUs: ContactUs, newTicket: NewTicket, myTickets: MyTickets, ticket: TicketThread, adminTickets: AdminTickets, adminTicket: AdminTicket,
   ...(isServer() ? { welcome: ServerWelcome, otp: ServerWelcome, signup: ServerSignup } : {}),
 };

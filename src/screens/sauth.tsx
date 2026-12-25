@@ -14,6 +14,9 @@ import { C, PAD } from '../theme';
 import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Screen, SwitchRow, T } from '../ui/kit';
 import { AgreeBox, LangRow } from './auth';
 import { HelpEmail } from './mcontact';
+import { PhoneField, phoneMessage } from '../ui/PhoneField';
+import { DEFAULT_COUNTRY, normalizePhone } from '../data/phone';
+import { phoneApi } from '../data/phoneActions';
 import type { ScreenProps } from './registry';
 
 const STRIP = ['art:sofa', 'art:bike', 'art:lamp'];
@@ -27,6 +30,9 @@ function useErrText() {
       case 'bad_email': return L.t('sBadEmail');
       case 'short': case 'weak': return L.t('sShortPassword');
       case 'exists': return L.t('sExists');
+      case 'phone_used': return L.t('phUsed');
+      case 'phone_invalid': return L.t('phInvalid');
+      case 'phone_missing': return L.t('phMissing');
       case 'unconfirmed': return L.t('sUnconfirmed');
       case 'offline': return L.t('sOffline');
       case 'too_fast': return L.t('sTooFast');
@@ -119,9 +125,19 @@ export function ServerSignup(_: ScreenProps) {
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<AuthResult | null>(null);
+  const [phone, setPhone] = useState('');
+  const [cc, setCc] = useState(DEFAULT_COUNTRY);
+  const [phoneErr, setPhoneErr] = useState<'missing' | 'invalid' | 'used' | null>(null);
   const go = async () => {
+    // Phone: required, valid and free (checked here and again on the server).
+    const p = normalizePhone(phone, cc);
+    if (!p.e164) { setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid'); return; }
     setBusy(true);
-    const r = await signUp({ email, password: pw, firstName: name, area, lang });
+    const chk = await phoneApi.check(p.e164);
+    if (chk === 'used' || chk === 'invalid') { setBusy(false); setPhoneErr(chk); return; }
+    setPhoneErr(null);
+    const r = await signUp({ email, password: pw, firstName: name, area, lang, phone: p.e164 });
+    if (!r.ok && (r.kind === 'phone_used' || r.kind === 'phone_invalid' || r.kind === 'phone_missing')) setPhoneErr(r.kind === 'phone_used' ? 'used' : r.kind === 'phone_missing' ? 'missing' : 'invalid');
     setBusy(false);
     setErr(r);
     if (r.ok) {
@@ -131,10 +147,11 @@ export function ServerSignup(_: ScreenProps) {
     }
   };
   return (
-    <Screen header={<Header title={L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || pw.length < MIN_PASSWORD} onPress={go} />}>
+    <Screen header={<Header title={L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || !phone.trim() || pw.length < MIN_PASSWORD} onPress={go} />}>
       <Field label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} autoComplete="given-name" textContentType="givenName" />
       <T size={13} color={C.sub} style={{ marginTop: 6 }}>{L.t('sFirstNameHint')}</T>
       <Field style={{ marginTop: 16 }} label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
+      <View style={{ marginTop: 16 }}><PhoneField value={phone} country={cc} onChange={(t, c) => { setPhone(t); setCc(c); setPhoneErr(null); }} error={phoneMessage(L, phoneErr)} /></View>
       <Field style={{ marginTop: 16 }} label={L.t('sPassword')} value={pw} onChangeText={setPw} secure autoComplete="new-password" textContentType="newPassword" dir="ltr" maxLength={72} />
       <T size={13} color={pw && pw.length < MIN_PASSWORD ? C.brown : C.sub} style={{ marginTop: 6 }}>{L.t('sPasswordHint')}</T>
       <T size={15} w="s" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('myArea')}</T>
@@ -152,7 +169,7 @@ export function ServerSignup(_: ScreenProps) {
       <View style={{ marginTop: 18 }}>
         <AgreeBox on={agree} onChange={setAgree} />
       </View>
-      <ErrorBox text={errText(err)} />
+      <ErrorBox text={err && !err.ok && err.kind.startsWith('phone') ? '' : errText(err)} />
       <LinkBtn title={L.t('sHaveAccount')} color={C.primary} onPress={app.pop} />
     </Screen>
   );

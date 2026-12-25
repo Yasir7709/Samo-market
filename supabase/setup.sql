@@ -66,7 +66,7 @@ create table if not exists public.settings (
   updated_by uuid references auth.users(id) on delete set null
 );
 insert into public.settings (key, value) values
-  ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('last_checks', '0')
+  ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('last_checks', '0'), ('phone_required', 'true'), ('sms_verification', 'false')
 on conflict (key) do nothing;
 
 -- ---------------------------------------------------------------- people
@@ -97,6 +97,16 @@ create table if not exists public.private_profiles (
   suspend_note text check (char_length(suspend_note) <= 500),
   warnings jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
+);
+
+-- Phone numbers: their own private table (only the person and Admin). One international format (+9665…),
+-- one account per number. "verified" stays false until SMS verification is turned on later.
+create table if not exists public.private_phones (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  phone text not null unique check (phone ~ '^[+][1-9][0-9]{7,14}$'),
+  verified boolean not null default false,
+  verified_at timestamptz,
+  updated_at timestamptz not null default now()
 );
 
 create table if not exists public.blocks (
@@ -354,9 +364,38 @@ $$;
 -- Triggers
 -- =====================================================================================
 -- New account: create the public and private profile (first name, area and language from sign-up).
+-- Sign-up: phone required (setting phone_required), valid and not used by another account. The number is taken out
+-- of the login account's extra data at once, so the only copy is in private_phones.
+create or replace function public.check_new_user() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare raw text := new.raw_user_meta_data ->> 'phone'; ph text; required boolean;
+begin
+  select coalesce((value #>> '{}')::boolean, true) into required from public.settings where key = 'phone_required';
+  required := coalesce(required, true);
+  if coalesce(new.raw_app_meta_data ->> 'provider', 'email') = 'email' and coalesce(btrim(new.email), '') = '' then
+    raise exception 'email_missing' using hint = 'An email is required';
+  end if;
+  if raw is not null or coalesce(new.raw_app_meta_data ->> 'provider', 'email') = 'email' then
+    ph := public.normalize_phone(raw);
+    if raw is null and required then raise exception 'phone_missing' using hint = 'A phone number is required';
+    elsif raw is not null and ph is null then raise exception 'phone_invalid' using hint = 'The phone number is not valid';
+    elsif ph is not null and exists (select 1 from public.private_phones where phone = ph) then raise exception 'phone_used' using hint = 'This phone number is already used';
+    end if;
+  end if;
+  perform set_config('vm.signup_phones', (coalesce(nullif(current_setting('vm.signup_phones', true), ''), '{}')::jsonb || jsonb_build_object(new.id::text, coalesce(ph, '')))::text, true);
+  new.raw_user_meta_data := coalesce(new.raw_user_meta_data, '{}'::jsonb) - 'phone';
+  return new;
+end $$;
+drop trigger if exists on_auth_user_check on auth.users;
+create trigger on_auth_user_check before insert on auth.users for each row execute function public.check_new_user();
+
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = '' as $$
+declare ph text := nullif(coalesce(nullif(current_setting('vm.signup_phones', true), ''), '{}')::jsonb ->> new.id::text, '');
 begin
+  if ph is not null then
+    insert into public.private_phones (user_id, phone) values (new.id, ph);
+  end if;
   insert into public.profiles (id, first_name, area, lang)
   values (
     new.id,
@@ -389,6 +428,37 @@ select u.id, left(btrim(coalesce(u.raw_user_meta_data ->> 'first_name', '')), 40
 from auth.users u
 on conflict (id) do nothing;
 insert into public.private_profiles (user_id, email) select u.id, u.email from auth.users u on conflict (user_id) do nothing;
+
+-- Phone numbers in one international format. Accepts 05…, 5…, +966…, 00966… and Arabic digits (٠٥…) for Saudi
+-- numbers, and +<country code><number> for other countries. Returns null when the number is not valid.
+-- The app uses the same rules (src/data/phone.ts); scripts/db-test.mjs checks both agree.
+create or replace function public.normalize_phone(p text) returns text
+language plpgsql immutable set search_path = '' as $$
+declare s text;
+begin
+  if p is null then return null; end if;
+  s := translate(p, '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789');
+  s := regexp_replace(s, '[[:space:]().-]', '', 'g');
+  if s ~ '^00[1-9]' then s := '+' || substr(s, 3); end if;
+  if s ~ '^[+]96605[0-9]{8}$' then s := '+966' || substr(s, 6); end if;
+  if s ~ '^05[0-9]{8}$' then s := '+966' || substr(s, 2);
+  elsif s ~ '^5[0-9]{8}$' then s := '+966' || s;
+  elsif s ~ '^9665[0-9]{8}$' then s := '+' || s;
+  end if;
+  if s !~ '^[+][1-9][0-9]{7,14}$' then return null; end if;
+  if s ~ '^[+]966' and s !~ '^[+]9665[0-9]{8}$' then return null; end if;
+  return s;
+end $$;
+
+-- Before sign-up (also for anyone not logged in): is this number valid and free? Says only ok / invalid / used.
+create or replace function public.check_signup_phone(p_phone text) returns text
+language plpgsql stable security definer set search_path = '' as $$
+declare ph text := public.normalize_phone(p_phone);
+begin
+  if ph is null then return 'invalid'; end if;
+  if exists (select 1 from public.private_phones where phone = ph) then return 'used'; end if;
+  return 'ok';
+end $$;
 
 -- No phone numbers, emails or links in posts (Arabic digits too). Prices, sizes, years and model numbers are fine.
 -- The app uses the same rules (src/data/contact.ts).
@@ -615,6 +685,12 @@ create policy profiles_edit_own on public.profiles for update to authenticated u
 
 drop policy if exists private_read on public.private_profiles;
 create policy private_read on public.private_profiles for select to authenticated using (user_id = auth.uid() or public.is_admin());
+alter table public.private_phones enable row level security;
+drop policy if exists phones_own on public.private_phones;
+create policy phones_own on public.private_phones for select to authenticated using (user_id = auth.uid() or public.is_admin());
+revoke all on public.private_phones from anon, authenticated;
+grant select on public.private_phones to authenticated; -- changes only through set_my_phone
+
 drop policy if exists private_edit_own on public.private_profiles;
 create policy private_edit_own on public.private_profiles for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
@@ -1346,6 +1422,7 @@ create table if not exists public.tickets (
   status text not null default 'open' check (status in ('open', 'answered', 'closed')),
   user_name text check (char_length(user_name) <= 40),
   user_email text,
+  user_phone text,
   app_version text check (char_length(app_version) <= 40),
   device_model text check (char_length(device_model) <= 80),
   os_version text check (char_length(os_version) <= 40),
@@ -1405,8 +1482,9 @@ begin
   if char_length(btrim(coalesce(p_body, ''))) < 1 then raise exception 'empty'; end if;
   if not public.ticket_photos_ok(p_id, p_photos) then raise exception 'too_many_photos'; end if;
   if (select count(*) from public.tickets t where t.user_id = me and t.created_at > now() - interval '1 day') >= 5 then raise exception 'too_many'; end if;
-  insert into public.tickets (id, user_id, subject, user_name, user_email, app_version, device_model, os_version, lang)
+  insert into public.tickets (id, user_id, subject, user_name, user_email, user_phone, app_version, device_model, os_version, lang)
   values (p_id, me, p_subject, (select left(first_name, 40) from public.profiles where id = me), (select email from auth.users where id = me),
+    (select phone from public.private_phones where user_id = me),
     left(p_app_version, 40), left(p_device, 80), left(p_os, 40), case when p_lang = 'en' then 'en' else 'ar' end)
   returning number into n;
   insert into public.ticket_messages (id, ticket_id, author_id, body, photos) values (gen_random_uuid(), p_id, me, left(p_body, 4000), coalesce(p_photos, '{}'));
@@ -1473,6 +1551,30 @@ begin
 end $$;
 
 -- =====================================================================================
+-- My phone number: add one (accounts without a phone must add one), or change it. Changing needs a password login in
+-- the last 10 minutes (the app asks for the password first). Always valid and never used by another account.
+-- =====================================================================================
+create or replace function public.set_my_phone(p_phone text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); ph text := public.normalize_phone(p_phone); cur text; authed bigint;
+begin
+  if me is null then return 'not_allowed'; end if;
+  if ph is null then return 'invalid'; end if;
+  select phone into cur from public.private_phones where user_id = me;
+  if cur = ph then return 'ok'; end if;
+  if exists (select 1 from public.private_phones where phone = ph and user_id <> me) then return 'used'; end if;
+  if cur is not null then
+    select max((x ->> 'timestamp')::bigint) into authed from jsonb_array_elements(coalesce(auth.jwt() -> 'amr', '[]'::jsonb)) x where x ->> 'method' = 'password';
+    if authed is null or authed < extract(epoch from now())::bigint - 600 then return 'reauth'; end if;
+  end if;
+  insert into public.private_phones (user_id, phone) values (me, ph)
+  on conflict (user_id) do update set phone = excluded.phone, verified = false, verified_at = null, updated_at = now();
+  return 'ok';
+exception when unique_violation then
+  return 'used';
+end $$;
+
+-- =====================================================================================
 -- Terms: the accepted version and date are saved; when the terms change the app asks again.
 -- =====================================================================================
 create or replace function public.accept_terms(p_version text) returns text
@@ -1499,12 +1601,15 @@ $$;
 do $$
 declare f text;
 begin
-  foreach f in array array['has_contact(text)', 'block_user(uuid)', 'unblock_user(uuid)', 'my_blocked_users()', 'can_message(uuid)', 'admin_block_counts()',
+  foreach f in array array['normalize_phone(text)', 'check_signup_phone(text)', 'check_new_user()', 'set_my_phone(text)', 'has_contact(text)', 'block_user(uuid)', 'unblock_user(uuid)', 'my_blocked_users()', 'can_message(uuid)', 'admin_block_counts()',
     'request_review(uuid)', 'admin_keep_hidden(uuid, text)', 'ticket_photos_ok(uuid, text[])', 'open_ticket(uuid, text, text, text[], text, text, text, text)',
     'reply_ticket(uuid, uuid, text, text[])', 'admin_reply_ticket(uuid, uuid, text, text[])', 'admin_ticket_note(uuid, text)', 'admin_close_ticket(uuid)',
     'accept_terms(text)', 'share_card(uuid)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);
   end loop;
+  -- Sign-up asks whether a number is valid and free (answers only ok / invalid / used, never a number).
+  execute 'grant execute on function public.check_signup_phone(text) to anon, authenticated';
+  execute 'grant execute on function public.set_my_phone(text) to authenticated';
   foreach f in array array['has_contact(text)', 'block_user(uuid)', 'unblock_user(uuid)', 'my_blocked_users()', 'can_message(uuid)', 'admin_block_counts()',
     'request_review(uuid)', 'admin_keep_hidden(uuid, text)', 'open_ticket(uuid, text, text, text[], text, text, text, text)',
     'reply_ticket(uuid, uuid, text, text[])', 'admin_reply_ticket(uuid, uuid, text, text[])', 'admin_ticket_note(uuid, text)', 'admin_close_ticket(uuid)',

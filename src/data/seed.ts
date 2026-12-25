@@ -8,7 +8,7 @@ import type {
 } from './types';
 
 export const DB_VERSION = 5;
-export const PATCH = 10;
+export const PATCH = 11;
 
 /** Demo accounts shown in the account switcher. */
 export const DEMO_ACCOUNTS: { id: string; label: L10n; mode: 'user' | 'store' | 'admin' }[] = [
@@ -33,21 +33,21 @@ function users(now: number): User[] {
     id, name, phone, area, blocked: [], createdAt: now - 90 * D, acceptedTermsAt: now - 90 * D, termsVersion: TERMS_VERSION, ...extra,
   });
   return [
-    u('u_user1', 'User 1', '', 'rsi', { demo: true, email: 'user1@example.com' }),
-    u('u_user2', 'User 2', '', 'rsi', { demo: true, email: 'user2@example.com' }),
-    u('u_user3', 'User 3', '', 'umluj', { demo: true, email: 'user3@example.com' }),
+    u('u_user1', 'User 1', '+966500000001', 'rsi', { demo: true, email: 'user1@example.com' }),
+    u('u_user2', 'User 2', '+966500000002', 'rsi', { demo: true, email: 'user2@example.com' }),
+    u('u_user3', 'User 3', '+966500000003', 'umluj', { demo: true, email: 'user3@example.com' }),
     u('u_bakery', 'Bakery owner', '+966 50 000 0004', 'rsi', { demo: true, storeId: 'st_bakery1' }),
     u('u_barber', 'Barber owner', '+966 50 000 0005', 'rsi', { demo: true, storeId: 'st_barber1' }),
-    u('u_new', 'New user', '', 'rsi', { demo: true, email: 'new@example.com' }),
-    u('u_admin', 'Admin', '', 'rsi', { demo: true, admin: true, email: 'admin@example.com' }),
+    u('u_new', 'New user', '+966500000006', 'rsi', { demo: true, email: 'new@example.com' }),
+    u('u_admin', 'Admin', '+966500000007', 'rsi', { demo: true, admin: true, email: 'admin@example.com' }),
     u('u_o_bakery2', 'Salem', '+966 55 222 3301', 'umluj', { storeId: 'st_bakery2' }),
     u('u_o_cafe1', 'Reem', '+966 55 222 3302', 'rsi', { storeId: 'st_cafe1' }),
     u('u_o_cafe2', 'Majed', '+966 55 222 3303', 'wajh', { storeId: 'st_cafe2' }),
     u('u_o_barber2', 'Fahad', '+966 55 222 3304', 'amaala', { storeId: 'st_barber2' }),
-    u('u_noura', 'Noura', '', 'rsi', { email: 'noura@example.com' }),
-    u('u_faisal', 'Faisal', '', 'wajh', { email: 'faisal@example.com' }),
-    u('u_huda', 'Huda', '', 'umluj', { email: 'huda@example.com' }),
-    u('u_omar', 'Omar', '', 'amaala', { email: 'omar@example.com' }),
+    u('u_noura', 'Noura', '+966551112201', 'rsi', { email: 'noura@example.com' }),
+    u('u_faisal', 'Faisal', '+966551112202', 'wajh', { email: 'faisal@example.com' }),
+    u('u_huda', 'Huda', '+966551112203', 'umluj', { email: 'huda@example.com' }),
+    u('u_omar', 'Omar', '+966551112204', 'amaala', { email: 'omar@example.com' }),
   ];
 }
 

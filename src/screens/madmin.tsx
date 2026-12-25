@@ -22,6 +22,7 @@ import { TotalSoldCard } from './mme';
 import type { ScreenProps } from './registry';
 import { ItemRow, statusLabel } from './shared';
 import { blockCounts } from '../data/privacy';
+import { displayPhone, phoneSearchKey } from '../data/phone';
 import type { HideReason, Item } from '../data/types';
 import { Sheet } from '../ui/kit';
 
@@ -201,9 +202,14 @@ export function AdminUsers2(_: ScreenProps) {
   const L = useL();
   const db = useDB();
   const counts = useBlockCounts();
+  const [q, setQ] = useState('');
+  const qs = q.trim().toLowerCase();
+  const key = phoneSearchKey(q);
+  const match = (u: { name: string; email?: string; phone?: string }) => !qs || u.name.toLowerCase().includes(qs) || (u.email ?? '').toLowerCase().includes(qs) || (key.length >= 3 && phoneSearchKey(u.phone ?? '').includes(key));
   return (
     <Screen header={<Header title={L.t('mUsers')} sub={L.t('admin')} />}>
-      {db.users.filter((u) => !u.deleted && !u.admin).map((u) => {
+      <Field value={q} onChangeText={setQ} placeholder={L.t('aSearchUsers')} />
+      {db.users.filter((u) => !u.deleted && !u.admin && match(u)).map((u) => {
         const t = totalSold(db, u.id);
         return (
           <Pressable key={u.id} onPress={() => app.push('adminUser', { userId: u.id })} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
@@ -235,6 +241,7 @@ export function AdminUser({ params }: ScreenProps) {
   return (
     <Screen header={<Header title={u.name} sub={`${L.t('mMemberSince', { d: dateLabel(u.createdAt, L.lang) })}`} />}>
       {u.email ? <T ltr size={14} color={C.sub}>{u.email}</T> : null}
+      {u.phone ? <T ltr size={14} color={C.sub}>{`${displayPhone(u.phone)}${u.phoneVerified ? '' : ` · ${L.t('phNotVerified')}`}`}</T> : null}
       {counts[u.id] ? <View style={{ backgroundColor: counts[u.id] >= 3 ? '#F3E3DA' : C.selBg, borderRadius: 10, padding: 10, marginTop: 8 }}><T size={14} w="s" color={counts[u.id] >= 3 ? C.brown : C.ink}>{counts[u.id] >= 3 ? L.t('bBlockedWarn', { n: counts[u.id] }) : L.t('bBlockedBy', { n: counts[u.id] })}</T></View> : null}
       <TotalSoldCard userId={u.id} />
       <T size={14} color={C.sub} style={{ marginTop: 8 }}>{`${L.t('mReportsN', { n: reports.length })} · ${L.t('mWarnings', { n: u.warnings?.length ?? 0 })}`}</T>

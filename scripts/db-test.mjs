@@ -22,7 +22,9 @@ const { pg_trgm } = await import(pathToFileURL(req.resolve('@electric-sql/pglite
 const STUBS = `
 create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
 create schema auth; create schema storage; create schema extensions;
-create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb, created_at timestamptz default now());
+create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb, raw_app_meta_data jsonb default '{"provider":"email"}'::jsonb, created_at timestamptz default now());
+create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+grant execute on function auth.jwt() to anon, authenticated;
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')), '')::uuid $$;
 grant usage on schema auth, storage, extensions to anon, authenticated;
@@ -46,7 +48,7 @@ if (setup === migration) pass('setup.sql is the same as the migration'); else fa
 try { await db.exec(setup); pass('setup runs'); } catch (e) { fail('setup failed: ' + e.message); }
 
 // Some data, then run the setup again: nothing may be lost.
-await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('11111111-1111-4111-8111-111111111111', 'keep@example.invalid', '{"first_name":"Keep","area":"rsi"}');
+await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('11111111-1111-4111-8111-111111111111', 'keep@example.invalid', '{"first_name":"Keep","area":"rsi","phone":"0599999999"}');
   update public.categories set name_en = 'Edited by Admin' where id = 'books';`);
 try { await db.exec(setup); pass('setup runs a second time'); } catch (e) { fail('second run failed: ' + e.message); }
 const kept = await db.query(`select (select count(*) from public.profiles where first_name = 'Keep')::int as p, (select name_en from public.categories where id = 'books') as c`);
@@ -61,8 +63,10 @@ if (!noPath.rows.length) pass('every server function has a fixed search_path'); 
 // Logged-out visitors (anon) have no table rights at all.
 const anonGrants = await db.query(`select table_name, privilege_type from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public'`);
 if (!anonGrants.rows.length) pass('logged-out visitors have no access to any table'); else fail('anon grants: ' + JSON.stringify(anonGrants.rows));
-const anonExec = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')`);
-if (!anonExec.rows.length) pass('logged-out visitors can call no server function'); else fail('anon can call: ' + anonExec.rows.map((r) => r.proname).join(', '));
+const anonExec = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'check_signup_phone'`);
+if (!anonExec.rows.length) pass('logged-out visitors can call no server function (only the sign-up check: is this phone number valid and free)'); else fail('anon can call: ' + anonExec.rows.map((r) => r.proname).join(', '));
+const phoneCopy = await db.query(`select (select count(*) from public.private_phones where phone = '+966599999999')::int as n, (select count(*) from auth.users where raw_user_meta_data ? 'phone')::int as m`);
+if (phoneCopy.rows[0].n === 1 && phoneCopy.rows[0].m === 0) pass('the phone from sign-up is kept only in private_phones (not in the login account\'s extra data)'); else fail('phone copy: ' + JSON.stringify(phoneCopy.rows[0]));
 const internal = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
   and p.proname in ('notify_user', 'end_hold', 'admin_log', 'handle_new_user', 'posts_after', 'messages_after', 'setting_int') and has_function_privilege('authenticated', p.oid, 'execute')`);
 if (!internal.rows.length) pass('internal helpers cannot be called from the app'); else fail('app can call: ' + internal.rows.map((r) => r.proname).join(', '));
@@ -105,6 +109,19 @@ if (norm) {
     const r = await db.query('select public.norm_text($1) as n', [s]);
     if (r.rows[0].n === norm(s)) pass(`spelling rules match: ${s} → ${r.rows[0].n}`); else fail(`spelling differs for ${s}: server "${r.rows[0].n}" app "${norm(s)}"`);
   }
+}
+
+// Server phone rules = app phone rules (one international format).
+if (process.argv[3]) {
+  const ph = createRequire(path.join(process.argv[3], 'x.js'))(path.join(process.argv[3], 'data', 'phone.js'));
+  let same = 0;
+  for (const [input, cc, expected] of ph.PHONE_SAMPLES) {
+    const sql = (await db.query('select public.normalize_phone($1) as p', [input.startsWith('+') || cc === 'SA' ? input : ph.toInternational(input, cc)])).rows[0].p;
+    const app = ph.normalizePhone(input, cc).e164;
+    if ((sql ?? null) === expected && (app ?? null) === expected) same++;
+    else fail(`phone rule for "${input}" (${cc}): expected ${expected}, server ${sql}, app ${app}`);
+  }
+  if (same === ph.PHONE_SAMPLES.length) pass(`phone rules match on the server and in the app (${same} samples: 05…, 5…, +966…, ٠٥…, other countries, wrong numbers)`);
 }
 
 // Server contact rules = app contact rules (phone numbers, emails, links).

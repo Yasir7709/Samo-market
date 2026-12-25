@@ -363,9 +363,10 @@ export function normalize(d: DB): DB {
       demoDiscount(d);
       demoPapers(d.stores, clockNow());
       clearSaleFees(d);
-      // No phone numbers in the marketplace (store owners keep theirs while stores are locked); login is by email.
+      // Phone numbers are private (only the owner and Admin see them) and kept in one international format.
+      const DEMO_PHONES: Record<string, string> = { u_user1: '+966500000001', u_user2: '+966500000002', u_user3: '+966500000003', u_new: '+966500000006', u_admin: '+966500000007', u_noura: '+966551112201', u_faisal: '+966551112202', u_huda: '+966551112203', u_omar: '+966551112204' };
       d.users.forEach((u) => {
-        if (!u.storeId) u.phone = '';
+        if (!u.storeId && !u.phone && DEMO_PHONES[u.id]) u.phone = DEMO_PHONES[u.id];
         if (u.demo && !u.termsVersion) u.termsVersion = TERMS_VERSION;
         if (!u.email && u.demo) u.email = `${u.id.replace(/^u_/, '')}@example.com`;
       });

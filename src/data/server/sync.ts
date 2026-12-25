@@ -62,6 +62,7 @@ const side = {
   saved: new Set<string>(),
   posts: new Map<string, any>(),
   moderation: new Map<string, { reason: HideReason; message: string; at: number; reviewRequestedAt?: number }>(),
+  phones: new Map<string, { phone: string; verified: boolean }>(), // only my own (or all, for Admin): the server rules decide
 };
 
 /** An empty data copy: no sample posts, people or stores (demo data is never used or uploaded in server mode). */
@@ -80,7 +81,7 @@ export function emptyDb(keep?: Partial<DB>): DB {
 export function toUser(p: any, priv?: any, prev?: User): User {
   const me = status.me;
   return {
-    id: p.id, name: p.first_name || '', phone: '', email: priv?.email ?? (p.id === me ? prev?.email : undefined), termsVersion: priv?.terms_version ?? (p.id === me ? prev?.termsVersion : undefined),
+    id: p.id, name: p.first_name || '', phone: side.phones.get(p.id)?.phone ?? '', phoneVerified: side.phones.get(p.id)?.verified, email: priv?.email ?? (p.id === me ? prev?.email : undefined), termsVersion: priv?.terms_version ?? (p.id === me ? prev?.termsVersion : undefined),
     area: (p.area ?? 'rsi') as AreaId, lang: p.lang, blocked: p.id === me ? prev?.blocked ?? [] : [], createdAt: ms(p.created_at),
     admin: p.id === me ? status.admin : undefined,
     suspended: priv?.suspended_at ? { reason: priv.suspend_note ?? '', at: ms(priv.suspended_at) } : p.id === me ? prev?.suspended : undefined,
@@ -142,7 +143,7 @@ const toModeration = (m: any) => ({ reason: m.reason as HideReason, message: m.m
 const ticketPhoto = (p: string) => 'ticket:' + p;
 export const toTicketMsg = (m: any): TicketMsg => ({ id: m.id, from: m.author_id ?? 'deleted', fromAdmin: !!m.from_admin, body: m.body ?? '', photos: (m.photos ?? []).map(ticketPhoto), at: ms(m.created_at) });
 export const toTicket = (t: any, msgs: TicketMsg[]): Ticket => ({
-  id: t.id, number: Number(t.number), userId: t.user_id, subject: t.subject, status: t.status, userName: t.user_name ?? '', userEmail: t.user_email ?? '',
+  id: t.id, number: Number(t.number), userId: t.user_id, subject: t.subject, status: t.status, userName: t.user_name ?? '', userEmail: t.user_email ?? '', userPhone: t.user_phone ?? undefined,
   appVersion: t.app_version ?? '', device: t.device_model ?? '', os: t.os_version ?? '', lang: t.lang === 'en' ? 'en' : 'ar', createdAt: ms(t.created_at), updatedAt: ms(t.updated_at), messages: msgs,
 });
 /** Tickets: mine, or all for Admin (with Admin's private notes, which only Admin can read). */
@@ -245,7 +246,7 @@ export function loadAll(): Promise<void> {
     if (status.phase !== 'ready') setNet({ phase: 'loading' });
     try {
       const c = sb();
-      const [isAdmin, cats, settings, myProf, myPriv, blocks, chatsRows, myPosts, saved, salesRows, priceRows, ratings, notes, searches, interest, holds, moderation] = await Promise.all([
+      const [isAdmin, cats, settings, myProf, myPriv, blocks, chatsRows, myPosts, saved, salesRows, priceRows, ratings, notes, searches, interest, holds, moderation, phones] = await Promise.all([
         c.rpc('is_admin').then((r) => !!r.data),
         rows(c.from('categories').select('*').order('sort')),
         rows(c.from('settings').select('key, value')),
@@ -263,9 +264,11 @@ export function loadAll(): Promise<void> {
         rows(c.from('store_interest').select('*').order('created_at', { ascending: false }).limit(500)),
         rows(c.from('holds').select('*').is('ended_at', null)),
         rows(c.from('post_moderation').select('*').limit(1000)),
+        rows(c.from('private_phones').select('user_id, phone, verified').limit(2000)),
       ]);
       setNet({ admin: isAdmin });
       side.moderation = new Map(moderation.map((m) => [m.post_id, toModeration(m)]));
+      side.phones = new Map(phones.map((p) => [p.user_id, { phone: p.phone, verified: !!p.verified }]));
       const chatIds = chatsRows.map((x) => x.id);
       const msgs: any[] = [];
       const offers: any[] = [];
@@ -536,7 +539,7 @@ const cacheKey = (me: string) => `village-server-cache-${me}`;
 export async function startFor(me: string) {
   if (status.me === me && status.phase !== 'signedOut') return;
   stopLive();
-  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear(); side.moderation.clear();
+  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear(); side.moderation.clear(); side.phones.clear();
   setNet({ me, phase: 'loading', error: undefined });
   storage.key = cacheKey(me);
   try {

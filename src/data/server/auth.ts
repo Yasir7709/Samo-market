@@ -7,24 +7,42 @@ import { AppState, Linking, Platform } from 'react-native';
 import { AUTH_REDIRECT, MIN_PASSWORD } from '../../config/server';
 import type { AreaId, Lang } from '../types';
 import { TERMS_VERSION } from '../../terms';
-import { installServerActions, installServerTickets, retryWaiting } from './actions';
+import { installServerActions, installServerPhone, installServerTickets, retryWaiting } from './actions';
+import { normalizeRaw } from '../phone';
 import { errorKind, sb } from './client';
 import { chatPhotoUrl, ticketPhotoUrl } from './photos';
 import { picResolvers } from '../../core/pics';
 import { loadAll, net, setNet, signedOut, startFor } from './sync';
 
-export type AuthResult = { ok: true; needsConfirm?: boolean } | { ok: false; kind: ReturnType<typeof errorKind> | 'short' | 'bad_email' };
+export type AuthResult = { ok: true; needsConfirm?: boolean } | { ok: false; kind: ReturnType<typeof errorKind> | 'short' | 'bad_email' | 'phone_missing' | 'phone_invalid' | 'phone_used' };
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e.trim());
 const redirect = () => (Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : AUTH_REDIRECT);
 
-export async function signUp(p: { email: string; password: string; firstName: string; area: AreaId; lang: Lang }): Promise<AuthResult> {
+export async function signUp(p: { email: string; password: string; firstName: string; area: AreaId; lang: Lang; phone: string | null }): Promise<AuthResult> {
   if (!emailOk(p.email)) return { ok: false, kind: 'bad_email' };
   if (p.password.length < MIN_PASSWORD) return { ok: false, kind: 'short' };
+  // Phone: required, valid and not used by another account (the server checks again when the account is made).
+  const phone = normalizeRaw(p.phone);
+  if (!p.phone) return { ok: false, kind: 'phone_missing' };
+  if (!phone) return { ok: false, kind: 'phone_invalid' };
+  const chk = await sb().rpc('check_signup_phone', { p_phone: phone });
+  if (!chk.error && chk.data === 'used') return { ok: false, kind: 'phone_used' };
+  if (!chk.error && chk.data === 'invalid') return { ok: false, kind: 'phone_invalid' };
   const { data, error } = await sb().auth.signUp({
     email: p.email.trim(), password: p.password,
-    options: { data: { first_name: p.firstName.trim().slice(0, 40), area: p.area, lang: p.lang, terms_version: TERMS_VERSION }, emailRedirectTo: redirect() },
+    // The number goes to the server once; the server keeps it only in its private phone table (not in the account data).
+    options: { data: { first_name: p.firstName.trim().slice(0, 40), area: p.area, lang: p.lang, terms_version: TERMS_VERSION, phone }, emailRedirectTo: redirect() },
   });
-  if (error) return { ok: false, kind: errorKind(error) };
+  if (error) {
+    const m = String(error.message ?? '').toLowerCase();
+    if (m.includes('phone_used')) return { ok: false, kind: 'phone_used' };
+    if (m.includes('phone_invalid') || m.includes('phone_missing')) return { ok: false, kind: 'phone_invalid' };
+    if (m.includes('database error')) {
+      const again = await sb().rpc('check_signup_phone', { p_phone: phone });
+      if (again.data === 'used') return { ok: false, kind: 'phone_used' };
+    }
+    return { ok: false, kind: errorKind(error) };
+  }
   // Email confirmation ON: no session until the link in the email is opened.
   if (!data.session) return { ok: true, needsConfirm: true };
   return { ok: true };
@@ -91,6 +109,7 @@ export async function initServer() {
   started = true;
   installServerActions();
   installServerTickets();
+  installServerPhone();
   picResolvers.chat = (p) => chatPhotoUrl(p);
   picResolvers.ticket = ticketPhotoUrl;
   const client = sb();

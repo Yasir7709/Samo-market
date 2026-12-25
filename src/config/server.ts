@@ -33,6 +33,14 @@ export const SOCIAL_LOGIN_ENABLED = false;
 /** Push notifications need the paid Apple account; alerts work inside the app until then. */
 export const PUSH_ENABLED = false;
 
+/**
+ * Phone number at sign-up: REQUIRED (ON). Accounts without a phone must add one before using the app.
+ * The same rule is on the server (settings: phone_required). Numbers are private: only the owner and Admin see them.
+ */
+export const PHONE_REQUIRED = true;
+/** SMS codes are not sent now; numbers are saved as "not verified". Prepared for later (see README). */
+export const SMS_VERIFICATION_ENABLED = false;
+
 /** Minimum password length (also set this in Supabase: Authentication > Providers > Email). */
 export const MIN_PASSWORD = 8;
 

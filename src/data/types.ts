@@ -32,6 +32,7 @@ export interface User {
   warnings?: { at: number; note: string; by: string }[];
   lang?: Lang;
   termsVersion?: string; // the terms version this person accepted
+  phoneVerified?: boolean; // SMS verification is prepared for later; numbers are "not verified" now
   /** Server mode: public numbers kept by the server (other people's sales are never downloaded). */
   soldCount?: number;
   ratingAvg?: number;
@@ -504,6 +505,7 @@ export interface Ticket {
   status: TicketStatus;
   userName: string;
   userEmail: string;
+  userPhone?: string;
   appVersion: string;
   device: string;
   os: string;

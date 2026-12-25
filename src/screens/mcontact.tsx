@@ -11,6 +11,7 @@ import { uid } from '../data/core';
 import { useDB } from '../data/repo';
 import { HELP_EMAIL, MAX_TICKET_PHOTOS, ticketApi, TICKET_SUBJECTS, ticketsOf, ticketRepo } from '../data/tickets';
 import type { Ticket, TicketStatus, TicketSubject } from '../data/types';
+import { displayPhone } from '../data/phone';
 import { dateLabel, timeLabel, clockOf } from '../i18n';
 import { C, F } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -221,6 +222,7 @@ function TicketView({ ticketId, admin }: { ticketId: string; admin?: boolean }) 
         <Card style={{ marginTop: 10 }}>
           <T size={14} w="b">{L.t('aDetails')}</T>
           <T size={13} color={C.sub}>{`${t.userName} · `}<T ltr size={13} color={C.sub}>{t.userEmail}</T></T>
+          {t.userPhone ? <T ltr size={13} color={C.sub} align={L.rtl ? 'right' : 'left'}>{displayPhone(t.userPhone)}</T> : null}
           <T size={13} color={C.sub}>{`${t.appVersion} · ${t.device} · ${t.os} · ${t.lang.toUpperCase()}`}</T>
         </Card>
       ) : null}

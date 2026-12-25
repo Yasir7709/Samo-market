@@ -9,6 +9,8 @@ import type { AreaId, Lang, Role } from '../data/types';
 import { AREAS, normalizeDigits } from '../i18n';
 import { TERMS_VERSION } from '../terms';
 import { HelpEmail } from './mcontact';
+import { PhoneField, phoneMessage } from '../ui/PhoneField';
+import { DEFAULT_COUNTRY, normalizePhone } from '../data/phone';
 import { REFUND_RULES, TERMS } from '../strings';
 import { C, PAD } from '../theme';
 import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Radio, Screen, SwitchRow, T } from '../ui/kit';
@@ -169,17 +171,25 @@ export function Signup(_: ScreenProps) {
   const [name, setName] = useState('');
   const [area, setArea] = useState<AreaId>(app.session.area);
   const [agree, setAgree] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [cc, setCc] = useState(DEFAULT_COUNTRY);
+  const [phoneErr, setPhoneErr] = useState<'missing' | 'invalid' | 'used' | null>(null);
   const finish = () => {
-    const id = repo.createUser(app.session.pendingPhone ?? 'new@example.com', area, name.trim(), TERMS_VERSION);
+    // Phone and email are both required; one account per number.
+    const p = normalizePhone(phone, cc);
+    if (!p.e164) return setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid');
+    if (repo.findUserByPhone(p.e164)) return setPhoneErr('used');
+    const id = repo.createUser(app.session.pendingPhone ?? 'new@example.com', area, name.trim(), TERMS_VERSION, p.e164);
     app.setSession({ userId: id, role: 'user', area, pendingPhone: undefined, seen: repo.get().notices.map((n) => n.id) });
     app.resetTo('home');
   };
   return (
-    <Screen header={<Header title="" />} footer={<Btn title={L.t('continue')} disabled={!agree || !name.trim()} onPress={finish} />}>
+    <Screen header={<Header title="" />} footer={<Btn title={L.t('continue')} disabled={!agree || !name.trim() || !phone.trim()} onPress={finish} />}>
       <T size={28} w="b">
         {L.t('areaTitle')}
       </T>
       <Field style={{ marginTop: 18 }} label={L.t('yourName')} value={name} onChangeText={setName} maxLength={40} />
+      <View style={{ marginTop: 16 }}><PhoneField value={phone} country={cc} onChange={(t, c) => { setPhone(t); setCc(c); setPhoneErr(null); }} error={phoneMessage(L, phoneErr)} /></View>
       <T size={15} w="s" style={{ marginTop: 18, marginBottom: 8 }}>
         {L.t('myArea')}
       </T>

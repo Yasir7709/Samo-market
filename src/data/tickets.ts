@@ -38,7 +38,7 @@ export const ticketRepo = {
     update((x) => {
       const now = clockNow();
       const t: Ticket = {
-        id, number, userId, subject, status: 'open', userName: u?.name ?? '', userEmail: u?.email ?? '', appVersion: info.appVersion, device: info.device, os: info.os, lang: info.lang,
+        id, number, userId, subject, status: 'open', userName: u?.name ?? '', userEmail: u?.email ?? '', userPhone: u?.phone || undefined, appVersion: info.appVersion, device: info.device, os: info.os, lang: info.lang,
         createdAt: now, updatedAt: now, messages: [{ id: uid('tm'), from: userId, fromAdmin: false, body: body.trim(), photos, at: now }],
       };
       x.tickets = [t, ...(x.tickets ?? [])];

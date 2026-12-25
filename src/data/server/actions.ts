@@ -13,6 +13,7 @@ import type { ItemForm } from '../people';
 import { sb, errorKind } from './client';
 import { deleteMyFiles, isRemote, Progress, uploadChatPhotos, uploadPostPhotos, uploadTicketPhotos } from './photos';
 import { ticketApi, TicketResult } from '../tickets';
+import { phoneApi } from '../phoneActions';
 import type { HideReason, TicketMsg } from '../types';
 import { apply, ensurePost, fetchPosts, loadAll, loadTickets, net, refreshChat, reportError, signedOut, sideData } from './sync';
 
@@ -424,6 +425,39 @@ export function installServerTickets() {
   };
   ticketApi.adminNote = async (_adminId, ticketId, body) => send(sb().rpc('admin_ticket_note', { p_ticket: ticketId, p_body: body }), () => loadTickets(), 'ok').then(async (ok) => { await loadTickets(); return ok; });
   ticketApi.adminClose = async (_adminId, ticketId) => send(sb().rpc('admin_close_ticket', { p_ticket: ticketId }), () => loadTickets(), 'ok').then(async (ok) => { await loadTickets(); return ok; });
+}
+
+// ---------------------------------------------------------------- phone (private: only the owner and Admin)
+export function installServerPhone() {
+  phoneApi.check = async (e164) => {
+    if (!e164) return 'invalid';
+    const { data, error } = await sb().rpc('check_signup_phone', { p_phone: e164 });
+    if (error) return errorKind(error) === 'offline' ? 'offline' : 'invalid';
+    return data === 'used' ? 'used' : data === 'ok' ? 'ok' : 'invalid';
+  };
+  phoneApi.set = async (_userId, e164, password) => {
+    if (!e164) return 'invalid';
+    const call = async () => {
+      const { data, error } = await sb().rpc('set_my_phone', { p_phone: e164 });
+      if (error) throw error;
+      return String(data);
+    };
+    try {
+      let r = await call();
+      if (r === 'reauth') {
+        // Changing the phone asks for the password: log in again (a fresh login), then try once more.
+        const email = state.db.users.find((u) => u.id === net().me)?.email;
+        if (!email || !password) return 'reauth';
+        const { error } = await sb().auth.signInWithPassword({ email, password });
+        if (error) return errorKind(error) === 'offline' ? 'offline' : 'wrong_password';
+        r = await call();
+      }
+      if (r === 'ok') await loadAll();
+      return (['ok', 'invalid', 'used', 'reauth'].includes(r) ? r : 'other') as any;
+    } catch (e) {
+      return errorKind(e) === 'offline' ? 'offline' : 'other';
+    }
+  };
 }
 
 // ---------------------------------------------------------------- account

@@ -3,10 +3,26 @@ import type { L10n } from './data/types';
 /** Text for: no phone numbers, blocking, Contact us and tickets, sharing, hidden posts, terms. Written by hand in both languages. */
 export const S9 = {
   // ---- privacy ----
-  pPrivacyText: { en: 'We do not ask for your phone number, and other users cannot see your email. All contact between users is through the app chat. The prices you sold items for are private: only you and the app\'s Admin can see your sale totals. Other users see only how many items you sold. Admin reads a chat only when it was reported.', ar: 'لا نطلب رقم جوالك، ولا يمكن للمستخدمين الآخرين رؤية بريدك الإلكتروني. التواصل بين المستخدمين يتم عبر محادثات التطبيق فقط. الأسعار التي بعت بها خاصة: أنت ومشرف التطبيق فقط ترون إجمالي مبيعاتك. يرى الآخرون عدد الأغراض التي بعتها فقط. لا يقرأ المشرف محادثة إلا إذا تم الإبلاغ عنها.' },
+  pPrivacyText: { en: 'We ask for your phone number and email to create your account, keep the app safe and help you when you contact us. Other users cannot see them. Only you and the app admin can. All contact between users is through the app chat. The prices you sold items for are private: only you and the app\'s Admin can see your sale totals. Other users see only how many items you sold. Admin reads a chat only when it was reported.', ar: 'نطلب رقم جوالك وبريدك الإلكتروني لإنشاء حسابك وحماية التطبيق ومساعدتك عند التواصل معنا. لا يمكن للمستخدمين الآخرين رؤيتهما، ولا يراهما إلا أنت ومشرف التطبيق. التواصل بين المستخدمين يتم عبر محادثات التطبيق فقط. الأسعار التي بعت بها خاصة: أنت ومشرف التطبيق فقط ترون إجمالي مبيعاتك. يرى الآخرون عدد الأغراض التي بعتها فقط. لا يقرأ المشرف محادثة إلا إذا تم الإبلاغ عنها.' },
   pNoContact: { en: 'For your privacy, contact is through the app chat only.', ar: 'حفاظًا على خصوصيتك، التواصل عبر محادثة التطبيق فقط.' },
   pChatTip: { en: 'For your safety, keep the conversation in the app.', ar: 'حفاظًا على سلامتك، أبقِ المحادثة داخل التطبيق.' },
   pOnlyChat: { en: 'Contact is through the app chat only. Phone numbers are never shown.', ar: 'التواصل عبر محادثة التطبيق فقط. أرقام الجوال لا تظهر أبدًا.' },
+  // ---- phone number (private) ----
+  phPhone: { en: 'Phone number', ar: 'رقم الجوال' },
+  phHint: { en: "Other users can't see your number.", ar: 'لا يمكن للمستخدمين الآخرين رؤية رقمك.' },
+  phMissing: { en: 'Please enter your phone number.', ar: 'يرجى إدخال رقم جوالك.' },
+  phInvalid: { en: 'This phone number is not valid.', ar: 'رقم الجوال غير صحيح.' },
+  phUsed: { en: 'This phone number is already used. Log in or contact us.', ar: 'رقم الجوال مستخدم من قبل. سجّل الدخول أو تواصل معنا.' },
+  phCountry: { en: 'Country code', ar: 'رمز الدولة' },
+  phAddTitle: { en: 'Add your phone number', ar: 'أضف رقم جوالك' },
+  phAddSub: { en: 'Your account needs a phone number before you can use the app. It keeps the app safe and helps us when you contact us.', ar: 'يحتاج حسابك إلى رقم جوال قبل استخدام التطبيق. يساعد ذلك على حماية التطبيق ومساعدتك عند التواصل معنا.' },
+  phChange: { en: 'Change phone number', ar: 'تغيير رقم الجوال' },
+  phPassword: { en: 'Enter your password to change your phone number.', ar: 'أدخل كلمة المرور لتغيير رقم جوالك.' },
+  phWrongPassword: { en: 'The password is not right.', ar: 'كلمة المرور غير صحيحة.' },
+  phSaved: { en: 'Phone number saved.', ar: 'تم حفظ رقم الجوال.' },
+  phNotVerified: { en: 'Not verified yet', ar: 'لم يتم التحقق بعد' },
+  phOnlyYou: { en: 'Only you and the app admin can see your phone and email.', ar: 'لا يرى رقمك وبريدك إلا أنت ومشرف التطبيق.' },
+  aSearchUsers: { en: 'Search by name, email or phone', ar: 'ابحث بالاسم أو البريد أو الجوال' },
   // ---- blocking ----
   bBlockUser: { en: 'Block user', ar: 'حظر المستخدم' },
   bBlockQ: { en: 'Block {n}?', ar: 'حظر {n}؟' },
@@ -39,7 +55,7 @@ export const S9 = {
   cMessage: { en: 'Message', ar: 'الرسالة' },
   cMessagePh: { en: 'Tell us what happened', ar: 'أخبرنا بما حدث' },
   cPhotosOpt: { en: 'Photos (optional, up to 3)', ar: 'صور (اختياري، حتى 3)' },
-  cWeAdd: { en: 'We add to your ticket: your name, account email, app version, phone model, system version and language. Nothing else.', ar: 'نضيف إلى تذكرتك: اسمك، وبريد حسابك، وإصدار التطبيق، وطراز الجوال، وإصدار النظام، واللغة. لا شيء غير ذلك.' },
+  cWeAdd: { en: 'We add to your ticket: your name, account email, phone number, app version, phone model, system version and language. Nothing else.', ar: 'نضيف إلى تذكرتك: اسمك، وبريد حسابك، ورقم جوالك، وإصدار التطبيق، وطراز الجوال، وإصدار النظام، واللغة. لا شيء غير ذلك.' },
   cUserHint: { en: 'To report a person, open their post or your chat with them and tap Report. Reports go straight to Admin.', ar: 'للإبلاغ عن شخص، افتح إعلانه أو محادثتك معه واضغط إبلاغ. تصل البلاغات مباشرة إلى المشرف.' },
   cSend: { en: 'Send', ar: 'إرسال' },
   cReceived: { en: 'We received your ticket', ar: 'استلمنا تذكرتك' },

@@ -19,13 +19,13 @@ declare
 begin
   -- ---------- pretend people (as the database owner) ----------
   insert into auth.users (id, email, raw_user_meta_data) values
-    (ua, 'test-a@example.invalid', '{"first_name":"Amal","area":"rsi","lang":"ar"}'),
-    (ub, 'test-b@example.invalid', '{"first_name":"Badr","area":"rsi","lang":"en"}'),
-    (uc, 'test-c@example.invalid', '{"first_name":"Cyra","area":"umluj"}'),
-    (ud, 'test-d@example.invalid', '{"first_name":"Dana","area":"wajh"}'),
-    (adm, 'test-admin@example.invalid', '{"first_name":"Admin"}'),
-    (ue, 'test-e@example.invalid', '{"first_name":"Eman","area":"rsi","terms_version":"2026-12-24"}'),
-    (uf, 'test-f@example.invalid', '{"first_name":"Fahad","area":"rsi"}');
+    (ua, 'test-a@example.invalid', '{"first_name":"Amal","area":"rsi","lang":"ar","phone":"0599999001"}'),
+    (ub, 'test-b@example.invalid', '{"first_name":"Badr","area":"rsi","lang":"en","phone":"+966599999002"}'),
+    (uc, 'test-c@example.invalid', '{"first_name":"Cyra","area":"umluj","phone":"٠٥٩٩٩٩٩٠٠٣"}'),
+    (ud, 'test-d@example.invalid', '{"first_name":"Dana","area":"wajh","phone":"599999004"}'),
+    (adm, 'test-admin@example.invalid', '{"first_name":"Admin","phone":"00966599999005"}'),
+    (ue, 'test-e@example.invalid', '{"first_name":"Eman","area":"rsi","terms_version":"2026-12-24","phone":"+966 59 999 9006"}'),
+    (uf, 'test-f@example.invalid', '{"first_name":"Fahad","area":"rsi","phone":"0599999007"}');
   insert into public.admins (user_id) values (adm);
   update public.settings set value = '0' where key = 'last_checks';
 
@@ -329,11 +329,65 @@ begin
   exception when others then ok := ok + 1; end;
   reset role;
 
-  -- ---------- No phone numbers anywhere in the marketplace database ----------
-  select count(*) into n from information_schema.columns where table_schema = 'public' and column_name ilike '%phone%';
-  if n = 0 then ok := ok + 1; else bad := bad || 'a phone column exists'::text; end if;
-  select count(*) into n from pg_proc p join pg_namespace x on x.oid = p.pronamespace where x.nspname = 'public' and (p.proname ilike '%whatsapp%' or p.proname ilike '%phone%');
-  if n = 0 then ok := ok + 1; else bad := bad || 'a function returns phone numbers'::text; end if;
+  -- ---------- Phone numbers: required, valid, one account per number, private ----------
+  -- Kept only in private_phones, in one format; no copy in the login account's extra data.
+  select count(*) into n from information_schema.columns where table_schema = 'public' and column_name ilike '%phone%' and table_name not in ('private_phones', 'tickets');
+  if n = 0 then ok := ok + 1; else bad := bad || 'a phone number is stored outside private_phones'::text; end if;
+  select count(*) into n from auth.users where id in (ua, ub, uc, ud, adm, ue, uf) and raw_user_meta_data ? 'phone';
+  if n = 0 then ok := ok + 1; else bad := bad || 'a phone copy stayed in the login account data'::text; end if;
+  select count(*) into n from public.private_phones where user_id in (ua, ub, uc, ud, adm, ue, uf) and phone ~ '^[+]96659999900[1-7]$';
+  if n = 7 then ok := ok + 1; else bad := bad || ('numbers not saved in one format: ' || n); end if;
+  -- Sign-up is refused on the server: no phone, no email, a wrong number, a number already used (written four ways).
+  begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'test-x1@example.invalid', '{"first_name":"X"}'); bad := bad || 'sign-up without a phone'::text;
+  exception when others then ok := ok + 1; end;
+  begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), null, '{"first_name":"X","phone":"0599999051"}'); bad := bad || 'sign-up without an email'::text;
+  exception when others then ok := ok + 1; end;
+  begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'test-x2@example.invalid', '{"first_name":"X","phone":"12345"}'); bad := bad || 'sign-up with a wrong number'::text;
+  exception when others then ok := ok + 1; end;
+  foreach t in array array['0599999001', '599999001', '+966599999001', '٠٥٩٩٩٩٩٠٠١'] loop
+    begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'test-x3@example.invalid', jsonb_build_object('first_name', 'X', 'phone', t)); bad := bad || ('the same number twice: ' || t);
+    exception when others then ok := ok + 1; end;
+  end loop;
+  -- The sign-up check says only ok / invalid / used (also for visitors who are not logged in).
+  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+  set local role anon;
+  if public.check_signup_phone('٠٥٩٩٩٩٩٠٠١') = 'used' and public.check_signup_phone('123') = 'invalid' and public.check_signup_phone('0599999099') = 'ok' then ok := ok + 1; else bad := bad || 'sign-up phone check wrong'::text; end if;
+  begin select count(*) into n from public.private_phones; bad := bad || 'visitor read phone numbers'::text;
+  exception when others then ok := ok + 1; end;
+  reset role;
+  -- Other users never see a phone or email; the owner and Admin do.
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.private_phones where user_id <> ub;
+  if n = 0 then ok := ok + 1; else bad := bad || 'B read another person''s phone'::text; end if;
+  select count(*) into n from public.private_profiles where user_id <> ub;
+  if n = 0 then ok := ok + 1; else bad := bad || 'B read another person''s email'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ud, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.private_phones where user_id = ua;
+  if n = 0 then ok := ok + 1; else bad := bad || 'a blocked user read the phone'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.private_phones;
+  if n = 1 then ok := ok + 1; else bad := bad || 'the owner does not see exactly their own phone'::text; end if;
+  -- Changing the phone needs a password login in the last 10 minutes, a valid number and one nobody else uses.
+  if public.set_my_phone('0599999011') = 'reauth' then ok := ok + 1; else bad := bad || 'phone changed without the password'::text; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated', 'amr', json_build_array(json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint)))::text, true);
+  if public.set_my_phone('+966599999002') = 'used' then ok := ok + 1; else bad := bad || 'phone changed to another person''s number'::text; end if;
+  if public.set_my_phone('0412345678') = 'invalid' then ok := ok + 1; else bad := bad || 'phone changed to a wrong number'::text; end if;
+  if public.set_my_phone('٠٥٩٩٩٩٩٠١١') = 'ok' then ok := ok + 1; else bad := bad || 'could not change the phone after the password'::text; end if;
+  select count(*) into n from public.private_phones where user_id = ua and phone = '+966599999011' and not verified;
+  if n = 1 then ok := ok + 1; else bad := bad || 'new phone not saved (or not marked "not verified")'::text; end if;
+  begin insert into public.private_phones (user_id, phone) values (ua, '+966599999012'); bad := bad || 'phone written directly'::text;
+  exception when others then ok := ok + 1; end;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.private_phones where user_id in (ua, ub, uc, ud, ue, uf);
+  if n = 6 then ok := ok + 1; else bad := bad || 'Admin cannot see phone numbers'::text; end if;
+  reset role;
 
   -- ---------- No phone numbers, emails or links in posts (prices, sizes, years, models are fine) ----------
   perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
@@ -440,7 +494,7 @@ begin
     perform public.open_ticket(r::uuid, 'other', 'Four photos', array[ua::text || '/' || r || '/1.jpg', ua::text || '/' || r || '/2.jpg', ua::text || '/' || r || '/3.jpg', ua::text || '/' || r || '/4.jpg'], '', '', '', 'en');
     bad := bad || 'a 4th photo was accepted'::text;
   exception when others then ok := ok + 1; end;
-  select count(*) into n from public.tickets where id = tk and user_email = 'test-a@example.invalid' and user_name = 'Amal' and device_model = 'iPhone 15';
+  select count(*) into n from public.tickets where id = tk and user_email = 'test-a@example.invalid' and user_phone = '+966599999011' and user_name = 'Amal' and device_model = 'iPhone 15';
   if n = 1 then ok := ok + 1; else bad := bad || 'ticket details not added'::text; end if;
   reset role;
   perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
@@ -551,6 +605,8 @@ begin
   if n = 0 then ok := ok + 1; else bad := bad || 'posts not deleted'::text; end if;
   select count(*) into n from public.private_profiles where user_id = ud;
   if n = 0 then ok := ok + 1; else bad := bad || 'private data not deleted'::text; end if;
+  select count(*) into n from public.private_phones where user_id = ud;
+  if n = 0 then ok := ok + 1; else bad := bad || 'phone number not deleted with the account'::text; end if;
   select count(*) into n from public.chats where id = chat_ad and buyer_id is null;
   if n = 1 then ok := ok + 1; else bad := bad || 'old chat lost instead of showing Deleted user'::text; end if;
 
