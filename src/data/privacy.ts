@@ -58,3 +58,6 @@ export const privacyRepo = {
   },
   blockedList: (me: string) => (state.db.users.find((u) => u.id === me)?.blocked ?? []).map((id) => ({ id, name: state.db.users.find((u) => u.id === id)?.name ?? '' })),
 };
+
+/** Is this seller suspended? Their posts are hidden from everyone except them and Admin; nobody can hold or make offers. */
+export const sellerSuspended = (d: DB, sellerId?: string | null) => !!sellerId && !!d.users.find((u) => u.id === sellerId)?.suspended;

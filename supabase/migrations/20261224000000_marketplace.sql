@@ -8,6 +8,7 @@
 
 create extension if not exists pg_trgm with schema extensions;
 grant usage on schema public to authenticated;
+grant usage on schema public to anon; -- only for the sign-up phone check; visitors still have no access to any table
 
 -- ---------------------------------------------------------------- text helper
 -- Same spelling rules as the app: أ إ آ → ا, ة → ه, ى → ي, no tashkeel, Arabic digits → 0-9, lower case.
@@ -211,7 +212,8 @@ create table if not exists public.messages (
   body text not null default '' check (char_length(body) <= 2000),
   photos text[] not null default '{}' check (cardinality(photos) <= 6),
   offer_id uuid references public.offers(id) on delete set null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint messages_not_empty check (char_length(btrim(body)) > 0 or cardinality(photos) > 0 or offer_id is not null)
 );
 create index if not exists messages_chat on public.messages (chat_id, created_at);
 create index if not exists messages_sender on public.messages (sender_id, created_at desc);
@@ -243,7 +245,7 @@ create table if not exists public.sales (
 create table if not exists public.sale_prices (
   sale_id uuid primary key references public.sales(id) on delete cascade,
   seller_id uuid not null references auth.users(id) on delete cascade,
-  price numeric(10, 2) not null check (price > 0 and price <= 1000000),
+  price numeric(10, 2) not null check (price >= 0 and price <= 1000000),
   history jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
@@ -269,10 +271,14 @@ create table if not exists public.reports (
   reason text not null check (char_length(reason) between 1 and 200),
   note text check (char_length(note) <= 1000),
   status text not null default 'open' check (status in ('open', 'closed', 'removed')),
-  closed_note text check (char_length(closed_note) <= 1000),
-  closed_by uuid references auth.users(id) on delete set null,
-  closed_at timestamptz,
   created_at timestamptz not null default now()
+);
+-- Admin's closing note and who closed a report: only Admin can read this (the reporter sees only Open / Reviewed).
+create table if not exists public.report_reviews (
+  report_id uuid primary key references public.reports(id) on delete cascade,
+  admin_id uuid references auth.users(id) on delete set null,
+  note text check (char_length(note) <= 1000),
+  reviewed_at timestamptz not null default now()
 );
 
 create table if not exists public.notifications (
@@ -319,6 +325,15 @@ create or replace function public.can_act() returns boolean
 language sql stable security definer set search_path = '' as $$
   select auth.uid() is not null
     and not exists (select 1 from public.private_profiles p where p.user_id = auth.uid() and p.suspended_at is not null)
+    -- phone required (setting phone_required): no posting, messages, offers or holds without a phone number
+    and (exists (select 1 from public.private_phones ph where ph.user_id = auth.uid())
+      or coalesce((select (s.value #>> '{}')::boolean from public.settings s where s.key = 'phone_required'), true) = false)
+$$;
+
+-- Is this seller suspended? (their posts are hidden from everyone except them and Admin while suspended)
+create or replace function public.is_suspended(u uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.private_profiles p where p.user_id = u and p.suspended_at is not null)
 $$;
 
 -- Did I block them, or did they block me?
@@ -336,7 +351,22 @@ $$;
 -- Admin may open a chat only when it was reported.
 create or replace function public.chat_reported(c uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.reports r where r.chat_id = c)
+  select public.is_admin() and exists (select 1 from public.reports r where r.chat_id = c)
+$$;
+
+-- Can I send in this chat? (false after a block either way, for BOTH people; it never says who blocked)
+create or replace function public.can_message(p_chat uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.chats c where c.id = p_chat and auth.uid() is not null
+    and c.buyer_id is not null and c.seller_id is not null and auth.uid() in (c.buyer_id, c.seller_id)
+    and not public.blocked_with(case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end))
+    and public.can_act();
+$$;
+
+-- Prices in alerts: "SAR 300", "SAR 12.50" (never "300.00").
+create or replace function public.sar(x numeric) returns text
+language sql immutable set search_path = '' as $$
+  select case when x is null then '' when x = trunc(x) then trunc(x)::text else to_char(x, 'FM999999990.00') end
 $$;
 
 -- Storage paths look like "<user id>/<...>". Returns the n-th part as a uuid, or null.
@@ -374,6 +404,12 @@ begin
   required := coalesce(required, true);
   if coalesce(new.raw_app_meta_data ->> 'provider', 'email') = 'email' and coalesce(btrim(new.email), '') = '' then
     raise exception 'email_missing' using hint = 'An email is required';
+  end if;
+  if public.has_contact(new.raw_user_meta_data ->> 'first_name') then
+    raise exception 'name_contact' using hint = 'For your privacy, contact is through the app chat only.';
+  end if;
+  if public.identity_blocked('email', new.email) or public.identity_blocked('phone', public.normalize_phone(raw)) then
+    raise exception 'account_blocked' using hint = 'This account cannot be created. Contact us.';
   end if;
   if raw is not null or coalesce(new.raw_app_meta_data ->> 'provider', 'email') = 'email' then
     ph := public.normalize_phone(raw);
@@ -456,7 +492,7 @@ language plpgsql stable security definer set search_path = '' as $$
 declare ph text := public.normalize_phone(p_phone);
 begin
   if ph is null then return 'invalid'; end if;
-  if exists (select 1 from public.private_phones where phone = ph) then return 'used'; end if;
+  if exists (select 1 from public.private_phones where phone = ph) or public.identity_blocked('phone', ph) then return 'used'; end if;
   return 'ok';
 end $$;
 
@@ -503,6 +539,15 @@ begin
   new.updated_at := now();
   return new;
 end $$;
+create or replace function public.profiles_before() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if public.has_contact(new.first_name) then raise exception 'contact_info' using hint = 'For your privacy, contact is through the app chat only.'; end if;
+  return new;
+end $$;
+drop trigger if exists profiles_before on public.profiles;
+create trigger profiles_before before update of first_name on public.profiles for each row execute function public.profiles_before();
+
 drop trigger if exists posts_before on public.posts;
 create trigger posts_before before insert or update on public.posts for each row execute function public.posts_before();
 
@@ -528,6 +573,7 @@ create or replace function public.posts_after() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare s record; u record;
 begin
+  if tg_op = 'INSERT' and new.hidden then return null; end if;
   if tg_op = 'INSERT' then
     for s in select * from public.saved_searches ss where ss.user_id <> new.seller_id
       and (ss.cat is null or ss.cat = new.category) and (ss.min_price is null or new.price >= ss.min_price)
@@ -536,16 +582,16 @@ begin
       and not exists (select 1 from public.blocks b where (b.blocker_id = ss.user_id and b.blocked_id = new.seller_id) or (b.blocker_id = new.seller_id and b.blocked_id = ss.user_id))
     loop
       perform public.notify_user(s.user_id,
-        format('New post for your saved search "%s": %s, SAR %s', coalesce(nullif(s.q, ''), 'all'), new.title, new.price),
-        format('إعلان جديد لبحثك المحفوظ "%s": %s، %s ريال', coalesce(nullif(s.q, ''), 'الكل'), new.title, new.price),
+        format('New post for your saved search "%s": %s, SAR %s', coalesce(nullif(s.q, ''), 'all'), new.title, public.sar(new.price)),
+        format('إعلان جديد لبحثك المحفوظ "%s": %s، %s ريال', coalesce(nullif(s.q, ''), 'الكل'), new.title, public.sar(new.price)),
         jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', new.id)));
     end loop;
   elsif new.price < old.price and new.status in ('active', 'hold') then
     for u in select si.user_id from public.saved_items si where si.post_id = new.id and si.user_id <> new.seller_id
       and not exists (select 1 from public.blocks b where (b.blocker_id = si.user_id and b.blocked_id = new.seller_id) or (b.blocker_id = new.seller_id and b.blocked_id = si.user_id)) loop
       perform public.notify_user(u.user_id,
-        format('Price dropped: %s now SAR %s (was %s)', new.title, new.price, old.price),
-        format('انخفض السعر: %s الآن %s ريال (كان %s)', new.title, new.price, old.price),
+        format('Price dropped: %s now SAR %s (was %s)', new.title, public.sar(new.price), public.sar(old.price)),
+        format('انخفض السعر: %s الآن %s ريال (كان %s)', new.title, public.sar(new.price), public.sar(old.price)),
         jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', new.id)));
     end loop;
   end if;
@@ -706,10 +752,11 @@ drop policy if exists posts_read on public.posts;
 create policy posts_read on public.posts for select to authenticated using (
   seller_id = auth.uid()
   or public.is_admin()
-  or (not public.blocked_with(seller_id) and (
+  or (not public.blocked_with(seller_id) and not public.is_suspended(seller_id) and (
     (status in ('active', 'hold') and not hidden)
-    or exists (select 1 from public.saved_items s where s.post_id = posts.id and s.user_id = auth.uid())
-    or exists (select 1 from public.chats c where c.post_id = posts.id and c.buyer_id = auth.uid())
+    or (hidden_by is distinct from 'admin' and (
+      exists (select 1 from public.saved_items s where s.post_id = posts.id and s.user_id = auth.uid())
+      or exists (select 1 from public.chats c where c.post_id = posts.id and c.buyer_id = auth.uid())))
   ))
 );
 drop policy if exists posts_add_own on public.posts;
@@ -757,9 +804,8 @@ drop policy if exists messages_members on public.messages;
 create policy messages_members on public.messages for select to authenticated using (public.is_chat_member(chat_id) and exists (select 1 from public.chats c where c.id = messages.chat_id));
 drop policy if exists messages_send on public.messages;
 create policy messages_send on public.messages for insert to authenticated with check (
-  sender_id = auth.uid() and offer_id is null and public.can_act() and public.is_chat_member(chat_id)
-  and not exists (select 1 from public.chats c where c.id = messages.chat_id
-    and (c.buyer_id is null or c.seller_id is null or public.blocked_with(case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end)))
+  sender_id = auth.uid() and offer_id is null and public.is_chat_member(chat_id) and public.can_message(chat_id)
+  and (char_length(btrim(body)) > 0 or cardinality(photos) > 0)
   and not exists (select 1 from unnest(photos) p where split_part(p, '/', 1) <> auth.uid()::text or split_part(p, '/', 2) <> chat_id::text)
 );
 
@@ -790,6 +836,12 @@ drop policy if exists interest_read on public.store_interest;
 create policy interest_read on public.store_interest for select to authenticated using (user_id = auth.uid() or public.is_admin());
 drop policy if exists interest_add on public.store_interest;
 create policy interest_add on public.store_interest for insert to authenticated with check (user_id = auth.uid());
+
+alter table public.report_reviews enable row level security;
+drop policy if exists report_reviews_admin on public.report_reviews;
+create policy report_reviews_admin on public.report_reviews for select to authenticated using (public.is_admin());
+revoke all on public.report_reviews from anon, authenticated;
+grant select on public.report_reviews to authenticated;
 
 drop policy if exists admin_actions_read on public.admin_actions;
 create policy admin_actions_read on public.admin_actions for select to authenticated using (public.is_admin());
@@ -916,7 +968,7 @@ begin
   if me is null then return 'login'; end if;
   if not public.can_act() then return 'suspended'; end if;
   select * into p from public.posts where id = p_post for update;
-  if not found or p.hidden then return 'not_found'; end if;
+  if not found or p.hidden or public.is_suspended(p.seller_id) then return 'not_found'; end if;
   if p.seller_id = me then return 'own'; end if;
   if public.blocked_with(p.seller_id) then return 'blocked'; end if;
   hb := public.hold_buyer_of(p_post);
@@ -932,7 +984,7 @@ begin
     format('%s put your %s on hold and will pay when you meet.', coalesce(buyer, ''), p.title),
     format('حجز %s %s وسيدفع عند اللقاء.', coalesce(buyer, ''), p.title),
     jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p_post)));
-  for u in select si.user_id from public.saved_items si where si.post_id = p_post and si.user_id not in (me, p.seller_id)
+  for u in select si.user_id from public.saved_items si where si.post_id = p_post and si.user_id is distinct from me and si.user_id is distinct from p.seller_id
       and not exists (select 1 from public.blocks b where (b.blocker_id = si.user_id and b.blocked_id = p.seller_id) or (b.blocker_id = p.seller_id and b.blocked_id = si.user_id)) loop
     perform public.notify_user(u.user_id, format('%s is now on hold.', p.title), format('%s محجوز الآن.', p.title),
       jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p_post)));
@@ -946,7 +998,7 @@ declare p record; me uuid := auth.uid(); other uuid; hb uuid;
 begin
   select * into p from public.posts where id = p_post for update;
   hb := public.hold_buyer_of(p_post);
-  if not found or p.status <> 'hold' or me is null or me not in (p.seller_id, hb) then return 'not_allowed'; end if;
+  if not found or p.status <> 'hold' or me is null or (me is distinct from p.seller_id and me is distinct from hb) then return 'not_allowed'; end if;
   other := case when me = p.seller_id then hb else p.seller_id end;
   perform public.end_hold(p_post, 'cancelled');
   update public.posts set status = 'active', hold_until = null, hold_started = null where id = p_post;
@@ -965,7 +1017,7 @@ begin
   if not found or p.seller_id = me then raise exception 'not_allowed'; end if;
   select id into cid from public.chats where post_id = p_post and buyer_id = me;
   if cid is not null then return cid; end if;
-  if p.status not in ('active', 'hold') or p.hidden then raise exception 'not_available'; end if;
+  if p.status not in ('active', 'hold') or p.hidden or public.is_suspended(p.seller_id) then raise exception 'not_available'; end if;
   if public.blocked_with(p.seller_id) then raise exception 'blocked'; end if;
   insert into public.chats (id, post_id, buyer_id, seller_id) values (coalesce(p_id, gen_random_uuid()), p_post, me, p.seller_id)
   on conflict (post_id, buyer_id) do nothing returning id into cid;
@@ -989,15 +1041,15 @@ begin
   if me is null or not public.can_act() then return 'not_allowed'; end if;
   if p_amount is null or p_amount <= 0 or p_amount > 1000000 then return 'bad_amount'; end if;
   select * into c from public.chats where id = p_chat;
-  if not found or me not in (c.buyer_id, c.seller_id) then return 'not_allowed'; end if;
+  if not found or me is null or (me is distinct from c.buyer_id and me is distinct from c.seller_id) or c.buyer_id is null or c.seller_id is null then return 'not_allowed'; end if;
   other := case when me = c.buyer_id then c.seller_id else c.buyer_id end;
   if other is null or public.blocked_with(other) then return 'blocked'; end if;
   select * into p from public.posts where id = c.post_id;
-  if not found or p.status not in ('active', 'hold') then return 'not_available'; end if;
+  if not found or p.status not in ('active', 'hold') or p.hidden or public.is_suspended(p.seller_id) then return 'not_available'; end if;
   if (select count(*) from public.offers o where o.from_id = me and o.created_at > now() - interval '1 minute') >= 5 then return 'too_fast'; end if;
   insert into public.offers (id, chat_id, post_id, from_id, amount) values (p_offer, p_chat, c.post_id, me, round(p_amount, 2));
   insert into public.messages (id, chat_id, sender_id, body, offer_id) values (p_message, p_chat, me, '', p_offer);
-  perform public.notify_user(other, format('Offer: SAR %s for %s', round(p_amount, 2), p.title), format('عرض: %s ريال على %s', round(p_amount, 2), p.title),
+  perform public.notify_user(other, format('Offer: SAR %s for %s', public.sar(round(p_amount, 2)), p.title), format('عرض: %s ريال على %s', public.sar(round(p_amount, 2)), p.title),
     jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', p_chat)));
   return 'ok';
 end $$;
@@ -1012,11 +1064,11 @@ begin
   select * into o from public.offers where id = p_offer for update;
   if not found or o.status <> 'pending' or o.from_id is not distinct from me then return 'not_allowed'; end if;
   select * into c from public.chats where id = o.chat_id;
-  if me not in (c.buyer_id, c.seller_id) then return 'not_allowed'; end if;
+  if not found or (me is distinct from c.buyer_id and me is distinct from c.seller_id) or c.buyer_id is null or c.seller_id is null then return 'not_allowed'; end if;
   if o.from_id is null or public.blocked_with(o.from_id) then return 'blocked'; end if;
   select * into p from public.posts where id = c.post_id for update;
   if p_answer = 'accepted' then
-    if not found or not (p.status = 'active' or (p.status = 'hold' and (p.hold_until <= now() or public.hold_buyer_of(p.id) = c.buyer_id))) then return 'not_available'; end if;
+    if not found or p.hidden or public.is_suspended(p.seller_id) or not (p.status = 'active' or (p.status = 'hold' and (p.hold_until <= now() or public.hold_buyer_of(p.id) = c.buyer_id))) then return 'not_available'; end if;
     update public.offers set status = 'accepted', answered_at = now() where id = p_offer;
     perform public.end_hold(p.id, 'expired');
     update public.posts set status = 'hold', hold_started = now(), hold_until = now() + make_interval(mins => mins) where id = p.id;
@@ -1025,14 +1077,14 @@ begin
       insert into public.offers (id, chat_id, post_id, from_id, amount, status, answered_at) values (p_new_offer, c.id, p.id, me, o.amount, 'accepted', now());
       insert into public.messages (id, chat_id, sender_id, body, offer_id) values (p_new_message, c.id, me, '', p_new_offer);
     end if;
-    perform public.notify_user(c.buyer_id, format('Offer accepted: SAR %s. It is held for you for 2 hours.', o.amount), format('قُبل العرض: %s ريال. محجوز لك لمدة ساعتين.', o.amount),
+    perform public.notify_user(c.buyer_id, format('Offer accepted: SAR %s. It is held for you for 2 hours.', public.sar(o.amount)), format('قُبل العرض: %s ريال. محجوز لك لمدة ساعتين.', public.sar(o.amount)),
       jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', c.id)));
   elsif p_answer = 'countered' then
     if p_counter is null or p_counter <= 0 or p_counter > 1000000 or p_new_offer is null or p_new_message is null then return 'bad_amount'; end if;
     update public.offers set status = 'countered', answered_at = now() where id = p_offer;
     insert into public.offers (id, chat_id, post_id, from_id, amount) values (p_new_offer, c.id, c.post_id, me, round(p_counter, 2));
     insert into public.messages (id, chat_id, sender_id, body, offer_id) values (p_new_message, c.id, me, '', p_new_offer);
-    perform public.notify_user(o.from_id, format('Another price: SAR %s', round(p_counter, 2)), format('سعر آخر: %s ريال', round(p_counter, 2)),
+    perform public.notify_user(o.from_id, format('Another price: SAR %s', public.sar(round(p_counter, 2))), format('سعر آخر: %s ريال', public.sar(round(p_counter, 2))),
       jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', c.id)));
   else
     update public.offers set status = 'declined', answered_at = now() where id = p_offer;
@@ -1070,9 +1122,15 @@ begin
       hidden_by = case when hidden_by = 'admin' then 'admin' end, asked_at = null, confirmed_at = null, created_at = now() where id = p_post;
     return p_post;
   elsif p.status = 'sold' then
-    insert into public.posts (id, seller_id, title, description, price, condition, issue, category, area, leaving_soon)
-    values (p_new, p.seller_id, p.title, p.description, p.price, p.condition, p.issue, p.category, p.area, p.leaving_soon) returning id into nid;
+    insert into public.posts (id, seller_id, title, description, price, condition, issue, category, area, leaving_soon, hidden, hidden_by)
+    values (p_new, p.seller_id, p.title, p.description, p.price, p.condition, p.issue, p.category, p.area, p.leaving_soon,
+      p.hidden_by is not distinct from 'admin', case when p.hidden_by = 'admin' then 'admin' end) returning id into nid;
     insert into public.post_photos (post_id, owner_id, path, thumb_path, sort) select nid, owner_id, path, thumb_path, sort from public.post_photos where post_id = p_post;
+    if p.hidden_by is not distinct from 'admin' then
+      -- A copy of a post Admin hid stays hidden and waits for review.
+      insert into public.post_moderation (post_id, seller_id, reason, message, hidden_at, review_requested_at)
+      select nid, p.seller_id, coalesce(m.reason, 'other'), coalesce(m.message, ''), now(), now() from (select 1) one left join public.post_moderation m on m.post_id = p_post;
+    end if;
     return nid;
   end if;
   return p_post;
@@ -1083,7 +1141,7 @@ create or replace function public.mark_sold(p_post uuid, p_sale uuid, p_buyer uu
 language plpgsql security definer set search_path = '' as $$
 declare p record; me uuid := auth.uid(); u record;
 begin
-  if p_price is null or p_price <= 0 or p_price > 1000000 then return 'bad_price'; end if;
+  if p_price is null or p_price < 0 or p_price > 1000000 then return 'bad_price'; end if;
   select * into p from public.posts where id = p_post for update;
   if not found or p.seller_id is distinct from me then return 'not_allowed'; end if;
   if p.status not in ('active', 'hold') then return 'not_available'; end if;
@@ -1116,7 +1174,7 @@ create or replace function public.correct_sale_price(p_sale uuid, p_price numeri
 language plpgsql security definer set search_path = '' as $$
 declare s record;
 begin
-  if p_price is null or p_price <= 0 or p_price > 1000000 then return 'bad_price'; end if;
+  if p_price is null or p_price < 0 or p_price > 1000000 then return 'bad_price'; end if;
   select * into s from public.sale_prices where sale_id = p_sale for update;
   if not found or s.seller_id is distinct from auth.uid() then return 'not_allowed'; end if;
   update public.sale_prices set history = history || jsonb_build_array(jsonb_build_object('at', now(), 'from', s.price, 'to', round(p_price, 2))),
@@ -1130,8 +1188,9 @@ language plpgsql security definer set search_path = '' as $$
 declare s record; me uuid := auth.uid(); other uuid; rid uuid;
 begin
   if p_stars is null or p_stars < 1 or p_stars > 5 then return 'bad_stars'; end if;
+  if public.has_contact(p_body) then return 'contact_info'; end if;
   select * into s from public.sales where id = p_sale;
-  if not found or s.buyer_id is null or me is null or me not in (s.seller_id, s.buyer_id) then return 'not_allowed'; end if;
+  if not found or s.buyer_id is null or me is null or (me is distinct from s.seller_id and me is distinct from s.buyer_id) then return 'not_allowed'; end if;
   other := case when me = s.seller_id then s.buyer_id else s.seller_id end;
   if public.blocked_with(other) then return 'blocked'; end if;
   insert into public.ratings (sale_id, from_id, to_id, stars, body) values (p_sale, me, other, p_stars, left(coalesce(p_body, ''), 300))
@@ -1192,11 +1251,51 @@ language plpgsql security definer set search_path = '' as $$
 declare me uuid := auth.uid();
 begin
   if me is null then raise exception 'not_allowed'; end if;
+  if public.is_suspended(me) then perform public.remember_suspended(me); end if; -- deleting still works
   update public.profiles pr set rating_sum = pr.rating_sum - x.s, rating_count = pr.rating_count - x.n
   from (select to_id, sum(stars)::int as s, count(*)::int as n from public.ratings where from_id = me group by to_id) x where pr.id = x.to_id;
   delete from public.ratings where from_id = me;
   delete from public.posts where seller_id = me;
   delete from auth.users where id = me;
+end $$;
+
+-- ---------------------------------------------------------------- suspended accounts cannot sign up again
+-- A secret that exists only in the database (nobody can read it from the app).
+create table if not exists public.app_secrets (key text primary key, value text not null);
+alter table public.app_secrets enable row level security;
+revoke all on public.app_secrets from anon, authenticated;
+insert into public.app_secrets (key, value)
+values ('identity_pepper', encode(sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text || clock_timestamp()::text, 'UTF8')), 'hex'))
+on conflict (key) do nothing;
+-- One-way codes of the phone and email of suspended accounts (never the number or email itself). No user can read it.
+create table if not exists public.blocked_identities (
+  code text primary key,
+  kind text not null check (kind in ('phone', 'email')),
+  user_id uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+alter table public.blocked_identities enable row level security;
+revoke all on public.blocked_identities from anon, authenticated;
+
+create or replace function public.identity_code(p_kind text, p_value text) returns text
+language sql stable security definer set search_path = '' as $$
+  select case when p_value is null or btrim(p_value) = '' then null
+    else encode(sha256(convert_to((select value from public.app_secrets where key = 'identity_pepper') || '|' || p_kind || '|' || lower(btrim(p_value)), 'UTF8')), 'hex') end
+$$;
+create or replace function public.identity_blocked(p_kind text, p_value text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select p_value is not null and exists (select 1 from public.blocked_identities b where b.code = public.identity_code(p_kind, p_value))
+$$;
+-- Keep the codes of this account's phone and email (when suspended, and again before a suspended account is deleted).
+create or replace function public.remember_suspended(p_user uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.blocked_identities (code, kind, user_id)
+  select public.identity_code('phone', phone), 'phone', p_user from public.private_phones where user_id = p_user
+  on conflict (code) do update set user_id = excluded.user_id;
+  insert into public.blocked_identities (code, kind, user_id)
+  select public.identity_code('email', email), 'email', p_user from auth.users where id = p_user and coalesce(email, '') <> ''
+  on conflict (code) do update set user_id = excluded.user_id;
 end $$;
 
 -- ---------------------------------------------------------------- Admin (each action is recorded)
@@ -1247,6 +1346,8 @@ language plpgsql security definer set search_path = '' as $$
 begin
   if not public.is_admin() or p_user = auth.uid() then return 'not_allowed'; end if;
   update public.private_profiles set suspended_at = case when p_note is null then null else now() end, suspend_note = left(p_note, 500) where user_id = p_user;
+  -- Suspended: keep one-way codes of the phone and email (so a deleted account cannot sign up again). Unsuspended: remove them.
+  if p_note is null then delete from public.blocked_identities where user_id = p_user; else perform public.remember_suspended(p_user); end if;
   perform public.admin_log(case when p_note is null then 'unsuspend_user' else 'suspend_user' end, p_user, coalesce(p_note, ''));
   return 'ok';
 end $$;
@@ -1255,7 +1356,9 @@ create or replace function public.admin_close_report(p_report uuid, p_note text)
 language plpgsql security definer set search_path = '' as $$
 begin
   if not public.is_admin() then return 'not_allowed'; end if;
-  update public.reports set status = 'closed', closed_note = left(p_note, 1000), closed_by = auth.uid(), closed_at = now() where id = p_report;
+  update public.reports set status = 'closed' where id = p_report;
+  insert into public.report_reviews (report_id, admin_id, note) values (p_report, auth.uid(), left(p_note, 1000))
+  on conflict (report_id) do update set admin_id = excluded.admin_id, note = excluded.note, reviewed_at = now();
   perform public.admin_log('close_report', p_report, p_note);
   return 'ok';
 end $$;
@@ -1335,14 +1438,7 @@ language sql stable security definer set search_path = '' as $$
   where b.blocker_id = auth.uid() order by b.created_at desc;
 $$;
 
--- Can I send in this chat? (false after a block either way; it never says who blocked)
-create or replace function public.can_message(p_chat uuid) returns boolean
-language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.chats c where c.id = p_chat and auth.uid() in (c.buyer_id, c.seller_id)
-    and c.buyer_id is not null and c.seller_id is not null
-    and not public.blocked_with(case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end))
-    and public.can_act();
-$$;
+
 
 -- Admin: how many different people blocked each user (a warning shows at 3 or more; never automatic).
 create or replace function public.admin_block_counts() returns table (user_id uuid, blocked_by int)
@@ -1562,7 +1658,7 @@ begin
   if ph is null then return 'invalid'; end if;
   select phone into cur from public.private_phones where user_id = me;
   if cur = ph then return 'ok'; end if;
-  if exists (select 1 from public.private_phones where phone = ph and user_id <> me) then return 'used'; end if;
+  if exists (select 1 from public.private_phones where phone = ph and user_id <> me) or public.identity_blocked('phone', ph) then return 'used'; end if;
   if cur is not null then
     select max((x ->> 'timestamp')::bigint) into authed from jsonb_array_elements(coalesce(auth.jwt() -> 'amr', '[]'::jsonb)) x where x ->> 'method' = 'password';
     if authed is null or authed < extract(epoch from now())::bigint - 600 then return 'reauth'; end if;
@@ -1601,7 +1697,7 @@ $$;
 do $$
 declare f text;
 begin
-  foreach f in array array['normalize_phone(text)', 'check_signup_phone(text)', 'check_new_user()', 'set_my_phone(text)', 'has_contact(text)', 'block_user(uuid)', 'unblock_user(uuid)', 'my_blocked_users()', 'can_message(uuid)', 'admin_block_counts()',
+  foreach f in array array['is_suspended(uuid)', 'sar(numeric)', 'profiles_before()', 'identity_code(text, text)', 'identity_blocked(text, text)', 'remember_suspended(uuid)', 'normalize_phone(text)', 'check_signup_phone(text)', 'check_new_user()', 'set_my_phone(text)', 'has_contact(text)', 'block_user(uuid)', 'unblock_user(uuid)', 'my_blocked_users()', 'can_message(uuid)', 'admin_block_counts()',
     'request_review(uuid)', 'admin_keep_hidden(uuid, text)', 'ticket_photos_ok(uuid, text[])', 'open_ticket(uuid, text, text, text[], text, text, text, text)',
     'reply_ticket(uuid, uuid, text, text[])', 'admin_reply_ticket(uuid, uuid, text, text[])', 'admin_ticket_note(uuid, text)', 'admin_close_ticket(uuid)',
     'accept_terms(text)', 'share_card(uuid)'] loop
@@ -1610,6 +1706,8 @@ begin
   -- Sign-up asks whether a number is valid and free (answers only ok / invalid / used, never a number).
   execute 'grant execute on function public.check_signup_phone(text) to anon, authenticated';
   execute 'grant execute on function public.set_my_phone(text) to authenticated';
+  -- Used inside the rules (answers only true/false about a seller).
+  execute 'grant execute on function public.is_suspended(uuid) to authenticated';
   foreach f in array array['has_contact(text)', 'block_user(uuid)', 'unblock_user(uuid)', 'my_blocked_users()', 'can_message(uuid)', 'admin_block_counts()',
     'request_review(uuid)', 'admin_keep_hidden(uuid, text)', 'open_ticket(uuid, text, text, text[], text, text, text, text)',
     'reply_ticket(uuid, uuid, text, text[])', 'admin_reply_ticket(uuid, uuid, text, text[])', 'admin_ticket_note(uuid, text)', 'admin_close_ticket(uuid)',

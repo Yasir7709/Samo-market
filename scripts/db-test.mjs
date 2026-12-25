@@ -70,6 +70,15 @@ if (phoneCopy.rows[0].n === 1 && phoneCopy.rows[0].m === 0) pass('the phone from
 const internal = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
   and p.proname in ('notify_user', 'end_hold', 'admin_log', 'handle_new_user', 'posts_after', 'messages_after', 'setting_int') and has_function_privilege('authenticated', p.oid, 'execute')`);
 if (!internal.rows.length) pass('internal helpers cannot be called from the app'); else fail('app can call: ' + internal.rows.map((r) => r.proname).join(', '));
+// Fix 12: visitors may use the schema (for the sign-up phone check) but still have no table access (checked above).
+const usage = await db.query(`select has_schema_privilege('anon', 'public', 'USAGE') as a`);
+if (usage.rows[0].a) pass('fix 12: visitors can use the schema for the sign-up phone check (and still no table)'); else fail('anon has no usage on public');
+// Fix 2: the secret and the one-way codes cannot be read by anyone from the app.
+const secretGrants = await db.query(`select table_name from information_schema.role_table_grants where grantee in ('anon', 'authenticated') and table_schema = 'public' and table_name in ('app_secrets', 'blocked_identities')`);
+if (!secretGrants.rows.length) pass('fix 2: the secret and the one-way codes of suspended accounts are not readable from the app'); else fail('readable: ' + JSON.stringify(secretGrants.rows));
+// Fix 6: closing notes only in the Admin-only table.
+const noteCols = await db.query(`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'reports' and column_name like 'closed%'`);
+if (!noteCols.rows.length) pass('fix 6: closing notes are only in report_reviews (Admin only)'); else fail('reports still has ' + noteCols.rows.map((r) => r.column_name).join(', '));
 // The sold price is not in any table other users can read.
 const priceCols = await db.query(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'price' and table_name not in ('posts', 'sale_prices')`);
 if (!priceCols.rows.length) pass('sold prices live only in sale_prices'); else fail('price also in ' + priceCols.rows.map((r) => r.table_name).join(', '));

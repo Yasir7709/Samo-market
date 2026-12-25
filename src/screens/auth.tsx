@@ -11,6 +11,7 @@ import { TERMS_VERSION } from '../terms';
 import { HelpEmail } from './mcontact';
 import { PhoneField, phoneMessage } from '../ui/PhoneField';
 import { DEFAULT_COUNTRY, normalizePhone } from '../data/phone';
+import { hasContactInfo } from '../data/contact';
 import { REFUND_RULES, TERMS } from '../strings';
 import { C, PAD } from '../theme';
 import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Radio, Screen, SwitchRow, T } from '../ui/kit';
@@ -174,7 +175,9 @@ export function Signup(_: ScreenProps) {
   const [phone, setPhone] = useState('');
   const [cc, setCc] = useState(DEFAULT_COUNTRY);
   const [phoneErr, setPhoneErr] = useState<'missing' | 'invalid' | 'used' | null>(null);
+  const nameContact = hasContactInfo(name);
   const finish = () => {
+    if (nameContact) return;
     // Phone and email are both required; one account per number.
     const p = normalizePhone(phone, cc);
     if (!p.e164) return setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid');
@@ -189,6 +192,7 @@ export function Signup(_: ScreenProps) {
         {L.t('areaTitle')}
       </T>
       <Field style={{ marginTop: 18 }} label={L.t('yourName')} value={name} onChangeText={setName} maxLength={40} />
+      {nameContact ? <T size={13} w="s" color={C.brown} style={{ marginTop: 6 }}>{L.t('pNoContact')}</T> : null}
       <View style={{ marginTop: 16 }}><PhoneField value={phone} country={cc} onChange={(t, c) => { setPhone(t); setCc(c); setPhoneErr(null); }} error={phoneMessage(L, phoneErr)} /></View>
       <T size={15} w="s" style={{ marginTop: 18, marginBottom: 8 }}>
         {L.t('myArea')}

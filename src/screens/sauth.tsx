@@ -17,6 +17,7 @@ import { HelpEmail } from './mcontact';
 import { PhoneField, phoneMessage } from '../ui/PhoneField';
 import { DEFAULT_COUNTRY, normalizePhone } from '../data/phone';
 import { phoneApi } from '../data/phoneActions';
+import { hasContactInfo } from '../data/contact';
 import type { ScreenProps } from './registry';
 
 const STRIP = ['art:sofa', 'art:bike', 'art:lamp'];
@@ -128,7 +129,9 @@ export function ServerSignup(_: ScreenProps) {
   const [phone, setPhone] = useState('');
   const [cc, setCc] = useState(DEFAULT_COUNTRY);
   const [phoneErr, setPhoneErr] = useState<'missing' | 'invalid' | 'used' | null>(null);
+  const nameContact = hasContactInfo(name);
   const go = async () => {
+    if (nameContact) return;
     // Phone: required, valid and free (checked here and again on the server).
     const p = normalizePhone(phone, cc);
     if (!p.e164) { setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid'); return; }
@@ -149,7 +152,7 @@ export function ServerSignup(_: ScreenProps) {
   return (
     <Screen header={<Header title={L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || !phone.trim() || pw.length < MIN_PASSWORD} onPress={go} />}>
       <Field label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} autoComplete="given-name" textContentType="givenName" />
-      <T size={13} color={C.sub} style={{ marginTop: 6 }}>{L.t('sFirstNameHint')}</T>
+      <T size={13} w={nameContact ? 's' : 'r'} color={nameContact ? C.brown : C.sub} style={{ marginTop: 6 }}>{nameContact ? L.t('pNoContact') : L.t('sFirstNameHint')}</T>
       <Field style={{ marginTop: 16 }} label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
       <View style={{ marginTop: 16 }}><PhoneField value={phone} country={cc} onChange={(t, c) => { setPhone(t); setCc(c); setPhoneErr(null); }} error={phoneMessage(L, phoneErr)} /></View>
       <Field style={{ marginTop: 16 }} label={L.t('sPassword')} value={pw} onChangeText={setPw} secure autoComplete="new-password" textContentType="newPassword" dir="ltr" maxLength={72} />

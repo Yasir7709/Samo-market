@@ -5,7 +5,7 @@ import { sharePost } from './mpost';
 import { Grid } from './mhome';
 import { trActions } from '../core/translate';
 import { isServer } from '../data/mode';
-import { blockedWith } from '../data/privacy';
+import { blockedWith, sellerSuspended } from '../data/privacy';
 import { useBlockFlow } from './mprivacy';
 import { ensurePost, ensureUser } from '../data/server/sync';
 import { ActivityIndicator } from 'react-native';
@@ -69,11 +69,12 @@ export function ItemPage({ params }: ScreenProps) {
   const blockFlow = useBlockFlow();
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
-  if (!it) return <Screen header={<Header />}>{looked ? <T>{L.t('itemRemoved')}</T> : <View style={{ alignItems: 'center', paddingVertical: 40 }}><ActivityIndicator color={C.primary} /></View>}</Screen>;
+  if (!it) return <Screen header={<Header />}>{looked ? <T>{L.t('shGone')}</T> : <View style={{ alignItems: 'center', paddingVertical: 40 }}><ActivityIndicator color={C.primary} /></View>}</Screen>;
   const me = app.session.userId!;
   const mine = it.sellerId === me;
   // Blocked (either way): the post is not shown, even from an old link, a chat or saved items.
   if (!mine && app.session.role !== 'admin' && blockedWith(db, me, it.sellerId)) return <Screen header={<Header />}><T>{L.t('bNotAvailable')}</T></Screen>;
+  if (!mine && app.session.role !== 'admin' && ((it.hidden && it.hiddenBy === 'admin') || sellerSuspended(db, it.sellerId))) return <Screen header={<Header />}><T>{L.t('shGone')}</T></Screen>;
   const seller = repo.user(it.sellerId);
   const saved = it.savedBy.includes(me);
   const heldForMe = it.status === 'hold' && it.hold?.buyerId === me;

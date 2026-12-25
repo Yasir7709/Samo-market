@@ -740,6 +740,50 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(/termsUpdate/.test(src('core/Shell.tsx')) && /meTerms === TERMS_VERSION/.test(src('core/Shell.tsx')), 'when the terms change, the new version is shown and accepted again');
   }
 
+  // ---------- fixes from testing setup.sql (app side) ----------
+  repo.reset();
+  {
+    const mk = require(path.join(dir, 'data', 'market.js'));
+    const pv = require(path.join(dir, 'data', 'privacy.js'));
+    const fsx = require('fs');
+    const src = (p) => fsx.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8');
+    const F = (viewer) => mk.searchItems(db(), mk.NO_FILTERS, viewer);
+    // 3. a copy of a post Admin hid stays hidden and waits for review
+    mk.marketRepo.adminHidePost('u_admin', 'i_chair', true, 'not_allowed', 'Not allowed', '');
+    const cid = repo.recordSale('i_chair', null, 100) && repo.repost('i_chair');
+    const copy = db().items.find((x) => x.id === cid);
+    ok(!!copy && copy.hidden && copy.hiddenBy === 'admin' && copy.moderation.reviewRequestedAt > 0 && !F('u_user2').some((x) => x.id === cid), 'fix 3: the copy of a post Admin hid stays hidden and waits for review');
+    // 4. a post Admin hid: people who saved it or chatted see "This item is no longer available"
+    ok(/shGone/.test(src('screens/item.tsx')) && /it0\.hidden && it0\.hiddenBy === 'admin'/.test(src('screens/chat.tsx')) && /!\(x\.hidden && x\.hiddenBy === 'admin'\)/.test(src('screens/me.tsx')), 'fix 4: a post Admin hid shows "This item is no longer available" (no title, photos or price) to savers and chatters');
+    // 5. suspended seller: posts hidden, no holds or offers; back after unsuspending
+    repo.adminSuspendUser('u_admin', 'u_user1', 'Test');
+    ok(!F('u_user2').some((x) => x.sellerId === 'u_user1') && !repo.placeHold('i_lamp', 'u_user2') && F('u_user1').some((x) => x.sellerId === 'u_user1'), 'fix 5: a suspended seller\'s posts are hidden from others (not from the owner); no holds');
+    repo.adminSuspendUser('u_admin', 'u_user1', null);
+    ok(F('u_user2').some((x) => x.id === 'i_lamp'), 'fix 5: the posts come back after unsuspending');
+    // 8. no phone numbers, emails or links in the first name or in ratings
+    repo.updateProfile('u_user2', { name: 'Call 0551234567' });
+    const nRev = db().reviews.length;
+    repo.addReview('user', 'u_user1', 'u_user2', 's_tv', 5, 'email me at a@example.com');
+    ok(db().users.find((u) => u.id === 'u_user2').name === 'User 2' && db().reviews.length === nRev && /nameContact/.test(src('screens/sauth.tsx')) && /nameContact/.test(src('screens/auth.tsx')) && /hasContactInfo\(name\)/.test(src('screens/sprofile.tsx')) && /hasContactInfo\(text\)/.test(src('screens/msell.tsx')), 'fix 8: phone numbers, emails and links refused in the first name (sign-up and editing) and in ratings');
+    // 9. a sold price of 0 counts as an item sold and adds SAR 0
+    const before = mk.totalSold(db(), 'u_user1');
+    const s0 = repo.recordSale('i_fan', null, 0);
+    const after = mk.totalSold(db(), 'u_user1');
+    ok(!!s0 && after.count === before.count + 1 && after.total === before.total && /p >= 0/.test(src('screens/msell.tsx')), 'fix 9: a sold price of 0 is allowed, counts as an item sold and adds SAR 0');
+    ok(repo.editSalePrice(db().sales.find((x) => x.itemId === 'i_lamp')?.id ?? s0, 0) || repo.editSalePrice('s_tv', 0), 'fix 9: a sold price can be corrected to 0');
+    // 13. no empty messages
+    const ch = db().chats[0];
+    const n0 = ch.messages.length;
+    repo.sendMessage(ch.id, ch.buyerId, '   ');
+    ok(db().chats.find((c) => c.id === ch.id).messages.length === n0, 'fix 13: empty messages are not sent');
+    // 1. the blocked person's old chat: a neutral name, never "Deleted user"
+    ok(/otherId === 'deleted' \? L\.t\('sDeletedUser'\) : L\.t\('bUser'\)/.test(src('screens/chat.tsx')), 'fix 1: in the old chat the blocked person sees a neutral name, never "Deleted user"');
+    // 2. Privacy page line about suspended accounts
+    const i18n = require(path.join(dir, 'i18n.js'));
+    ok(/protected one-way code/.test(i18n.t('pPrivacyText', 'en')) && /رمز محمي أحادي الاتجاه/.test(i18n.t('pPrivacyText', 'ar')), 'fix 2: the Privacy page says suspended accounts keep only a protected one-way code (both languages)');
+    void pv;
+  }
+
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------
   const cs = require('./check-strings.js');
   const cr = cs.check(cs.loadTable(dir), path.join(__dirname, '..', 'src'));

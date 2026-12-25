@@ -7,7 +7,7 @@ import {
 import { DB_VERSION, makeSeed, OLD_IDS } from './seed';
 import type { AreaId, Condition, DB, Item, ItemCategory, PayMethod, Pic } from './types';
 import { alertSavedSearches } from './market';
-import { blockedWith, privacyRepo } from './privacy';
+import { blockedWith, privacyRepo, sellerSuspended } from './privacy';
 import { hasContactInfo } from './contact';
 
 export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[]; issue?: string };
@@ -80,6 +80,7 @@ export const peopleRepo = {
     });
   },
   updateProfile(id: string, p: { name?: string; area?: AreaId; lang?: 'ar' | 'en' }) {
+    if (p.name !== undefined && hasContactInfo(p.name)) return;
     update((d) => {
       const u = d.users.find((x) => x.id === id);
       if (u) Object.assign(u, p);
@@ -165,7 +166,10 @@ export const peopleRepo = {
     const id = uid('i');
     update((d) => {
       const x = d.items.find((y) => y.id === itemId)!;
-      d.items.unshift({ ...JSON.parse(JSON.stringify(x)), id, status: 'active', hold: undefined, saleId: undefined, createdAt: clockNow(), savedBy: [] });
+      const copy = { ...JSON.parse(JSON.stringify(x)), id, status: 'active', hold: undefined, saleId: undefined, createdAt: clockNow(), savedBy: [] };
+      // A copy of a post Admin hid stays hidden and waits for review.
+      if (x.hidden && x.hiddenBy === 'admin') Object.assign(copy, { hidden: true, hiddenBy: 'admin', moderation: { ...(x.moderation ?? { reason: 'other', message: '', at: clockNow() }), reviewRequestedAt: clockNow() } });
+      d.items.unshift(copy);
     });
     return id;
   },
@@ -230,7 +234,7 @@ export const peopleRepo = {
   placeHold(itemId: string, buyerId: string): boolean {
     const it = state.db.items.find((x) => x.id === itemId);
     if (!it || it.sellerId === buyerId) return false; // users cannot buy or hold their own items
-    if (blockedWith(state.db, buyerId, it.sellerId)) return false;
+    if (blockedWith(state.db, buyerId, it.sellerId) || it.hidden || sellerSuspended(state.db, it.sellerId)) return false;
     if (it.status === 'hold' && it.hold?.buyerId === buyerId) return true;
     if (it.status !== 'active') return false;
     let placed: Item | null = null;
@@ -308,7 +312,7 @@ export const peopleRepo = {
   canEditSale: (saleId: string) => !!state.db.sales.find((x) => x.id === saleId),
   editSalePrice(saleId: string, price: number, by: 'seller' | 'buyer' = 'seller'): boolean {
     const s0 = state.db.sales.find((x) => x.id === saleId);
-    if (!s0 || !(price > 0) || price === s0.price || (by === 'seller' && !peopleRepo.canEditSale(saleId))) return false;
+    if (!s0 || !(price >= 0) || price === s0.price || (by === 'seller' && !peopleRepo.canEditSale(saleId))) return false;
     update((d) => {
       const s = d.sales.find((x) => x.id === saleId)!;
       s.history.push({ at: clockNow(), by, from: s.price, to: price, feeFrom: 0, feeTo: 0 });

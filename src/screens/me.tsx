@@ -229,7 +229,7 @@ export function Saved(_: ScreenProps) {
   const L = useL();
   const db = useDB();
   // Blocked either way: their posts do not show here either.
-  const list = db.items.filter((x) => x.savedBy.includes(app.session.userId!) && x.status !== 'removed' && !blockedWith(db, app.session.userId, x.sellerId));
+  const list = db.items.filter((x) => x.savedBy.includes(app.session.userId!) && x.status !== 'removed' && !blockedWith(db, app.session.userId, x.sellerId) && !(x.hidden && x.hiddenBy === 'admin'));
   return (
     <Screen header={<Header title={L.t('savedItems')} />}>
       {list.length ? list.map((it) => (

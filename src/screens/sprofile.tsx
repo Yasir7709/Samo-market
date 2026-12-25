@@ -9,6 +9,7 @@ import { useApp, useL } from '../core/ctx';
 import { isServer } from '../data/mode';
 import { DEFAULT_COUNTRY, displayPhone, normalizePhone } from '../data/phone';
 import { phoneApi, PhoneSet } from '../data/phoneActions';
+import { hasContactInfo } from '../data/contact';
 import { repo, useDB } from '../data/repo';
 import { signOut } from '../data/server/auth';
 import { C } from '../theme';
@@ -51,10 +52,10 @@ export function ServerEditProfile(_: ScreenProps) {
     app.toast(L.t('phSaved'));
   };
   return (
-    <Screen header={<Header title={L.t('editProfile')} />} footer={<Btn title={L.t('save')} disabled={!name.trim()} onPress={save} />}>
+    <Screen header={<Header title={L.t('editProfile')} />} footer={<Btn title={L.t('save')} disabled={!name.trim() || hasContactInfo(name)} onPress={save} />}>
       <View style={{ alignItems: 'center', marginVertical: 8 }}><Avatar name={name || '?'} size={72} /></View>
       <Field label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} />
-      <T size={13} color={C.sub} style={{ marginTop: 6 }}>{L.t('sFirstNameHint')}</T>
+      <T size={13} w={hasContactInfo(name) ? 's' : 'r'} color={hasContactInfo(name) ? C.brown : C.sub} style={{ marginTop: 6 }}>{hasContactInfo(name) ? L.t('pNoContact') : L.t('sFirstNameHint')}</T>
       <Card style={{ marginTop: 18 }}>
         <T size={14} w="s" color={C.sub}>{L.t('sEmail')}</T>
         <T ltr size={16} align={L.rtl ? 'right' : 'left'} style={{ marginTop: 2 }}>{u.email ?? ''}</T>

@@ -9,7 +9,7 @@ import type { Chat, Message } from '../data/types';
 import { isServer } from '../data/mode';
 import { adminReadChat, refreshChat, reportError } from '../data/server/sync';
 import { sb } from '../data/server/client';
-import { canMessage } from '../data/privacy';
+import { canMessage, sellerSuspended } from '../data/privacy';
 import { hasPhone } from '../data/contact';
 import { firstName } from '../data/market';
 import { useBlockFlow } from './mprivacy';
@@ -163,7 +163,9 @@ export function ChatThread({ params }: ScreenProps) {
   useEffect(() => {
     if (kb.shown) setTimeout(() => sv.current?.scrollToEnd({ animated: true }), 80);
   }, [kb.shown]);
-  const it = c ? db.items.find((x) => x.id === c.itemId) : undefined;
+  const it0 = c ? db.items.find((x) => x.id === c.itemId) : undefined;
+  // A post Admin hid (or of a suspended seller) is not shown to the buyer: no title, photo or price.
+  const it = it0 && (it0.sellerId === app.session.userId || !((it0.hidden && it0.hiddenBy === 'admin') || sellerSuspended(db, it0.sellerId))) ? it0 : undefined;
   const itemTitle = useTitle(it?.title);
   if (!c) {
     return (

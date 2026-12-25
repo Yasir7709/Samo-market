@@ -3,6 +3,7 @@
  * small "Didn't sell, remove") → "How much did you sell it for?" (filled in) → "Nice sale!" with a small animation.
  * No fees and no buyer approval. The seller can correct their own sold price later; both can rate each other.
  */
+import { hasContactInfo } from '../data/contact';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, View } from 'react-native';
 import { clockNow } from '../core/clock';
@@ -140,7 +141,7 @@ function FixPriceSheet({ open, saleId, price, onClose }: { open: boolean; saleId
     <Sheet visible={open} onClose={onClose}>
       <T size={20} w="b">{L.t('mCorrectPrice')}</T>
       <Field style={{ marginTop: 12 }} value={v} onChangeText={(t) => setV(cleanPriceInput(t))} keyboardType="decimal-pad" dir="ltr" suffix={L.t('riyals')} big />
-      <Btn style={{ marginTop: 14 }} title={L.t('save')} disabled={!(parsePrice(v) > 0)} onPress={() => { repo.editSalePrice(saleId, parsePrice(v)); app.toast(L.t('savedChanges')); onClose(); }} />
+      <Btn style={{ marginTop: 14 }} title={L.t('save')} disabled={!(parsePrice(v) >= 0)} onPress={() => { repo.editSalePrice(saleId, parsePrice(v)); app.toast(L.t('savedChanges')); onClose(); }} />
     </Sheet>
   );
 }
@@ -152,12 +153,14 @@ export function RateBox({ targetId, name, refId }: { targetId: string; name: str
   const L = useL();
   const [stars, setStars] = useState(0);
   const [text, setText] = useState('');
+  const contact = hasContactInfo(text);
   return (
     <View style={{ marginTop: 12, gap: 8 }}>
       <T size={15} w="s">{L.t('mRateX', { n: name })}</T>
       <Stars value={stars} onChange={setStars} size={30} />
       {stars ? <Field value={text} onChangeText={setText} placeholder={L.t('yourReview')} /> : null}
-      {stars ? <Btn small title={L.t('send')} onPress={() => { repo.addReview('user', targetId, app.session.userId!, refId, stars, text); app.toast(L.t('mRated')); }} /> : null}
+      {stars && contact ? <T size={13} w="s" color={C.brown}>{L.t('pNoContact')}</T> : null}
+      {stars ? <Btn small title={L.t('send')} disabled={contact} onPress={() => { repo.addReview('user', targetId, app.session.userId!, refId, stars, text); app.toast(L.t('mRated')); }} /> : null}
     </View>
   );
 }
@@ -212,7 +215,7 @@ export function SoldPrice2({ params }: ScreenProps) {
     app.resetTo('myPosts', { name: 'niceSale', params: { saleId } });
   };
   return (
-    <Screen header={<Header title={L.t('mHowMuch')} />} footer={<Btn title={L.t('save')} disabled={!(p > 0)} onPress={save} />}>
+    <Screen header={<Header title={L.t('mHowMuch')} />} footer={<Btn title={L.t('save')} disabled={!(p >= 0)} onPress={save} />}>
       <T size={16} color={C.sub}>{it.title[L.lang] ?? it.title.en ?? it.title.ar}</T>
       <Field style={{ marginTop: 12 }} value={v} onChangeText={(t) => setV(cleanPriceInput(t))} keyboardType="decimal-pad" dir="ltr" suffix={L.t('riyals')} big autoFocus />
     </Screen>

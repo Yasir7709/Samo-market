@@ -7,7 +7,7 @@ import { clockNow } from '../core/clock';
 import { normalizeDigits } from '../i18n';
 import { DAY, itemName, logAdmin, MIN, notify, notifyAdmins, state, uid, update } from './core';
 import type { AreaId, Condition, DB, HideReason, Item, L10n, SavedSearch } from './types';
-import { blockedWith } from './privacy';
+import { blockedWith, sellerSuspended } from './privacy';
 
 // ---------- categories (Admin can rename, hide or add) ----------
 export const DEFAULT_CATS: { id: string; name: L10n; emoji: string; words: string[] }[] = [
@@ -138,7 +138,7 @@ export function searchItems(d: DB, f: Filters, viewer?: string | null): Item[] {
   const min = Number(normalizeDigits(f.min)) || 0;
   const max = Number(normalizeDigits(f.max)) || Infinity;
   const list = d.items.filter((it) =>
-    (it.status === 'active' || it.status === 'hold') && !it.hidden && !blockedWith(d, viewer, it.sellerId)
+    (it.status === 'active' || it.status === 'hold') && !it.hidden && !blockedWith(d, viewer, it.sellerId) && (it.sellerId === viewer || !sellerSuspended(d, it.sellerId))
     && (!f.cat || it.category === f.cat) && it.price >= min && it.price <= max && (!f.cond || it.condition === f.cond)
     && (!f.area || it.area === f.area) && (!f.days || now - it.createdAt <= f.days * DAY) && (!f.leaving || it.leavingSoon)
     && (!f.photos || it.photos.some((p) => !p.startsWith('art:') || true)) && (!f.q.trim() || matchesText(d, it, f.q)));
@@ -155,7 +155,7 @@ export function firstName(name?: string): string {
 
 export function similar(d: DB, it: Item, n = 6, viewer?: string | null): Item[] {
   return d.items
-    .filter((x) => x.id !== it.id && x.status === 'active' && !x.hidden && x.sellerId !== it.sellerId && !blockedWith(d, viewer, x.sellerId))
+    .filter((x) => x.id !== it.id && x.status === 'active' && !x.hidden && x.sellerId !== it.sellerId && !blockedWith(d, viewer, x.sellerId) && !sellerSuspended(d, x.sellerId))
     .map((x) => ({ x, s: (x.category === it.category ? 0 : 1000) + Math.abs(x.price - it.price) / Math.max(1, it.price) }))
     .sort((a, b) => a.s - b.s)
     .slice(0, n)
@@ -193,6 +193,8 @@ export const marketRepo = {
     if (!(amount > 0)) return;
     const c0 = state.db.chats.find((x) => x.id === chatId);
     if (!c0 || blockedWith(state.db, c0.buyerId, c0.sellerId)) return;
+    const it0 = state.db.items.find((x) => x.id === c0.itemId);
+    if (!it0 || it0.hidden || sellerSuspended(state.db, it0.sellerId)) return;
     update((d) => {
       const c = d.chats.find((x) => x.id === chatId);
       if (!c) return;

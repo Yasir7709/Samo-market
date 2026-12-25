@@ -12,7 +12,8 @@ do $test$
 declare
   ua uuid := gen_random_uuid(); ub uuid := gen_random_uuid(); uc uuid := gen_random_uuid();
   ud uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); ue uuid := gen_random_uuid(); uf uuid := gen_random_uuid();
-  pe uuid := gen_random_uuid(); pf uuid := gen_random_uuid(); chat_ef uuid; tk uuid := gen_random_uuid(); num bigint; num2 bigint;
+  pe uuid := gen_random_uuid(); pf uuid := gen_random_uuid(); pf2 uuid := gen_random_uuid(); pg uuid := gen_random_uuid(); pg2 uuid := gen_random_uuid();
+  pz uuid := gen_random_uuid(); pb uuid := gen_random_uuid(); ug uuid := gen_random_uuid(); chat_db uuid; sale3 uuid := gen_random_uuid(); sale4 uuid := gen_random_uuid(); chat_ef uuid; tk uuid := gen_random_uuid(); num bigint; num2 bigint;
   pa uuid := gen_random_uuid(); pa2 uuid := gen_random_uuid(); pa3 uuid := gen_random_uuid(); pd uuid := gen_random_uuid();
   chat_ab uuid; chat_ab2 uuid; chat_ad uuid; chat_cb uuid; sale1 uuid := gen_random_uuid(); sale2 uuid := gen_random_uuid();
   n int; t text; ok int := 0; bad text[] := '{}'; r text; j jsonb;
@@ -593,8 +594,225 @@ begin
   reset role;
 
 
-  -- ---------- Delete account (User D) ----------
+  -- ======================= Fixes from testing (points 1–13) =======================
+  -- 12. Visitors may use the schema only for the sign-up phone check (no table access: see the visitor checks above).
+  if has_schema_privilege('anon', 'public', 'USAGE') then ok := ok + 1; else bad := bad || 'P12 anon has no schema usage'::text; end if;
+
+  -- 1. After a block NEITHER person can send messages, photos or offers (tested as the person who blocked, on the server).
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.block_user(ue);
+  begin insert into public.messages (id, chat_id, body) values (gen_random_uuid(), chat_ef, 'from the blocker'); bad := bad || 'P1 the person who blocked sent a message'::text;
+  exception when others then ok := ok + 1; end;
+  begin insert into public.messages (id, chat_id, body, photos) values (gen_random_uuid(), chat_ef, '', array[uf::text || '/' || chat_ef::text || '/p.jpg']); bad := bad || 'P1 the person who blocked sent a photo'::text;
+  exception when others then ok := ok + 1; end;
+  if public.make_offer(chat_ef, gen_random_uuid(), gen_random_uuid(), 99) = 'blocked' then ok := ok + 1; else bad := bad || 'P1 the person who blocked sent an offer'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin insert into public.messages (id, chat_id, body) values (gen_random_uuid(), chat_ef, 'from the blocked'); bad := bad || 'P1 the blocked person sent a message'::text;
+  exception when others then ok := ok + 1; end;
+  -- The blocked person still sees who the chat was with (the app shows a neutral name, never "Deleted user").
+  select count(*) into n from public.chats where id = chat_ef and seller_id = uf and buyer_id = ue;
+  if n = 1 then ok := ok + 1; else bad := bad || 'P1 old chat looks like a deleted account to the blocked person'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.unblock_user(ue);
+  reset role;
+
+  -- 4. A post Admin hid: only the seller and Admin can read it (not people who saved it or chatted about it).
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  insert into public.post_photos (post_id, path) values (pf, uf::text || '/desk.jpg');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_hide_post(pf, true, 'misleading', 'Wrong photos', '');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where id = pf;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P4 saver/chatter read a post Admin hid'::text; end if;
+  select count(*) into n from public.post_photos where post_id = pf;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P4 saver/chatter saw photos of a hidden post'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where id = pf;
+  if n = 1 then ok := ok + 1; else bad := bad || 'P4 seller cannot read own hidden post'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_hide_post(pf, false);
+  reset role;
+
+  -- 5. Suspended sellers' posts: hidden from everyone except the owner and Admin; no holds or offers; back after unsuspending
+  --    (except posts Admin hid).
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.publish_post(pf2, 'Bookshelf', '', 90, 'good', null, 'furniture', 'rsi', false, '[]');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_hide_post(pf2, true, 'spam', 'Duplicate', '');
+  perform public.admin_suspend(uf, 'Testing suspension');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where seller_id = uf;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P5 suspended seller''s posts visible'::text; end if;
+  select count(*) into n from public.search_posts('[]'::jsonb) x where x.seller_id = uf;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P5 suspended seller''s posts in search'::text; end if;
+  if public.place_hold(pf) <> 'ok' then ok := ok + 1; else bad := bad || 'P5 held a suspended seller''s item'::text; end if;
+  if public.make_offer(chat_ef, gen_random_uuid(), gen_random_uuid(), 50) = 'not_available' then ok := ok + 1; else bad := bad || 'P5 offer on a suspended seller''s item'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where seller_id = uf;
+  if n >= 2 then ok := ok + 1; else bad := bad || 'P5 suspended owner cannot see own posts'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_suspend(uf, null);
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where id = pf;
+  if n = 1 then ok := ok + 1; else bad := bad || 'P5 post not back after unsuspending'::text; end if;
+  select count(*) into n from public.posts where id = pf2;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P5 a post Admin hid came back after unsuspending'::text; end if;
+  reset role;
+
+  -- 3. A post Admin hid cannot be sold and posted again as a visible copy: the copy stays hidden and waits for review.
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.publish_post(pg, 'Garden chair', '', 70, 'good', null, 'furniture', 'rsi', false, '[]');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_hide_post(pg, true, 'not_allowed', 'Not allowed', '');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  r := public.mark_sold(pg, sale3, null, 60);
+  perform public.repost(pg, pg2);
+  select count(*) into n from public.posts p join public.post_moderation m on m.post_id = p.id where p.id = pg2 and p.hidden and p.hidden_by = 'admin' and m.review_requested_at is not null;
+  if n = 1 then ok := ok + 1; else bad := bad || 'P3 the copy of a hidden post is visible'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where id = pg2;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P3 others see the copy of a hidden post'::text; end if;
+  reset role;
+
+  -- 9. Price 0: a sold price of 0 is allowed, counts as an item sold and adds SAR 0.
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.publish_post(pz, 'Free boxes', '', 0, 'good', null, 'other', 'rsi', false, '[]');
+  select sold_count into n from public.profiles where id = ua;
+  r := public.mark_sold(pz, sale4, null, 0);
+  if r = 'ok' and (select sold_count from public.profiles where id = ua) = n + 1 and exists (select 1 from public.sale_prices where sale_id = sale4 and price = 0) then ok := ok + 1; else bad := bad || ('P9 sold price 0 refused: ' || r); end if;
+  -- 8. No phone numbers, emails or links in the first name or in ratings.
+  begin update public.profiles set first_name = 'Call 0599999072' where id = ua; bad := bad || 'P8 phone number in first name accepted'::text;
+  exception when others then ok := ok + 1; end;
+  if public.rate_sale(sale1, 5, 'mail me at amal@example.com') = 'contact_info' then ok := ok + 1; else bad := bad || 'P8 email in a rating accepted'::text; end if;
+  -- 7. chat_reported() says nothing to a normal user.
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  if not public.chat_reported(chat_ab2) then ok := ok + 1; else bad := bad || 'P7 a user learned that a chat was reported'::text; end if;
+  -- 6. The reporter sees only Open / Reviewed: no closing note and not which Admin closed it.
+  select count(*) into n from public.report_reviews;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P6 reporter read Admin''s closing note'::text; end if;
+  -- 13. No empty messages.
+  begin insert into public.messages (id, chat_id, body) values (gen_random_uuid(), chat_ab2, '   '); bad := bad || 'P13 empty message accepted'::text;
+  exception when others then ok := ok + 1; end;
+  reset role;
+  select count(*) into n from information_schema.columns where table_schema = 'public' and table_name = 'reports' and column_name in ('closed_note', 'closed_by', 'closed_at');
+  if n = 0 then ok := ok + 1; else bad := bad || 'P6 closing note still on the report row'::text; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  if public.chat_reported(chat_ab2) then ok := ok + 1; else bad := bad || 'P7 Admin cannot see the chat was reported'::text; end if;
+  select count(*) into n from public.report_reviews where note = 'Talked to both' and admin_id = adm;
+  if n = 1 then ok := ok + 1; else bad := bad || 'P6 Admin cannot read the closing note'::text; end if;
+  reset role;
+  -- 13. Prices in alerts look like "SAR 400", never "SAR 400.00".
+  select count(*) into n from public.notifications where text_en like 'Offer: SAR 400 for%';
+  if n >= 1 and not exists (select 1 from public.notifications where text_en ~ '[0-9][.]00') then ok := ok + 1; else bad := bad || 'P13 alert prices look like 400.00'::text; end if;
+  -- 8. Sign-up with contact details in the first name is refused.
+  begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'test-x7@example.invalid', '{"first_name":"0599999070","phone":"0599999071"}'); bad := bad || 'P8 sign-up with a phone in the first name'::text;
+  exception when others then ok := ok + 1; end;
+
+  -- 10. Phone required: no posting, messages, offers or holds without a phone number.
+  update public.settings set value = 'false' where key = 'phone_required';
+  insert into auth.users (id, email, raw_user_meta_data) values (ug, 'test-g@example.invalid', '{"first_name":"Ghada"}');
+  update public.settings set value = 'true' where key = 'phone_required';
+  perform set_config('request.jwt.claims', json_build_object('sub', ug, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin perform public.publish_post(gen_random_uuid(), 'No phone post', '', 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'P10 posted without a phone'::text;
+  exception when others then ok := ok + 1; end;
+  if public.place_hold(pe) <> 'ok' then ok := ok + 1; else bad := bad || 'P10 held without a phone'::text; end if;
+  begin perform public.open_chat(pe, gen_random_uuid()); bad := bad || 'P10 started a chat without a phone'::text;
+  exception when others then ok := ok + 1; end;
+  r := public.set_my_phone('0599999080');
+  if r = 'ok' and public.can_act() then ok := ok + 1; else bad := bad || ('P10 could not add a phone and continue: ' || r); end if;
+  reset role;
+
+  -- 2. Suspended accounts: deleting still works, but the same phone or email cannot sign up again (only one-way codes are kept).
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_suspend(ub, 'Short test');
+  reset role;
+  select count(*) into n from public.blocked_identities where user_id = ub;
+  if n = 2 then ok := ok + 1; else bad := bad || ('P2 codes not kept on suspension: ' || n); end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_suspend(ub, null);
+  reset role;
+  select count(*) into n from public.blocked_identities where user_id = ub;
+  if n = 0 then ok := ok + 1; else bad := bad || 'P2 unsuspending did not remove the codes'::text; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.admin_suspend(uc, 'Fraud');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', uc, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin perform public.delete_my_account(); ok := ok + 1;
+  exception when others then bad := bad || 'P2 suspended account could not be deleted'::text; end;
+  reset role;
+  select count(*) into n from public.blocked_identities where code ~ '599999003|test-c' or code !~ '^[0-9a-f]{64}$';
+  if n = 0 then ok := ok + 1; else bad := bad || 'P2 the phone or email itself is stored'::text; end if;
+  begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'test-c2@example.invalid', '{"first_name":"Cyra","phone":"0599999003"}'); bad := bad || 'P2 suspended phone signed up again'::text;
+  exception when others then ok := ok + 1; end;
+  begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'TEST-C@example.invalid', '{"first_name":"Cyra","phone":"0599999061"}'); bad := bad || 'P2 suspended email signed up again'::text;
+  exception when others then ok := ok + 1; end;
+  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+  set local role anon;
+  if public.check_signup_phone('٠٥٩٩٩٩٩٠٠٣') = 'used' then ok := ok + 1; else bad := bad || 'P2 sign-up check allows the suspended phone'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin select count(*) into n from public.blocked_identities; bad := bad || 'P2 a user read the codes'::text;
+  exception when others then ok := ok + 1; end;
+  begin select count(*) into n from public.app_secrets; bad := bad || 'P2 a user read the secret'::text;
+  exception when others then ok := ok + 1; end;
+  reset role;
+
+  -- 11 (setup). User D opens a chat, makes an offer and holds B's item, then deletes the account.
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.publish_post(pb, 'Blue kettle', '', 20, 'good', null, 'home', 'rsi', false, '[]');
+  reset role;
   update public.private_profiles set suspended_at = null where user_id = ud;
+  perform set_config('request.jwt.claims', json_build_object('sub', ud, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  chat_db := public.open_chat(pb, gen_random_uuid());
+  r := public.make_offer(chat_db, '00000000-0000-4000-8000-0000000000d1', gen_random_uuid(), 15);
+  r := public.place_hold(pb);
+  reset role;
+
+  -- ---------- Delete account (User D) ----------
   perform set_config('request.jwt.claims', json_build_object('sub', ud, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.delete_my_account();
@@ -609,6 +827,18 @@ begin
   if n = 0 then ok := ok + 1; else bad := bad || 'phone number not deleted with the account'::text; end if;
   select count(*) into n from public.chats where id = chat_ad and buyer_id is null;
   if n = 1 then ok := ok + 1; else bad := bad || 'old chat lost instead of showing Deleted user'::text; end if;
+
+  -- 11. With one side deleted (empty), a stranger still cannot cancel the hold, answer the offer or offer in that chat.
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  if public.cancel_hold(pb) = 'not_allowed' then ok := ok + 1; else bad := bad || 'P11 a stranger cancelled a hold of a deleted buyer'::text; end if;
+  if public.answer_offer('00000000-0000-4000-8000-0000000000d1', 'accepted', gen_random_uuid(), gen_random_uuid()) = 'not_allowed' then ok := ok + 1; else bad := bad || 'P11 a stranger answered an offer in someone else''s chat'::text; end if;
+  if public.make_offer(chat_db, gen_random_uuid(), gen_random_uuid(), 10) = 'not_allowed' then ok := ok + 1; else bad := bad || 'P11 a stranger made an offer in someone else''s chat'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  if public.cancel_hold(pb) = 'ok' then ok := ok + 1; else bad := bad || 'P11 the seller could not end the deleted buyer''s hold'::text; end if;
+  reset role;
 
   if array_length(bad, 1) is null then
     raise exception 'ALL % SECURITY CHECKS PASSED. Nothing was saved (this red box is how the test undoes itself).', ok;

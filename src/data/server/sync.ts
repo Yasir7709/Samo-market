@@ -138,7 +138,7 @@ function toSale(s: any, price?: any): Sale {
 }
 const toReview = (r: any): Review => ({ id: r.id, target: 'user', targetId: r.to_id, byUserId: r.from_id ?? 'deleted', ref: r.sale_id, stars: r.stars, text: textOf(r.body || ' '), at: ms(r.created_at) });
 const toNotice = (n: any): Notice => ({ id: n.id, userId: n.user_id, text: { en: n.text_en, ar: n.text_ar }, at: ms(n.created_at), link: n.link ?? undefined });
-const toReport = (r: any): Report => ({ id: r.id, kind: r.kind, targetId: r.target_id, by: r.reporter_id ?? 'deleted', reason: r.reason, note: r.note ?? undefined, at: ms(r.created_at), status: r.status, chatId: r.chat_id ?? undefined, closedNote: r.closed_note ?? undefined });
+const toReport = (r: any): Report => ({ id: r.id, kind: r.kind, targetId: r.target_id, by: r.reporter_id ?? 'deleted', reason: r.reason, note: r.note ?? undefined, at: ms(r.created_at), status: r.status, chatId: r.chat_id ?? undefined });
 const toModeration = (m: any) => ({ reason: m.reason as HideReason, message: m.message ?? '', at: ms(m.hidden_at), reviewRequestedAt: ms(m.review_requested_at) || undefined });
 const ticketPhoto = (p: string) => 'ticket:' + p;
 export const toTicketMsg = (m: any): TicketMsg => ({ id: m.id, from: m.author_id ?? 'deleted', fromAdmin: !!m.from_admin, body: m.body ?? '', photos: (m.photos ?? []).map(ticketPhoto), at: ms(m.created_at) });
@@ -346,7 +346,7 @@ export function loadAll(): Promise<void> {
 /** Admin lists: all people (with private details), all reports, recent posts and Admin actions. */
 async function loadAdmin(d: DB) {
   const c = sb();
-  const [profiles, privs, reports, actions, posts, notes, counts] = await Promise.all([
+  const [profiles, privs, reports, actions, posts, notes, counts, reviews] = await Promise.all([
     rows(c.from('profiles').select('*').order('created_at', { ascending: false }).limit(1000)),
     rows(c.from('private_profiles').select('*').limit(1000)),
     rows(c.from('reports').select('*').order('created_at', { ascending: false }).limit(300)),
@@ -354,12 +354,14 @@ async function loadAdmin(d: DB) {
     rows(c.from('posts').select('*').order('created_at', { ascending: false }).limit(500)),
     rows(c.from('post_admin_notes').select('*').order('created_at', { ascending: false }).limit(500)),
     Promise.resolve(c.rpc('admin_block_counts')).then((r) => (r.data ?? []) as any[]),
+    rows(c.from('report_reviews').select('*').limit(1000)),
   ]);
+  const reviewOf = new Map(reviews.map((x) => [x.report_id, x]));
   d.postNotes = notes.map((n) => ({ id: n.id, postId: n.post_id, adminId: n.admin_id ?? '', note: n.note, at: ms(n.created_at) }));
   d.blockCounts = Object.fromEntries(counts.map((x) => [x.user_id, Number(x.blocked_by)]));
   const priv = new Map(privs.map((p) => [p.user_id, p]));
   putUsers(d, profiles.map((p) => toUser(p, priv.get(p.id), d.users.find((u) => u.id === p.id))));
-  d.reports = reports.map(toReport);
+  d.reports = reports.map((r) => ({ ...toReport(r), closedNote: reviewOf.get(r.id)?.note ?? undefined }));
   d.adminLog = actions.map((a) => ({ id: a.id, at: ms(a.created_at), adminId: a.admin_id ?? '', action: a.action, detail: a.detail ?? '' }));
   await withPostRows(posts, d);
 }
