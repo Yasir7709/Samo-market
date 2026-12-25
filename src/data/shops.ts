@@ -1,4 +1,5 @@
 /** Data actions for stores: orders, bookings, refunds, reviews, staff, blocks, store setup, and admin. */
+import { blockedWith } from './privacy';
 import { clock, clockNow } from '../core/clock';
 import { capturePayment, captureTime, HOLD_MAX_DAYS, holdPayment, isHeld, LOCK_MINUTES, payAgain, releasePayment, returnMoney, reversePayment } from './payments';
 import { dayKey } from '../i18n';
@@ -377,6 +378,7 @@ export const shopRepo = {
     });
   },
   addReview(target: 'store' | 'user', targetId: string, byUserId: string, ref: string, stars: number, text: string) {
+    if (target === 'user' && blockedWith(state.db, byUserId, targetId)) return;
     update((d) => {
       d.reviews.unshift({ id: uid('rv'), target, targetId, byUserId, ref, stars, text: textOf(text || ' '), at: clockNow() });
       const o = d.orders.find((x) => x.id === ref);

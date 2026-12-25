@@ -12,7 +12,8 @@ import type { AreaId, Lang } from '../data/types';
 import { AREAS } from '../i18n';
 import { C, PAD } from '../theme';
 import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Screen, SwitchRow, T } from '../ui/kit';
-import { LangRow } from './auth';
+import { AgreeBox, LangRow } from './auth';
+import { HelpEmail } from './mcontact';
 import type { ScreenProps } from './registry';
 
 const STRIP = ['art:sofa', 'art:bike', 'art:lamp'];
@@ -98,6 +99,8 @@ export function ServerWelcome(_: ScreenProps) {
         </View>
         <Btn v="outline" style={{ marginTop: 10 }} title={L.t('sNoAccount')} onPress={() => app.push('signupEmail')} />
         <Social />
+        <T size={15} w="b" style={{ marginTop: 22, marginBottom: 8 }}>{L.t('cContactUs')}</T>
+        <HelpEmail />
       </View>
     </Screen>
   );
@@ -147,8 +150,7 @@ export function ServerSignup(_: ScreenProps) {
         ))}
       </View>
       <View style={{ marginTop: 18 }}>
-        <SwitchRow title={L.t('acceptTerms')} on={agree} onChange={setAgree} />
-        <LinkBtn title={L.t('readTerms')} color={C.primary} onPress={() => app.push('terms')} />
+        <AgreeBox on={agree} onChange={setAgree} />
       </View>
       <ErrorBox text={errText(err)} />
       <LinkBtn title={L.t('sHaveAccount')} color={C.primary} onPress={app.pop} />

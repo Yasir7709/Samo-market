@@ -5,7 +5,8 @@ import { sharePost } from './mpost';
 import { Grid } from './mhome';
 import { trActions } from '../core/translate';
 import { isServer } from '../data/mode';
-import { whatsappNumber } from '../data/server/actions';
+import { blockedWith } from '../data/privacy';
+import { useBlockFlow } from './mprivacy';
 import { ensurePost, ensureUser } from '../data/server/sync';
 import { ActivityIndicator } from 'react-native';
 import { Linking, NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from 'react-native';
@@ -65,11 +66,14 @@ export function ItemPage({ params }: ScreenProps) {
   }, [params.itemId]);
   const [w, setW] = useState(app.width);
   const [reportOpen, setReportOpen] = useState(false);
+  const blockFlow = useBlockFlow();
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
   if (!it) return <Screen header={<Header />}>{looked ? <T>{L.t('itemRemoved')}</T> : <View style={{ alignItems: 'center', paddingVertical: 40 }}><ActivityIndicator color={C.primary} /></View>}</Screen>;
   const me = app.session.userId!;
   const mine = it.sellerId === me;
+  // Blocked (either way): the post is not shown, even from an old link, a chat or saved items.
+  if (!mine && app.session.role !== 'admin' && blockedWith(db, me, it.sellerId)) return <Screen header={<Header />}><T>{L.t('bNotAvailable')}</T></Screen>;
   const seller = repo.user(it.sellerId);
   const saved = it.savedBy.includes(me);
   const heldForMe = it.status === 'hold' && it.hold?.buyerId === me;
@@ -132,8 +136,7 @@ export function ItemPage({ params }: ScreenProps) {
         </View>
         {it.issue ? <T size={14} color={C.brown} style={{ marginTop: 6 }}>{`${L.t('mWhatWrong')} ${it.issue}`}</T> : null}
         <View style={{ flexDirection: L.row, gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-          <Btn small v="outline" icon="send" title={L.t('mShareWhatsApp')} onPress={() => sharePost(it, L)} />
-          {!mine && it.whatsapp && (isServer() || seller?.phone) && (it.status === 'active' || heldForMe) ? <Btn small v="soft" title={L.t('mWhatsApp')} onPress={async () => { const n = isServer() ? await whatsappNumber(it.id) : (seller?.phone ?? '').replace(/\D/g, ''); if (!n) return app.toast(L.t('sWaNotAvailable')); Linking.openURL(`https://wa.me/${n}?text=${encodeURIComponent((it.title[L.lang] ?? it.title.en ?? it.title.ar ?? '') + ' · ' + L.m(it.price))}`).catch(() => {}); }} /> : null}
+          {!it.hidden && (it.status === 'active' || it.status === 'hold') ? <Btn small v="outline" icon="send" title={L.t('shShare')} onPress={() => sharePost(it, L)} /> : null}
         </View>
         {mine ? <Notice style={{ marginTop: 16 }} text={L.t('ownItem')} /> : null}
         {it.leavingSoon && it.status === 'active' ? (
@@ -164,10 +167,10 @@ export function ItemPage({ params }: ScreenProps) {
           {!mine ? <LinkBtn title={L.t('report')} onPress={() => setReportOpen(true)} /> : <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />}
         </Pressable>
         <Notice style={{ marginTop: 14 }} text={L.t('mSafety')} />
-        {similar(db, it).length ? (
+        {similar(db, it, 6, me).length ? (
           <>
             <T size={18} w="b" style={{ marginTop: 20, marginBottom: 10 }}>{L.t('mAlsoLike')}</T>
-            <Grid items={similar(db, it, 4)} />
+            <Grid items={similar(db, it, 4, me)} />
           </>
         ) : null}
         <Gap h={10} />
@@ -180,11 +183,11 @@ export function ItemPage({ params }: ScreenProps) {
           {L.t('reportSub')}
         </T>
         <View style={{ gap: 10, marginTop: 16 }}>
-          <Choice title={L.t('mNotAllowedReason')} sub={NOT_ALLOWED.map((x) => L.tr(x)).join(', ')} onPress={() => { repo.report('item', it.id, me, 'rBanned'); setReportOpen(false); app.toast(L.t('reportSent')); }} />
+          <Choice title={L.t('tIllegal')} sub={NOT_ALLOWED.map((x) => L.tr(x)).join(', ')} onPress={() => { repo.report('item', it.id, me, 'rBanned'); setReportOpen(false); app.toast(L.t('reportSent')); }} />
           {(['rScam', 'rWrong', 'rOther'] as const).map((rr) => (
             <Choice key={rr} title={L.t(rr)} onPress={() => { repo.report('item', it.id, me, rr); setReportOpen(false); app.toast(L.t('reportSent')); }} />
           ))}
-          <Btn v="outline" title={`${L.t('blockUser')} ${seller?.name ?? ''}`} onPress={async () => { setReportOpen(false); if (!(await app.confirm({ title: L.t('mBlockQ', { n: seller?.name ?? '' }), text: L.t('mBlockText'), yes: L.t('mYesBlock'), danger: true }))) return; repo.toggleBlock(me, it.sellerId); app.toast(L.t('blockedNote')); app.pop(); }} />
+          <Btn v="outline" icon="shield" title={L.t('bBlockUser')} onPress={async () => { setReportOpen(false); if (await blockFlow(it.sellerId, firstName(seller?.name))) app.pop(); }} />
           <Btn v="ghost" title={L.t('cancel')} onPress={() => setReportOpen(false)} />
         </View>
       </Sheet>

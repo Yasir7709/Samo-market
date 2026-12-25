@@ -13,7 +13,8 @@ export const STORES_ENABLED = false;
 export const SHOW_STORES_SOON = true;
 
 /** Link used when sharing a post to WhatsApp. Empty for now; set to the real web address later, e.g. "https://village.example/p/". */
-export const WEB_LINK_BASE = '';
+/** Moved: the share link address is SHARE_BASE_URL in src/config/server.ts. */
+export { SHARE_BASE_URL as WEB_LINK_BASE } from './server';
 
 /** Stores are open: the config switch, or the demo-only switch in Admin (to test both). */
 export const storesOn = (settings?: { demoStoresOpen?: boolean }) => STORES_ENABLED || !!settings?.demoStoresOpen;

@@ -11,8 +11,10 @@ import { repo } from '../api';
 import type { Item, Message } from '../types';
 import type { ItemForm } from '../people';
 import { sb, errorKind } from './client';
-import { deleteMyFiles, isRemote, Progress, uploadChatPhotos, uploadPostPhotos } from './photos';
-import { apply, ensurePost, fetchPosts, loadAll, net, refreshChat, reportError, signedOut, sideData } from './sync';
+import { deleteMyFiles, isRemote, Progress, uploadChatPhotos, uploadPostPhotos, uploadTicketPhotos } from './photos';
+import { ticketApi, TicketResult } from '../tickets';
+import type { HideReason, TicketMsg } from '../types';
+import { apply, ensurePost, fetchPosts, loadAll, loadTickets, net, refreshChat, reportError, signedOut, sideData } from './sync';
 
 const me = () => net().me!;
 type Res = { data: any; error: any };
@@ -46,7 +48,7 @@ export async function publishPost(sellerId: string, f: ItemForm, onProgress?: Pr
     const photos = await uploadPostPhotos(sellerId, f.photos, onProgress);
     const { error } = await sb().rpc('publish_post', {
       p_id: id, p_title: f.title.trim(), p_description: f.description ?? '', p_price: f.price, p_condition: f.condition, p_issue: f.issue ?? null,
-      p_category: f.category || 'other', p_area: f.area, p_leaving_soon: f.leavingSoon, p_whatsapp: !!f.whatsapp, p_photos: photos,
+      p_category: f.category || 'other', p_area: f.area, p_leaving_soon: f.leavingSoon, p_photos: photos,
     });
     if (error) throw error;
     await fetchPosts([id]);
@@ -63,7 +65,7 @@ export async function savePostEdit(id: string, f: ItemForm, onProgress?: Progres
     if (changedPhotos) photos = await uploadPostPhotos(me(), f.photos, onProgress);
     const { error } = await sb().from('posts').update({
       title: f.title.trim(), description: f.description ?? '', price: f.price, condition: f.condition, issue: f.issue?.trim() || null,
-      category: f.category || 'other', area: f.area, leaving_soon: f.leavingSoon, whatsapp: !!f.whatsapp,
+      category: f.category || 'other', area: f.area, leaving_soon: f.leavingSoon,
     }).eq('id', id);
     if (error) throw error;
     if (photos) {
@@ -145,19 +147,31 @@ export function installServerActions() {
   };
 
   // ----- profile
-  R.updateProfile = (id: string, p: { name?: string; phone?: string; email?: string; area?: any; lang?: 'ar' | 'en' }) => {
+  R.updateProfile = (id: string, p: { name?: string; area?: any; lang?: 'ar' | 'en' }) => {
     local.updateProfile(id, p);
     const pub: Record<string, any> = {};
     if (p.name !== undefined) pub.first_name = p.name.trim().slice(0, 40);
     if (p.area !== undefined) pub.area = p.area;
     if (p.lang !== undefined) pub.lang = p.lang;
     if (Object.keys(pub).length) send(sb().from('profiles').update(pub).eq('id', id), loadAll);
-    if (p.phone !== undefined) send(sb().from('private_profiles').update({ phone: p.phone.trim() || null }).eq('user_id', id), loadAll);
   };
+  // Blocking: the server also ends holds and cancels open offers between them, and hides each from the other.
   R.toggleBlock = (userId: string, otherId: string) => {
     const was = !!state.db.users.find((u) => u.id === userId)?.blocked.includes(otherId);
     local.toggleBlock(userId, otherId);
-    send(was ? sb().from('blocks').delete().eq('blocker_id', userId).eq('blocked_id', otherId) : sb().from('blocks').insert({ blocked_id: otherId }), loadAll);
+    send(sb().rpc(was ? 'unblock_user' : 'block_user', { p_other: otherId }), loadAll, 'ok').then(() => loadAll());
+  };
+  R.blockUser = (me: string, other: string) => {
+    if (state.db.users.find((u) => u.id === me)?.blocked.includes(other)) return;
+    R.toggleBlock(me, other);
+  };
+  R.unblockUser = (me: string, other: string) => {
+    if (!state.db.users.find((u) => u.id === me)?.blocked.includes(other)) return;
+    R.toggleBlock(me, other);
+  };
+  R.acceptTerms = (id: string, version: string) => {
+    local.acceptTerms(id, version);
+    send(sb().rpc('accept_terms', { p_version: version }), loadAll, 'ok');
   };
 
   // ----- posts
@@ -323,15 +337,23 @@ export function installServerActions() {
     localM.joinStoreWaitlist(userId);
     send(sb().from('store_interest').insert({ kind: 'waitlist' }));
   };
-  M.addStoreInterest = (userId: string, x: { name: string; type: string; area: string; phone: string }) => {
+  M.addStoreInterest = (userId: string, x: { name: string; type: string; area: string }) => {
     localM.addStoreInterest(userId, x);
-    send(sb().from('store_interest').insert({ kind: 'owner', store_name: x.name, store_type: x.type, area: x.area, phone: x.phone.replace(/[^\d+ ]/g, '') || null }), loadAll);
+    send(sb().from('store_interest').insert({ kind: 'owner', store_name: x.name, store_type: x.type, area: x.area }), loadAll);
   };
 
   // ----- Admin (the server checks the Admin role every time)
-  M.adminHidePost = (adminId: string, itemId: string, hide: boolean) => {
-    localM.adminHidePost(adminId, itemId, hide);
-    send(sb().rpc('admin_hide_post', { p_post: itemId, p_hide: hide }), reloadPost(itemId), 'ok');
+  M.adminHidePost = (adminId: string, itemId: string, hide: boolean, reason: HideReason = 'other', message = '', note = '') => {
+    localM.adminHidePost(adminId, itemId, hide, reason, message, note);
+    send(sb().rpc('admin_hide_post', { p_post: itemId, p_hide: hide, p_reason: reason, p_message: message, p_note: note }), reloadPost(itemId), 'ok').then(() => loadAll());
+  };
+  M.requestReview = (itemId: string) => {
+    localM.requestReview(itemId);
+    send(sb().rpc('request_review', { p_post: itemId }), reloadPost(itemId), 'ok');
+  };
+  M.adminKeepHidden = (adminId: string, itemId: string, message: string) => {
+    localM.adminKeepHidden(adminId, itemId, message);
+    send(sb().rpc('admin_keep_hidden', { p_post: itemId, p_message: message }), loadAll, 'ok');
   };
   M.adminWarn = (adminId: string, userId: string, note: string) => {
     localM.adminWarn(adminId, userId, note);
@@ -355,6 +377,55 @@ export function installServerActions() {
   R.endHoldNow = () => {};
 }
 
+// ---------------------------------------------------------------- tickets
+function tkMsgLocal(ticketId: string, m: TicketMsg) {
+  apply((d) => { d.tickets = (d.tickets ?? []).map((t) => (t.id !== ticketId ? t : { ...t, messages: [...t.messages.filter((x) => x.id !== m.id), m] })); });
+}
+export function installServerTickets() {
+  ticketApi.refresh = () => loadTickets();
+  ticketApi.open = async (userId, id, subject, body, photos, info): Promise<TicketResult> => {
+    try {
+      const paths = await uploadTicketPhotos(userId, id, 'm0', photos);
+      const { data, error } = await sb().rpc('open_ticket', { p_id: id, p_subject: subject, p_body: body, p_photos: paths, p_app_version: info.appVersion, p_device: info.device, p_os: info.os, p_lang: info.lang });
+      if (error) throw error;
+      await loadTickets();
+      return { ok: true, number: Number(data) };
+    } catch (e) {
+      const k = errorKind(e);
+      return { ok: false, kind: k === 'too_many' ? 'too_many' : k === 'offline' ? 'offline' : String((e as any)?.message ?? '').includes('too_many_photos') ? 'too_many_photos' : 'other' };
+    }
+  };
+  ticketApi.reply = async (ticketId, userId, msgId, body, photos) => {
+    tkMsgLocal(ticketId, { id: msgId, from: userId, fromAdmin: false, body, photos, at: Date.now(), state: 'sending' });
+    try {
+      const paths = await uploadTicketPhotos(userId, ticketId, msgId, photos);
+      const { data, error } = await sb().rpc('reply_ticket', { p_ticket: ticketId, p_msg: msgId, p_body: body, p_photos: paths });
+      if (error) throw error;
+      if (data !== 'ok') throw new Error(String(data));
+      await loadTickets();
+      return true;
+    } catch (e) {
+      tkMsgLocal(ticketId, { id: msgId, from: userId, fromAdmin: false, body, photos, at: Date.now(), state: 'failed' });
+      reportError(e);
+      return false;
+    }
+  };
+  ticketApi.adminReply = async (adminId, ticketId, msgId, body, photos) => {
+    try {
+      const paths = await uploadTicketPhotos(adminId, ticketId, msgId, photos);
+      const { data, error } = await sb().rpc('admin_reply_ticket', { p_ticket: ticketId, p_msg: msgId, p_body: body, p_photos: paths });
+      if (error) throw error;
+      await loadTickets();
+      return data === 'ok';
+    } catch (e) {
+      reportError(e);
+      return false;
+    }
+  };
+  ticketApi.adminNote = async (_adminId, ticketId, body) => send(sb().rpc('admin_ticket_note', { p_ticket: ticketId, p_body: body }), () => loadTickets(), 'ok').then(async (ok) => { await loadTickets(); return ok; });
+  ticketApi.adminClose = async (_adminId, ticketId) => send(sb().rpc('admin_close_ticket', { p_ticket: ticketId }), () => loadTickets(), 'ok').then(async (ok) => { await loadTickets(); return ok; });
+}
+
 // ---------------------------------------------------------------- account
 export async function deleteAccount(): Promise<{ ok: boolean; kind?: string }> {
   try {
@@ -369,13 +440,6 @@ export async function deleteAccount(): Promise<{ ok: boolean; kind?: string }> {
   } catch (e) {
     return { ok: false, kind: errorKind(e) };
   }
-}
-
-/** WhatsApp number from the server (only if the seller allowed it and nobody is blocked). Never shown on screen. */
-export async function whatsappNumber(itemId: string): Promise<string | null> {
-  const { data, error } = await sb().rpc('get_whatsapp', { p_post: itemId });
-  if (error) { reportError(error); return null; }
-  return data || null;
 }
 
 export { ensurePost };

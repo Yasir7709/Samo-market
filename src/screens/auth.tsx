@@ -7,6 +7,8 @@ import { repo } from '../data/repo';
 import { DEMO_ACCOUNTS } from '../data/seed';
 import type { AreaId, Lang, Role } from '../data/types';
 import { AREAS, normalizeDigits } from '../i18n';
+import { TERMS_VERSION } from '../terms';
+import { HelpEmail } from './mcontact';
 import { REFUND_RULES, TERMS } from '../strings';
 import { C, PAD } from '../theme';
 import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Radio, Screen, SwitchRow, T } from '../ui/kit';
@@ -84,14 +86,14 @@ const STRIP = ['art:sofa', 'art:cake', 'art:bike'];
 export function Welcome(_: ScreenProps) {
   const app = useApp();
   const L = useL();
-  const [phone, setPhone] = useState('');
-  const digits = normalizeDigits(phone).replace(/\D/g, '');
+  const [email, setEmail] = useState('');
+  const okEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
   return (
     <Screen
       pad={false}
       footer={
         <View>
-          <Btn title={L.t('continue')} disabled={digits.length < 9} onPress={() => app.push('otp', { phone: `+966 ${digits.slice(-9)}` })} />
+          <Btn title={L.t('continue')} disabled={!okEmail} onPress={() => app.push('otp', { email: email.trim() })} />
           <LangRow />
         </View>
       }
@@ -106,12 +108,14 @@ export function Welcome(_: ScreenProps) {
           {L.t('welcomeSub')}
         </T>
         <Gap h={22} />
-        <Field label={L.t('phoneLabel')} value={phone} onChangeText={(s) => setPhone(normalizeDigits(s).replace(/[^\d ]/g, ''))} keyboardType="phone-pad" placeholder="5X XXX XXXX" prefix="+966" dir="ltr" maxLength={12} />
+        <Field label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
         <T size={13} color={C.sub} style={{ marginTop: 6 }}>
           {L.t('phoneHint')}
         </T>
         <Gap h={24} />
         <DemoAccounts />
+        <T size={15} w="b" style={{ marginTop: 20, marginBottom: 8 }}>{L.t('cContactUs')}</T>
+        <HelpEmail />
       </View>
     </Screen>
   );
@@ -124,18 +128,13 @@ export function Otp({ params }: ScreenProps) {
   const ref = useRef<TextInput>(null);
   const verify = () => {
     if (code !== '123456') return app.toast(L.t('codeWrong'));
-    if (params.purpose === 'changePhone') {
-      repo.updateProfile(app.session.userId!, { phone: params.phone });
-      app.toast(L.t('profileSaved'));
-      return app.pop();
-    }
-    const existing = repo.findUserByPhone(params.phone);
+    const existing = repo.findUserByEmail(params.email ?? '');
     if (existing) {
       const role: Role = existing.admin ? 'admin' : 'user';
       app.setSession({ userId: existing.id, role, area: existing.area, seen: repo.get().notices.map((n) => n.id) });
       return app.resetTo(firstTab(role));
     }
-    app.setSession({ pendingPhone: params.phone });
+    app.setSession({ pendingPhone: params.email });
     app.push('signup');
   };
   return (
@@ -144,7 +143,7 @@ export function Otp({ params }: ScreenProps) {
         {L.t('codeTitle')}
       </T>
       <T size={16} color={C.sub} style={{ marginTop: 6 }}>
-        {L.t('codeSub')} <T ltr size={16} w="s">{'‎' + params.phone + '‎'}</T>
+        {L.t('codeSub')} <T ltr size={16} w="s">{'‎' + (params.email ?? '') + '‎'}</T>
       </T>
       <Gap h={24} />
       <Pressable onPress={() => ref.current?.focus()} style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}>
@@ -171,7 +170,7 @@ export function Signup(_: ScreenProps) {
   const [area, setArea] = useState<AreaId>(app.session.area);
   const [agree, setAgree] = useState(false);
   const finish = () => {
-    const id = repo.createUser(app.session.pendingPhone ?? '+966 500000000', area, name.trim());
+    const id = repo.createUser(app.session.pendingPhone ?? 'new@example.com', area, name.trim(), TERMS_VERSION);
     app.setSession({ userId: id, role: 'user', area, pendingPhone: undefined, seen: repo.get().notices.map((n) => n.id) });
     app.resetTo('home');
   };
@@ -190,10 +189,29 @@ export function Signup(_: ScreenProps) {
         ))}
       </View>
       <View style={{ marginTop: 18 }}>
-        <SwitchRow title={L.t('acceptTerms')} on={agree} onChange={setAgree} />
-        <LinkBtn title={L.t('readTerms')} color={C.primary} onPress={() => app.push('terms')} />
+        <AgreeBox on={agree} onChange={setAgree} />
       </View>
     </Screen>
+  );
+}
+
+/** "I am 18 or older and I agree to the Terms and Privacy Policy", with a box to tick and links. */
+export function AgreeBox({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  const app = useApp();
+  const L = useL();
+  return (
+    <View style={{ flexDirection: L.row, alignItems: 'flex-start', gap: 12 }}>
+      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => onChange(!on)} hitSlop={8} style={{ width: 26, height: 26, borderRadius: 6, borderWidth: 2, borderColor: C.primary, backgroundColor: on ? C.primary : C.card, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
+        {on ? <T size={16} w="b" color={C.white} center lh={20}>✓</T> : null}
+      </Pressable>
+      <View style={{ flex: 1 }}>
+        <Pressable onPress={() => onChange(!on)}><T size={15} w="s" lh={22}>{L.t('tAgree18')}</T></Pressable>
+        <View style={{ flexDirection: L.row, gap: 16 }}>
+          <LinkBtn title={L.t('tTerms')} color={C.primary} onPress={() => app.push('terms')} />
+          <LinkBtn title={L.t('tPrivacy')} color={C.primary} onPress={() => app.push('privacy')} />
+        </View>
+      </View>
+    </View>
   );
 }
 

@@ -1,13 +1,13 @@
 /**
  * Fast posting: photos, title, price, category (suggested from the title), condition (with "What is wrong with it?"
- * for the last two), area, Post. Description, "Leaving soon" and "Allow WhatsApp contact" (off) are optional.
- * An unfinished post is kept as a draft. After posting: "Share to WhatsApp".
+ * for the last two), area, Post. Description and "Leaving soon" are optional. No phone numbers, emails or links
+ * (contact is through the app chat only). An unfinished post is kept as a draft. After posting: "Share to WhatsApp" (text only).
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Share, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
-import { picUri } from '../core/pics';
-import { WEB_LINK_BASE } from '../config/features';
+import { SHARE_BASE_URL } from '../config/server';
+import { hasContactInfo } from '../data/contact';
 import { catList, catOf, condOf, CONDITIONS2, marketRepo, suggestCategory } from '../data/market';
 import { repo, useDB } from '../data/repo';
 import { isServer } from '../data/mode';
@@ -21,18 +21,24 @@ import { titleOf } from './seller';
 import type { ScreenProps } from './registry';
 import { AreaSheet, PhotoSheet } from './shared';
 
-/** Share a post (photo, title, price, area and the app name) — WhatsApp is one tap in the share sheet. */
+/** The text shared for a post: title, price and area, then the link on its own line (only when SHARE_BASE_URL is set).
+ *  Never a name, phone number or email, and never the photo. */
+export function shareText(it: Item, lang: 'en' | 'ar', money: (n: number) => string) {
+  const title = (it.title[lang] ?? it.title.en ?? it.title.ar ?? '').trim();
+  const lines = [title, money(it.price), areaName(it.area, lang)];
+  const base = SHARE_BASE_URL.trim().replace(/\/+$/, '');
+  if (base && /^https:\/\/[^\s/]+\.[^\s]+$/.test(base)) lines.push(`${base}/p/${it.id}`);
+  return lines.filter(Boolean).join('\n');
+}
+/** Share to WhatsApp: text only (WhatsApp is one tap in the share sheet). */
 export async function sharePost(it: Item, L: ReturnType<typeof useL>) {
-  const title = it.title[L.lang] ?? it.title.en ?? it.title.ar ?? '';
-  const link = WEB_LINK_BASE ? `\n${WEB_LINK_BASE}${it.id}` : '';
-  const message = `${L.t('mShareText', { t: title, p: L.m(it.price), a: areaName(it.area, L.lang) })}${link}`;
-  const photo = it.photos.find((p) => !p.startsWith('art:'));
+  const message = shareText(it, L.lang, L.m);
   try {
     if (Platform.OS === 'web') {
       await Linking.openURL(`https://wa.me/?text=${encodeURIComponent(message)}`);
       return;
     }
-    await Share.share(Platform.OS === 'ios' && photo ? { message, url: picUri(photo) } : { message, title });
+    await Share.share({ message });
   } catch {
     Linking.openURL(`https://wa.me/?text=${encodeURIComponent(message)}`).catch(() => {});
   }
@@ -55,7 +61,6 @@ export function PostEdit2({ params }: ScreenProps) {
   const [desc, setDesc] = useState(editing ? titleOf(editing.description, editing.description.orig).trim() : draft?.description ?? '');
   const [area, setArea] = useState<AreaId>(editing?.area ?? draft?.area ?? app.session.area);
   const [leaving, setLeaving] = useState(editing?.leavingSoon ?? draft?.leavingSoon ?? false);
-  const [wa, setWa] = useState(editing?.whatsapp ?? draft?.whatsapp ?? false);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [areaOpen, setAreaOpen] = useState(false);
   const [tried, setTried] = useState(false);
@@ -69,7 +74,7 @@ export function PostEdit2({ params }: ScreenProps) {
     if (!catTouched && suggested) setCat(suggested);
   }, [suggested]);
   // Keep an unfinished post as a draft when leaving the page.
-  const snapshot = () => ({ title, price, category: cat || undefined, condition: cond || undefined, issue, description: desc, area, leavingSoon: leaving, photos, whatsapp: wa, at: 0 });
+  const snapshot = () => ({ title, price, category: cat || undefined, condition: cond || undefined, issue, description: desc, area, leavingSoon: leaving, photos, at: 0 });
   const live = useRef(snapshot);
   live.current = snapshot;
   useEffect(() => () => {
@@ -86,19 +91,17 @@ export function PostEdit2({ params }: ScreenProps) {
     cat: !cat ? L.t('mNeedCategory') : '',
     cond: !cond ? L.t('mCondition') : '',
     issue: needsIssue && !issue.trim() ? L.t('mNeedIssue') : '',
+    // For your privacy, contact is through the app chat only (checked on the server too).
+    contact: hasContactInfo(title) || hasContactInfo(desc) || (needsIssue && hasContactInfo(issue)) ? L.t('pNoContact') : '',
   };
   const ok = !Object.values(errs).some(Boolean);
   const submit = async () => {
     setTried(true);
     if (!ok) return app.toast(Object.values(errs).find(Boolean)!);
-    const f = { title: title.trim(), price: p, condition: cond as Condition, category: cat, description: desc.trim(), area, leavingSoon: leaving, photos, issue: needsIssue ? issue.trim() : undefined, whatsapp: wa };
+    const f = { title: title.trim(), price: p, condition: cond as Condition, category: cat, description: desc.trim(), area, leavingSoon: leaving, photos, issue: needsIssue ? issue.trim() : undefined };
     posted.current = true;
     let id: string | null = null;
     if (isServer()) {
-      if (wa && !repo.user(me)?.phone) {
-        posted.current = false;
-        return app.toast(L.t('sNeedPhoneForWa'));
-      }
       setFailed(false);
       setProg({ d: 0, n: photos.length });
       const onProgress = (d: number, n: number) => setProg({ d, n });
@@ -106,18 +109,19 @@ export function PostEdit2({ params }: ScreenProps) {
       setProg(null);
       if (!r.ok) {
         posted.current = false;
+        if ((r as any).kind === 'contact_info') return app.toast(L.t('pNoContact'));
         setFailed(true);
         return;
       }
       if (editing) {
-        app.toast(L.t('savedChanges'));
+        if (params.askReview && editing.hidden) { marketRepo.requestReview(editing.id); app.toast(L.t('hReviewAsked')); } else app.toast(L.t('savedChanges'));
         return app.pop();
       }
       id = (r as { id: string }).id;
     } else {
       if (editing) {
         repo.editItem(editing.id, f);
-        app.toast(L.t('savedChanges'));
+        if (params.askReview && editing.hidden) { marketRepo.requestReview(editing.id); app.toast(L.t('hReviewAsked')); } else app.toast(L.t('savedChanges'));
         return app.pop();
       }
       id = repo.postItem(me, f);
@@ -141,7 +145,7 @@ export function PostEdit2({ params }: ScreenProps) {
       {failed ? <View style={{ backgroundColor: '#F3E3DA', borderRadius: 10, padding: 12, marginBottom: 12 }}><T size={14} w="s" color={C.brown}>{L.t('sUploadFailed')}</T></View> : null}
       {draft ? (
         <Notice style={{ marginBottom: 12 }} text={L.t('mDraftKept')}>
-          <Pressable onPress={() => { marketRepo.clearDraft(me); setPhotos([]); setTitle(''); setPrice(''); setCat(''); setCond(''); setIssue(''); setDesc(''); setLeaving(false); setWa(false); }} hitSlop={8}>
+          <Pressable onPress={() => { marketRepo.clearDraft(me); setPhotos([]); setTitle(''); setPrice(''); setCat(''); setCond(''); setIssue(''); setDesc(''); setLeaving(false); }} hitSlop={8}>
             <T size={13} w="b" color={C.primary} style={{ marginTop: 4 }}>{L.t('mDiscard')}</T>
           </Pressable>
         </Notice>
@@ -179,7 +183,8 @@ export function PostEdit2({ params }: ScreenProps) {
       <View style={{ marginTop: 14 }}><SelectField label={L.t('pickupArea')} value={areaName(area, L.lang)} onPress={() => setAreaOpen(true)} /></View>
       <Field style={{ marginTop: 14 }} label={L.t('mDescOptional')} value={desc} onChangeText={setDesc} placeholder={L.t('descPh')} multiline maxLength={600} />
       <View style={{ marginTop: 10 }}><SwitchRow title={L.t('leavingSwitch')} sub={L.t('leavingSwitchSub')} on={leaving} onChange={setLeaving} /></View>
-      <SwitchRow title={L.t('mAllowWa')} sub={L.t('mAllowWaSub')} on={wa} onChange={setWa} />
+      {tried && errs.contact ? null : <T size={13} color={C.sub} style={{ marginTop: 6 }}>{L.t('pNoContact')}</T>}
+      {err('contact')}
       <PhotoSheet visible={photoOpen} onClose={() => setPhotoOpen(false)} onPicked={(ps) => setPhotos((old) => [...old, ...ps].slice(0, 6))} max={6 - photos.length} />
       <AreaSheet visible={areaOpen} value={area} onPick={setArea} onClose={() => setAreaOpen(false)} />
     </Screen>

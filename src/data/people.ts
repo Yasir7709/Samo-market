@@ -7,8 +7,10 @@ import {
 import { DB_VERSION, makeSeed, OLD_IDS } from './seed';
 import type { AreaId, Condition, DB, Item, ItemCategory, PayMethod, Pic } from './types';
 import { alertSavedSearches } from './market';
+import { blockedWith, privacyRepo } from './privacy';
+import { hasContactInfo } from './contact';
 
-export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[]; issue?: string; whatsapp?: boolean };
+export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[]; issue?: string };
 
 /** Moves saved Samorai (v4) data: keeps posts people made; the rest is fresh sample data. Never throws. */
 export function migrateFromV4(old: any): DB {
@@ -61,15 +63,22 @@ export const peopleRepo = {
 
   // ---------- users ----------
   user: (id: string | null | undefined) => state.db.users.find((u) => u.id === id),
-  findUserByPhone: (phone: string) => state.db.users.find((u) => !u.deleted && u.phone.replace(/\D/g, '').endsWith(phone.replace(/\D/g, '').slice(-9))),
-  createUser(phone: string, area: AreaId, name: string): string {
+  /** Demo login is by email (no phone numbers are collected). */
+  findUserByEmail: (email: string) => state.db.users.find((u) => !u.deleted && !!u.email && u.email.toLowerCase() === email.trim().toLowerCase()),
+  createUser(email: string, area: AreaId, name: string, termsVersion?: string): string {
     const id = uid('u');
     update((d) => {
-      d.users.push({ id, name: name || `User ${phone.replace(/\D/g, '').slice(-4)}`, phone, area, blocked: [], createdAt: clockNow(), acceptedTermsAt: clockNow() });
+      d.users.push({ id, name: name || email.split('@')[0], phone: '', email: email.trim(), area, blocked: [], createdAt: clockNow(), acceptedTermsAt: clockNow(), termsVersion });
     });
     return id;
   },
-  updateProfile(id: string, p: { name?: string; phone?: string; email?: string; area?: AreaId; lang?: 'ar' | 'en' }) {
+  acceptTerms(id: string, version: string) {
+    update((d) => {
+      const u = d.users.find((x) => x.id === id);
+      if (u) Object.assign(u, { termsVersion: version, acceptedTermsAt: clockNow() });
+    });
+  },
+  updateProfile(id: string, p: { name?: string; area?: AreaId; lang?: 'ar' | 'en' }) {
     update((d) => {
       const u = d.users.find((x) => x.id === id);
       if (u) Object.assign(u, p);
@@ -86,21 +95,25 @@ export const peopleRepo = {
       });
     });
   },
+  /** Block or unblock (blocking also ends holds and cancels open offers between them). */
   toggleBlock(userId: string, otherId: string) {
-    update((d) => {
-      const u = d.users.find((x) => x.id === userId);
-      if (u) u.blocked = u.blocked.includes(otherId) ? u.blocked.filter((x) => x !== otherId) : [...u.blocked, otherId];
-    });
+    const was = !!state.db.users.find((x) => x.id === userId)?.blocked.includes(otherId);
+    if (was) privacyRepo.unblockUser(userId, otherId);
+    else privacyRepo.blockUser(userId, otherId);
   },
+  blockUser: (me: string, other: string) => privacyRepo.blockUser(me, other),
+  unblockUser: (me: string, other: string) => privacyRepo.unblockUser(me, other),
 
   // ---------- items ----------
   postItem(sellerId: string, f: ItemForm): string | null {
+    // No phone numbers, emails or links in posts (contact is through the app chat only).
+    if (hasContactInfo(f.title) || hasContactInfo(f.description) || hasContactInfo(f.issue)) return null;
     const id = uid('i');
     update((d) => {
       const it: Item = {
         id, sellerId, title: textOf(f.title), description: textOf(f.description || ' '), price: f.price, condition: f.condition, category: f.category, area: f.area,
         leavingSoon: f.leavingSoon, leaveBy: f.leavingSoon ? clockNow() + 10 * DAY : undefined, photos: f.photos, status: 'active', createdAt: clockNow(), savedBy: [],
-        issue: f.issue?.trim() || undefined, whatsapp: !!f.whatsapp,
+        issue: f.issue?.trim() || undefined,
       };
       d.items.unshift(it);
       alertSavedSearches(d, it);
@@ -108,6 +121,7 @@ export const peopleRepo = {
     return id;
   },
   editItem(id: string, f: ItemForm) {
+    if (hasContactInfo(f.title) || hasContactInfo(f.description) || hasContactInfo(f.issue)) return;
     update((d) => {
       const it = d.items.find((x) => x.id === id);
       if (!it) return;
@@ -129,9 +143,9 @@ export const peopleRepo = {
       // A price drop: people who saved it get an alert, and the old price is shown crossed out.
       if (f.price < it.price) {
         it.prevPrice = it.price;
-        it.savedBy.filter((u) => u !== it.sellerId).forEach((u) => notify(d, u, { en: `Price dropped: ${itemName(it, 'en')} now SAR ${f.price} (was ${it.price})`, ar: `انخفض السعر: ${itemName(it, 'ar')} الآن ${f.price} ريال (كان ${it.price})` }, { screen: 'item', params: { itemId: it.id } }));
+        it.savedBy.filter((u) => u !== it.sellerId && !blockedWith(d, u, it.sellerId)).forEach((u) => notify(d, u, { en: `Price dropped: ${itemName(it, 'en')} now SAR ${f.price} (was ${it.price})`, ar: `انخفض السعر: ${itemName(it, 'ar')} الآن ${f.price} ريال (كان ${it.price})` }, { screen: 'item', params: { itemId: it.id } }));
       } else if (f.price > it.price) it.prevPrice = undefined;
-      Object.assign(it, { price: f.price, condition: f.condition, category: f.category, area: f.area, photos: f.photos, issue: f.issue?.trim() || undefined, whatsapp: !!f.whatsapp });
+      Object.assign(it, { price: f.price, condition: f.condition, category: f.category, area: f.area, photos: f.photos, issue: f.issue?.trim() || undefined });
       if (f.leavingSoon && !it.leavingSoon) it.leaveBy = clockNow() + 10 * DAY;
       it.leavingSoon = f.leavingSoon;
     });
@@ -187,6 +201,8 @@ export const peopleRepo = {
     const clean = text.trim();
     const photos = (Array.isArray(photo) ? photo : photo ? [photo] : []).filter(Boolean);
     if (!clean && !photos.length) return;
+    const c0 = state.db.chats.find((x) => x.id === chatId);
+    if (c0 && blockedWith(state.db, c0.buyerId, c0.sellerId)) return; // after a block nobody can send in this chat
     update((d) => {
       const c = d.chats.find((x) => x.id === chatId);
       if (!c) return;
@@ -213,6 +229,7 @@ export const peopleRepo = {
   placeHold(itemId: string, buyerId: string): boolean {
     const it = state.db.items.find((x) => x.id === itemId);
     if (!it || it.sellerId === buyerId) return false; // users cannot buy or hold their own items
+    if (blockedWith(state.db, buyerId, it.sellerId)) return false;
     if (it.status === 'hold' && it.hold?.buyerId === buyerId) return true;
     if (it.status !== 'active') return false;
     let placed: Item | null = null;
@@ -222,7 +239,7 @@ export const peopleRepo = {
       x.status = 'hold';
       x.hold = { buyerId, until: now + d.settings.holdMinutes * MIN, startedAt: now };
       placed = x;
-      x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} is now on hold.`, ar: `${itemName(x, 'ar')} محجوز الآن.` }, { screen: 'item', params: { itemId } }));
+      x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId && !blockedWith(d, u, x.sellerId)).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} is now on hold.`, ar: `${itemName(x, 'ar')} محجوز الآن.` }, { screen: 'item', params: { itemId } }));
       const b = d.users.find((u) => u.id === buyerId);
       notify(d, x.sellerId, { en: `${b?.name} put your ${itemName(x, 'en')} on hold and will pay cash when you meet.`, ar: `حجز ${b?.name} ${itemName(x, 'ar')} وسيدفع نقدًا عند اللقاء.` }, { screen: 'myPost', params: { itemId } });
       if (!d.chats.find((c) => c.itemId === itemId && c.buyerId === buyerId)) d.chats.push({ id: uid('c'), itemId, buyerId, sellerId: x.sellerId, messages: [], readBy: {} });
@@ -280,7 +297,7 @@ export const peopleRepo = {
       d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: 0, fee: 0, at: clockNow(), history: [], buyerStatus: 'none' });
       if (x.hold && x.hold.buyerId !== buyerId) notify(d, x.hold.buyerId, { en: `${itemName(x, 'en')} was sold to someone else.`, ar: `بيع ${itemName(x, 'ar')} لشخص آخر.` });
       if (buyerId) notify(d, buyerId, { en: `You bought ${itemName(x, 'en')}. You can rate the seller in My purchases.`, ar: `اشتريت ${itemName(x, 'ar')}. يمكنك تقييم البائع في مشترياتي.` }, { screen: 'purchases' });
-      x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} was sold.`, ar: `بيع ${itemName(x, 'ar')}.` }, { screen: 'item', params: { itemId } }));
+      x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId && !blockedWith(d, u, x.sellerId)).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} was sold.`, ar: `بيع ${itemName(x, 'ar')}.` }, { screen: 'item', params: { itemId } }));
       Object.assign(x, { status: 'sold', hold: undefined, saleId: id, offer: undefined });
     });
     hooks.holdCleared?.(itemId);

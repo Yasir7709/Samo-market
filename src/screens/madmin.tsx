@@ -21,6 +21,50 @@ import { LangChips } from './me';
 import { TotalSoldCard } from './mme';
 import type { ScreenProps } from './registry';
 import { ItemRow, statusLabel } from './shared';
+import { blockCounts } from '../data/privacy';
+import type { HideReason, Item } from '../data/types';
+import { Sheet } from '../ui/kit';
+
+const HIDE_REASONS: HideReason[] = ['not_allowed', 'misleading', 'spam', 'wrong_category', 'contact_info', 'other'];
+const reasonKey = (r: HideReason) => `hR_${r}` as 'hR_other';
+/** How many different people blocked each user (Admin only). */
+export function useBlockCounts(): Record<string, number> {
+  const db = useDB();
+  return db.blockCounts ?? (isServer() ? {} : blockCounts(db));
+}
+/** Hide a post: a reason, a message the seller sees, and a separate private note only Admin sees. */
+function HideSheet({ item, onClose }: { item: Item | null; onClose: () => void }) {
+  const app = useApp();
+  const L = useL();
+  const [reason, setReason] = useState<HideReason>('other');
+  const [msg, setMsg] = useState('');
+  const [note, setNote] = useState('');
+  useEffect(() => { setReason('other'); setMsg(''); setNote(''); }, [item?.id]);
+  return (
+    <Sheet visible={!!item} onClose={onClose}>
+      <T size={22} w="b">{L.t('hHidePost')}</T>
+      {item ? <T size={14} color={C.sub}>{item.title[L.lang] ?? item.title.en ?? item.title.ar}</T> : null}
+      <T size={15} w="s" style={{ marginTop: 12, marginBottom: 6 }}>{L.t('hReason')}</T>
+      <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8 }}>
+        {HIDE_REASONS.map((r) => <Chip key={r} title={L.t(reasonKey(r))} selected={reason === r} onPress={() => setReason(r)} />)}
+      </View>
+      <View style={{ marginTop: 14, borderWidth: 1.5, borderColor: C.primary, borderRadius: 12, padding: 12 }}>
+        <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6 }}><Icon name="send" size={16} color={C.primary} /><T size={15} w="b" color={C.primary}>{L.t('hMsgToUser')}</T></View>
+        <T size={12} color={C.sub}>{L.t('hMsgToUserSub')}</T>
+        <Field style={{ marginTop: 6 }} value={msg} onChangeText={setMsg} multiline maxLength={500} />
+      </View>
+      <View style={{ marginTop: 12, backgroundColor: '#FFF4D6', borderWidth: 1, borderColor: '#E5D9A8', borderRadius: 12, padding: 12 }}>
+        <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6 }}><Icon name="shield" size={16} color={C.brown} /><T size={15} w="b" color={C.brown}>{L.t('aPrivateNote')}</T></View>
+        <T size={12} color={C.sub}>{L.t('hNoteSub')}</T>
+        <Field style={{ marginTop: 6 }} value={note} onChangeText={setNote} multiline maxLength={1000} />
+      </View>
+      <Btn v="danger" style={{ marginTop: 14 }} title={L.t('hHidePost')} disabled={!msg.trim()} onPress={() => { if (item) marketRepo.adminHidePost(app.session.userId!, item.id, true, reason, msg.trim(), note.trim()); onClose(); }} />
+      <Btn v="ghost" title={L.t('cancel')} onPress={onClose} />
+    </Sheet>
+  );
+}
+(HideSheet as any).isSheet = true;
+
 
 const DAY = 86400000;
 type Period = 'today' | 'week' | 'month' | 'all';
@@ -68,12 +112,15 @@ export function AdminDash2(_: ScreenProps) {
               { k: L.t('mAvgPrice'), v: L.m(d.sold ? Math.round(Number(d.sold_total) / d.sold) : 0) },
               { k: L.t('mChatsStarted'), v: String(d.chats) },
               { k: L.t('mOpenReports'), v: String(d.open_reports) },
+              { k: L.t('aOpenTickets'), v: String((d as any).open_tickets ?? 0) },
+              { k: L.t('hReview'), v: String((d as any).review_posts ?? 0) },
             ]} />
             <T size={17} w="b" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('mTopCats')}</T>
             {d.top_categories.length ? d.top_categories.map((c) => <KV key={c.category} k={`${catOf(db, c.category).emoji} ${L.tr(catOf(db, c.category).name)}`} v={String(c.n)} />) : <T color={C.sub}>—</T>}
           </>
         ) : null}
         <Btn v="outline" style={{ marginTop: 16 }} title={L.t('mUsers')} onPress={() => app.push('adminUsers')} />
+      <Btn v="ghost" title={L.t('aStoreInterest')} onPress={() => app.push('adminInterest')} />
       </Screen>
     );
   }
@@ -98,10 +145,13 @@ export function AdminDash2(_: ScreenProps) {
         { k: L.t('mAvgPrice'), v: L.m(avg) },
         { k: L.t('mChatsStarted'), v: String(chats) },
         { k: L.t('mOpenReports'), v: String(db.reports.filter((r) => r.status === 'open').length) },
+        { k: L.t('aOpenTickets'), v: String((db.tickets ?? []).filter((t) => t.status === 'open').length) },
+        { k: L.t('hReview'), v: String(db.items.filter((x) => x.hidden && x.moderation?.reviewRequestedAt).length) },
       ]} />
       <T size={17} w="b" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('mTopCats')}</T>
       {top.length ? top.map(([c, n]) => <KV key={c} k={`${catOf(db, c).emoji} ${L.tr(catOf(db, c).name)}`} v={String(n)} />) : <T color={C.sub}>—</T>}
       <Btn v="outline" style={{ marginTop: 16 }} title={L.t('mUsers')} onPress={() => app.push('adminUsers')} />
+      <Btn v="ghost" title={L.t('aStoreInterest')} onPress={() => app.push('adminInterest')} />
     </Screen>
   );
 }
@@ -111,16 +161,37 @@ export function AdminPosts(_: ScreenProps) {
   const L = useL();
   const db = useDB();
   const me = app.session.userId!;
-  const [seg, setSeg] = useState<'active' | 'hidden' | 'sold'>('active');
-  const list = db.items.filter((x) => (seg === 'hidden' ? x.hidden : seg === 'sold' ? x.status === 'sold' : (x.status === 'active' || x.status === 'hold') && !x.hidden)).sort((a, b) => b.createdAt - a.createdAt);
+  const [seg, setSeg] = useState<'active' | 'review' | 'hidden' | 'sold'>('active');
+  const [hiding, setHiding] = useState<Item | null>(null);
+  const [keepMsg, setKeepMsg] = useState<Record<string, string>>({});
+  const list = db.items.filter((x) => (seg === 'review' ? x.hidden && x.hiddenBy === 'admin' && !!x.moderation?.reviewRequestedAt : seg === 'hidden' ? x.hidden : seg === 'sold' ? x.status === 'sold' : (x.status === 'active' || x.status === 'hold') && !x.hidden)).sort((a, b) => b.createdAt - a.createdAt);
+  const reviewN = db.items.filter((x) => x.hidden && x.hiddenBy === 'admin' && x.moderation?.reviewRequestedAt).length;
   return (
     <Screen header={<Header title={L.t('mPosts')} sub={L.t('admin')} />}>
-      <Segments items={[{ id: 'active', title: L.t('active') }, { id: 'hidden', title: L.t('mHidePost') }, { id: 'sold', title: L.t('sold') }]} value={seg} onChange={(v) => setSeg(v as any)} />
-      {list.length ? list.map((it) => (
-        <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })}
-          line={`${L.m(it.price)} · ${repo.user(it.sellerId)?.name ?? ''} · ${ago(it.createdAt, L.lang)}`} tag={statusLabel(it, L)}
-          right={it.status !== 'sold' ? <Btn small v={it.hidden ? 'outline' : 'danger'} title={it.hidden ? L.t('mShowPost') : L.t('mHidePost')} onPress={async () => { if (await app.confirm({ title: it.hidden ? L.t('mShowPost') : L.t('mHidePost'), text: it.title.en ?? it.title.ar, yes: L.t('yesConfirm'), danger: !it.hidden })) marketRepo.adminHidePost(me, it.id, !it.hidden); }} /> : undefined} />
-      )) : <Empty text={L.t('noneHere')} />}
+      <Segments items={[{ id: 'active', title: L.t('active') }, { id: 'review', title: `${L.t('hReview')}${reviewN ? ` (${reviewN})` : ''}` }, { id: 'hidden', title: L.t('mHidePost') }, { id: 'sold', title: L.t('sold') }]} value={seg} onChange={(v) => setSeg(v as any)} />
+      {list.length ? list.map((it) => {
+        const notes = (db.postNotes ?? []).filter((n) => n.postId === it.id);
+        return (
+          <View key={it.id} style={{ borderBottomWidth: 1, borderBottomColor: C.border, paddingBottom: 8 }}>
+            <ItemRow pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })}
+              line={`${L.m(it.price)} · ${repo.user(it.sellerId)?.name ?? ''} · ${ago(it.createdAt, L.lang)}`} tag={it.moderation?.reviewRequestedAt ? L.t('hWaitsReview') : statusLabel(it, L)}
+              right={it.status !== 'sold' && !it.hidden ? <Btn small v="danger" title={L.t('mHidePost')} onPress={() => setHiding(it)} /> : undefined} />
+            {it.hidden && it.moderation ? (
+              <View style={{ marginHorizontal: 4, gap: 4 }}>
+                <T size={13} w="s">{`${L.t('hReason')}: ${L.t(reasonKey(it.moderation.reason))}`}</T>
+                <T size={13} color={C.sub}>{`${L.t('hMsgToUser')}: ${it.moderation.message}`}</T>
+                {notes.map((n) => <T key={n.id} size={13} color={C.brown}>{`🔒 ${n.note}`}</T>)}
+                {seg === 'review' ? <Field value={keepMsg[it.id] ?? ''} onChangeText={(t) => setKeepMsg({ ...keepMsg, [it.id]: t })} placeholder={L.t('hMsgToUser')} /> : null}
+                <View style={{ flexDirection: L.row, gap: 8, marginTop: 4 }}>
+                  <Btn flex small v="outline" title={L.t('hShowAgain')} onPress={async () => { if (await app.confirm({ title: L.t('hShowAgain'), text: it.title.en ?? it.title.ar, yes: L.t('yesConfirm') })) marketRepo.adminHidePost(me, it.id, false); }} />
+                  {seg === 'review' ? <Btn flex small v="danger" title={L.t('hKeepHidden')} onPress={() => marketRepo.adminKeepHidden(me, it.id, keepMsg[it.id] ?? '')} /> : null}
+                </View>
+              </View>
+            ) : it.hidden ? <Btn small v="outline" title={L.t('hShowAgain')} onPress={() => marketRepo.adminHidePost(me, it.id, false)} /> : null}
+          </View>
+        );
+      }) : <Empty text={L.t('noneHere')} />}
+      <HideSheet item={hiding} onClose={() => setHiding(null)} />
     </Screen>
   );
 }
@@ -129,6 +200,7 @@ export function AdminUsers2(_: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  const counts = useBlockCounts();
   return (
     <Screen header={<Header title={L.t('mUsers')} sub={L.t('admin')} />}>
       {db.users.filter((u) => !u.deleted && !u.admin).map((u) => {
@@ -139,6 +211,7 @@ export function AdminUsers2(_: ScreenProps) {
             <View style={{ flex: 1 }}>
               <T size={16} w="s">{u.name}{u.suspended ? ` · ${L.t('mSuspended')}` : ''}</T>
               <T size={13} color={C.sub}>{`${areaName(u.area, L.lang)} · ${L.t('mItemsSoldN', { n: t.count })} · ${L.m(t.total)}`}</T>
+              {counts[u.id] ? <T size={12} w={counts[u.id] >= 3 ? 'b' : 'r'} color={counts[u.id] >= 3 ? C.brown : C.sub}>{`${counts[u.id] >= 3 ? '⚠ ' : ''}${L.t('bBlockedBy', { n: counts[u.id] })}`}</T> : null}
             </View>
             <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
           </Pressable>
@@ -154,12 +227,15 @@ export function AdminUser({ params }: ScreenProps) {
   const db = useDB();
   const me = app.session.userId!;
   const [note, setNote] = useState('');
+  const counts = useBlockCounts();
   const u = repo.user(params.userId);
   if (!u) return null;
   const posts = db.items.filter((x) => x.sellerId === u.id);
   const reports = db.reports.filter((r) => r.targetId === u.id || posts.some((p) => p.id === r.targetId));
   return (
     <Screen header={<Header title={u.name} sub={`${L.t('mMemberSince', { d: dateLabel(u.createdAt, L.lang) })}`} />}>
+      {u.email ? <T ltr size={14} color={C.sub}>{u.email}</T> : null}
+      {counts[u.id] ? <View style={{ backgroundColor: counts[u.id] >= 3 ? '#F3E3DA' : C.selBg, borderRadius: 10, padding: 10, marginTop: 8 }}><T size={14} w="s" color={counts[u.id] >= 3 ? C.brown : C.ink}>{counts[u.id] >= 3 ? L.t('bBlockedWarn', { n: counts[u.id] }) : L.t('bBlockedBy', { n: counts[u.id] })}</T></View> : null}
       <TotalSoldCard userId={u.id} />
       <T size={14} color={C.sub} style={{ marginTop: 8 }}>{`${L.t('mReportsN', { n: reports.length })} · ${L.t('mWarnings', { n: u.warnings?.length ?? 0 })}`}</T>
       <Field style={{ marginTop: 10 }} value={note} onChangeText={setNote} placeholder={L.t('reasonPh')} />
@@ -182,6 +258,7 @@ export function AdminReports2(_: ScreenProps) {
   const db = useDB();
   const me = app.session.userId!;
   const [note, setNote] = useState<Record<string, string>>({});
+  const [hiding, setHiding] = useState<Item | null>(null);
   const list = db.reports.filter((r) => r.kind === 'item' || r.kind === 'user').slice().sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || b.at - a.at);
   return (
     <Screen header={<Header title={L.t('mReports')} sub={L.t('admin')} />}>
@@ -194,14 +271,14 @@ export function AdminReports2(_: ScreenProps) {
               {it ? <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={52} h={52} radius={8} /> : <Avatar name={who?.name ?? '?'} />}
               <View style={{ flex: 1 }}>
                 <T size={15} w="s">{it ? it.title[L.lang] ?? it.title.en ?? it.title.ar : who?.name}</T>
-                <T size={13} color={C.sub}>{`${L.t((['rScam', 'rWrong', 'rBanned', 'rOther'] as const).find((x) => x === r.reason) ?? 'rOther')} · ${repo.user(r.by)?.name ?? ''} · ${ago(r.at, L.lang)}`}</T>
+                <T size={13} color={C.sub}>{`${L.t((['rScam', 'rWrong', 'rBanned', 'rBlocked', 'rOther'] as const).find((x) => x === r.reason) ?? 'rOther')} · ${repo.user(r.by)?.name ?? ''} · ${ago(r.at, L.lang)}`}</T>
                 <T size={12} w="s" color={r.status === 'open' ? C.brown : C.primary}>{r.status}{r.closedNote ? ` · ${r.closedNote}` : ''}</T>
               </View>
             </View>
             {r.status === 'open' ? (
               <>
                 <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-                  {it ? <Btn small v="danger" title={L.t('mHidePost')} onPress={() => marketRepo.adminHidePost(me, it.id, true)} /> : null}
+                  {it && !it.hidden ? <Btn small v="danger" title={L.t('mHidePost')} onPress={() => setHiding(it)} /> : null}
                   {who ? <Btn small v="outline" title={who.name} onPress={() => app.push('adminUser', { userId: who.id })} /> : null}
                   {r.chatId ? <Btn small v="ghost" icon="chat" title={L.t('mReadChat')} onPress={() => app.push('chat', { chatId: r.chatId, readOnly: '1' })} /> : null}
                 </View>
@@ -212,6 +289,7 @@ export function AdminReports2(_: ScreenProps) {
           </Card>
         );
       }) : <Empty text={L.t('noneHere')} icon="flag" />}
+      <HideSheet item={hiding} onClose={() => setHiding(null)} />
     </Screen>
   );
 }
@@ -227,7 +305,6 @@ export function AdminInterest(_: ScreenProps) {
         <View key={x.id} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
           <T size={16} w="b">{x.name}</T>
           <T size={14} color={C.sub}>{`${x.type} · ${areaName(x.area as any, L.lang)} · ${repo.user(x.userId)?.name ?? ''}`}</T>
-          <T size={14} ltr>{x.phone}</T>
           <T size={12} color={C.sub}>{dateLabel(x.at, L.lang)}</T>
         </View>
       )) : <Empty text={L.t('noneHere')} icon="store" />}

@@ -516,7 +516,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(mk.suggestCategory('City bike 26 inch') === 'sports' && mk.suggestCategory('دراجة هوائية') === 'sports' && mk.suggestCategory('iPhone 13') === 'phones', 'category suggested from the title (English and Arabic)');
     const pid = repo.postItem('u_user1', { title: 'Mountain bike', price: 250, condition: 'repair', issue: 'Back brake is loose', category: 'sports', description: 'Red, 26 inch', area: 'rsi', leavingSoon: true, photos: ['art:bike'] });
     const P = () => db().items.find((x) => x.id === pid);
-    ok(!!pid && P().issue === 'Back brake is loose' && P().whatsapp === false, 'posted with condition "Needs repair" + what is wrong; WhatsApp contact off by default');
+    ok(!!pid && P().issue === 'Back brake is loose' && !('whatsapp' in P()), 'posted with condition "Needs repair" + what is wrong; no WhatsApp contact at all');
     ok(mk.CONDITIONS2.length === 6 && mk.CONDITIONS2.filter((c) => c.needsIssue).map((c) => c.id).join() === 'repair,parts', 'six conditions; the last two require "What is wrong with it?"');
     // search in both languages, letter forms, small mistakes
     const F = (p) => mk.searchItems(db(), { ...mk.NO_FILTERS, ...p }, 'u_user3');
@@ -594,6 +594,132 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     const lk = require('./check-locked.js').scan(dir);
     lk.bad.forEach((b) => console.log('  ' + b));
     ok(lk.bad.length === 0, `stores locked: ${lk.keys} texts on the marketplace pages have no store, order, booking, balance, payment, fee or "free" words`);
+  }
+
+  // ---------- privacy, blocking, tickets, hidden posts, sharing, photo viewer, terms ----------
+  repo.reset();
+  {
+    const mk = require(path.join(dir, 'data', 'market.js'));
+    const pv = require(path.join(dir, 'data', 'privacy.js'));
+    const tk = require(path.join(dir, 'data', 'tickets.js'));
+    const ct = require(path.join(dir, 'data', 'contact.js'));
+    const zm = require(path.join(dir, 'ui', 'zoomMath.js'));
+    const fsx = require('fs');
+    const src = (p) => fsx.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8');
+    const F = (viewer) => mk.searchItems(db(), mk.NO_FILTERS, viewer);
+    // 1. No phone numbers, no WhatsApp contact (outside the locked stores)
+    const marketUsers = db().users.filter((u) => !u.storeId);
+    ok(marketUsers.every((u) => !u.phone) && db().items.every((it) => !('whatsapp' in it)), 'no phone numbers in marketplace accounts, no WhatsApp contact on posts');
+    const marketScreens = ['screens/mhome.tsx', 'screens/mpost.tsx', 'screens/msell.tsx', 'screens/mme.tsx', 'screens/item.tsx', 'screens/chat.tsx', 'screens/sauth.tsx', 'screens/sprofile.tsx', 'screens/madmin.tsx', 'screens/mcontact.tsx', 'screens/mprivacy.tsx', 'screens/auth.tsx'];
+    const phoneUi = marketScreens.filter((p) => /mAllowWa|mWhatsApp'|whatsappNumber|get_whatsapp|phoneLabel|sPhoneOptional|keyboardType="phone-pad"|u\.phone|\.phone\}/.test(src(p)));
+    ok(!phoneUi.length, `no phone field, phone number or WhatsApp contact button on marketplace pages (${phoneUi.join(', ') || 'none'})`);
+    ok(!/phone/i.test(fsx.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8').replace(/phones|-- .*$/gim, '')), 'the marketplace database has no phone column and no phone function');
+    // contact details in posts are refused (phone, Arabic digits, email, link); prices, sizes, years and models are fine
+    const bad = ct.CONTACT_SAMPLES.filter(([t, want]) => ct.hasContactInfo(t) !== want);
+    ok(!bad.length, `phone numbers (also ٠٥…), emails and links are found; prices, sizes, years and model numbers pass (${bad.map((b) => b[0]).join(' | ') || 'all 20 samples right'})`);
+    const before = db().items.length;
+    const refused = repo.postItem('u_user2', { title: 'Sofa call ٠٥٥١٢٣٤٥٦٧', price: 100, condition: 'good', category: 'furniture', description: '', area: 'rsi', leavingSoon: false, photos: ['art:sofa'] });
+    const okPost = repo.postItem('u_user2', { title: 'iPhone 13 Pro 256GB 2023', price: 1500, condition: 'good', category: 'phones', description: 'Model A2638, 6.1 inch', area: 'rsi', leavingSoon: false, photos: ['art:phone'] });
+    ok(refused === null && !!okPost && db().items.length === before + 1, 'a post with a phone number is refused on the phone; a normal post with model numbers is fine');
+    ok(/pNoContact/.test(src('screens/mpost.tsx')) && /pChatTip/.test(src('screens/chat.tsx')) && ct.hasPhone('call me on 0551234567') && !ct.hasPhone('SAR 1,500 for both'), 'Sell page shows "For your privacy…"; chat shows the safety tip when a phone number is typed (not blocked)');
+    const privacy = require(path.join(dir, 'i18n.js')).t('pPrivacyText', 'en');
+    ok(/do not ask for your phone number/.test(privacy) && /sale totals/.test(privacy) && /reported/.test(privacy), 'Privacy text updated and keeps sold prices and reported chats');
+
+    // 2. Block: User 1 blocks User 2, both sides
+    repo.toggleSave('i_sofa', 'u_user2');
+    const sofaChat = db().chats.find((c) => c.itemId === 'i_sofa' && c.buyerId === 'u_user2');
+    mk.marketRepo.makeOffer(sofaChat.id, 'u_user2', 400);
+    ok(repo.placeHold('i_sofa', 'u_user2'), 'before the block: User 2 holds User 1\'s sofa and has an open offer');
+    repo.blockUser('u_user1', 'u_user2');
+    const sofa = () => db().items.find((x) => x.id === 'i_sofa');
+    ok(sofa().status === 'active' && !sofa().hold, 'block: the hold ends at once and the item is available');
+    ok(db().chats.find((c) => c.id === sofaChat.id).messages.filter((m) => m.offer).every((m) => m.offer.status !== 'pending'), 'block: open offers between them are cancelled');
+    ok(F('u_user2').every((x) => x.sellerId !== 'u_user1') && F('u_user1').every((x) => x.sellerId !== 'u_user2'), 'block: neither sees the other\'s posts in Home or search');
+    ok(pv.blockedWith(db(), 'u_user2', 'u_user1') && pv.blockedWith(db(), 'u_user1', 'u_user2'), 'block works both ways (profile and post pages show "not available")');
+    ok(!pv.canMessage(db(), db().chats.find((c) => c.id === sofaChat.id), 'u_user2') && !pv.canMessage(db(), db().chats.find((c) => c.id === sofaChat.id), 'u_user1'), 'block: nobody can send in their chat (the blocked person sees "You can\'t send messages in this chat.")');
+    const nMsg = db().chats.find((c) => c.id === sofaChat.id).messages.length;
+    repo.sendMessage(sofaChat.id, 'u_user2', 'hello?');
+    mk.marketRepo.makeOffer(sofaChat.id, 'u_user2', 350);
+    ok(db().chats.find((c) => c.id === sofaChat.id).messages.length === nMsg && !repo.placeHold('i_sofa', 'u_user2'), 'block: no messages, photos, offers or holds between them');
+    const sofaItem = sofa();
+    repo.editItem('i_sofa', { title: sofaItem.title.en, price: 400, condition: sofaItem.condition, category: sofaItem.category, description: sofaItem.description.en, area: sofaItem.area, leavingSoon: sofaItem.leavingSoon, photos: sofaItem.photos });
+    ok(!db().notices.some((n) => n.userId === 'u_user2' && /Price dropped: Three-seat/.test(n.text.en)), 'block: no alerts about the other person\'s posts (saved item price drop)');
+    ok(db().users.find((u) => u.id === 'u_user2').blocked.length === 0 && pv.privacyRepo.blockedList('u_user1').some((x) => x.id === 'u_user2'), 'only the person who blocked has it in their list (the blocked person is never told)');
+    const nRev = db().reviews.length;
+    repo.addReview('user', 'u_user2', 'u_user1', 's_tv', 1, 'x');
+    ok(db().reviews.length === nRev, 'after blocking, neither can add a new rating for the other (old sales and ratings stay)');
+    repo.report('user', 'u_user2', 'u_user1', 'rBlocked', undefined, sofaChat.id);
+    ok(db().reports.some((r) => r.targetId === 'u_user2' && r.chatId === sofaChat.id), 'a blocked user can still be reported (Admin can read the reported chat)');
+    ok(pv.blockCounts(db())['u_user2'] === 1, 'Admin sees how many different people blocked a user');
+    ok(/bBlockedWarn/.test(src('screens/madmin.tsx')) && /counts\[u\.id\] >= 3/.test(src('screens/madmin.tsx')) && !/adminSuspendUser\([^)]*count/.test(src('screens/madmin.tsx')), 'Admin warning at 3 or more blocks; never suspended automatically');
+    repo.unblockUser('u_user1', 'u_user2');
+    ok(F('u_user2').some((x) => x.sellerId === 'u_user1') && pv.canMessage(db(), db().chats.find((c) => c.id === sofaChat.id), 'u_user2') && sofa().status === 'active', 'unblock: they see and can message each other again; old holds and offers do not return');
+
+    // 3. Tickets
+    const info = { appVersion: '1.0.0', device: 'iPhone 15', os: 'iOS 18.2', lang: 'en' };
+    const tid = tk.ticketRepo.newId();
+    const r1 = tk.ticketRepo.open('u_user1', tid, 'app_error', 'The app closes when I add photos', ['art:sofa', 'art:bike', 'art:lamp'], info);
+    const r1b = tk.ticketRepo.open('u_user1', tid, 'app_error', 'The app closes when I add photos', ['art:sofa', 'art:bike', 'art:lamp'], info);
+    ok(r1.ok && r1.number >= 1001 && r1b.ok && r1b.number === r1.number && db().tickets.length === 1, `ticket #${r1.number} sent with 3 photos, and never saved twice`);
+    const r4 = tk.ticketRepo.open('u_user1', tk.ticketRepo.newId(), 'other', 'Four photos', ['art:sofa', 'art:bike', 'art:lamp', 'art:tv'], info);
+    ok(!r4.ok && r4.kind === 'too_many_photos', 'a 4th photo is refused');
+    const t = () => db().tickets.find((x) => x.id === tid);
+    ok(t().userEmail === 'user1@example.com' && t().device === 'iPhone 15' && t().lang === 'en' && db().notices.some((n) => /New ticket #/.test(n.text.en) && db().users.find((u) => u.id === n.userId)?.admin), 'name, account email, app version, phone model, system and language added; Admin alerted');
+    ok(tk.ticketsOf('u_user2').length === 0, 'User 2 cannot see User 1\'s ticket (on the server: rules + private photo folder, see security check)');
+    tk.ticketRepo.adminReply('u_admin', tid, 'm_a1', 'Please update the app and try again.', []);
+    tk.ticketRepo.adminNote('u_admin', tid, 'PRIVATE: second ticket this week');
+    ok(t().status === 'answered' && db().notices.some((n) => n.userId === 'u_user1' && /We answered your ticket/.test(n.text.en)), 'Admin answers; the user gets an alert');
+    ok(!JSON.stringify(t()).includes('PRIVATE') && (db().ticketNotes ?? []).length === 1, 'Admin\'s private note is kept apart from the ticket the user sees');
+    tk.ticketRepo.adminClose('u_admin', tid);
+    ok(t().status === 'closed', 'Admin closes the ticket');
+    tk.ticketRepo.reply(tid, 'u_user1', 'm_u2', 'It still closes', ['art:tv']);
+    ok(t().status === 'open' && t().messages.length === 3, 'replying to a closed ticket opens it again (with a photo)');
+    ok(!tk.ticketRepo.reply(tid, 'u_user2', 'm_x', 'me too', []), 'another user cannot reply on it');
+    for (let i = 0; i < 4; i++) tk.ticketRepo.open('u_user1', tk.ticketRepo.newId(), 'suggestion', 'Idea ' + i, [], info);
+    const r6 = tk.ticketRepo.open('u_user1', tk.ticketRepo.newId(), 'suggestion', 'Idea 6', [], info);
+    ok(!r6.ok && r6.kind === 'too_many', 'limit: 5 new tickets per user per day');
+    repo.adminSuspendUser('u_admin', 'u_user3', 'Spam');
+    ok(tk.ticketRepo.open('u_user3', tk.ticketRepo.newId(), 'account', 'Why am I paused?', [], info).ok, 'a suspended user can still open a ticket');
+    ok(/HELP_EMAIL/.test(src('screens/mcontact.tsx')) && /mailto:/.test(src('screens/mcontact.tsx')) && /cCopy/.test(src('screens/mcontact.tsx')) && /HelpEmail/.test(src('screens/auth.tsx')) && /HelpEmail/.test(src('screens/sauth.tsx')), 'Contact us: tappable email with Copy (also before login), and "Open a ticket" after login');
+
+    // 4. Sharing: text only, no photo, no broken link
+    const mp = src('screens/mpost.tsx');
+    const shareFn = mp.split('export function shareText')[1].split('export function PostEdit2')[0];
+    ok(!/url:|picUri|photo/.test(shareFn.split('export async function sharePost')[1]) && /SHARE_BASE_URL/.test(shareFn) && /\/p\//.test(shareFn), 'Share to WhatsApp sends text only (title, price, area; never the photo, a name, a phone or an email)');
+    ok(require(path.join(dir, 'config', 'features.js')).WEB_LINK_BASE === '', 'SHARE_BASE_URL is empty, so no link is added (never a broken link)');
+
+    // 5. Hidden post: reason + message for the seller, private note only for Admin
+    mk.marketRepo.adminHidePost('u_admin', 'i_bike', true, 'misleading', 'The photos do not match the item.', 'PRIVATE: same seller last week');
+    const bike = () => db().items.find((x) => x.id === 'i_bike');
+    ok(bike().hidden && bike().moderation.reason === 'misleading' && bike().moderation.message === 'The photos do not match the item.' && db().notices.some((n) => n.userId === 'u_user1' && /was hidden/.test(n.text.en)), 'Admin hides with a reason and a message; the seller gets an alert');
+    ok(!JSON.stringify(bike()).includes('PRIVATE') && db().postNotes.some((n) => n.postId === 'i_bike'), 'the private note is never in the post the seller sees');
+    ok(/hHiddenTitle/.test(src('screens/msell.tsx')) && /!adminHidden && \(it\.askedAt/.test(src('screens/msell.tsx')) && /hEditReview/.test(src('screens/msell.tsx')), 'the seller sees "Your post was hidden" (not "Is it still available?"), with Edit and ask for review / Remove post; no Share');
+    mk.marketRepo.requestReview('i_bike');
+    ok(bike().hidden && bike().moderation.reviewRequestedAt > 0, 'after editing, the post waits for review and stays hidden (the user cannot show it alone)');
+    mk.marketRepo.adminHidePost('u_admin', 'i_bike', false);
+    ok(!bike().hidden && F('u_user2').some((x) => x.id === 'i_bike'), 'Admin "Show again": visible to others again');
+
+    // 6. Photo viewer maths
+    const W = 390, H = 844;
+    const tall = zm.fitSize(1000, 3000, W, H);
+    const wide = zm.fitSize(4000, 1000, W, H);
+    ok(Math.abs(tall.h - H) < 0.01 && tall.w <= W && Math.abs(wide.w - W) < 0.01 && wide.h <= H, 'tall and wide photos open fully visible (fitted, never cut or stretched)');
+    ok(zm.clampZoom(0.5) === 1 && zm.clampZoom(9) === 4 && zm.clampZoom(2.5) === 2.5, 'zoom stays between 1x and 4x');
+    const m2 = zm.maxShift(wide.w, W, 2);
+    ok(zm.clampShift(9999, wide.w, W, 2) === m2 && zm.clampShift(-9999, wide.w, W, 2) === -m2 && zm.clampShift(50, wide.w, W, 1) === 0, 'a zoomed photo never moves past its edges; at 1x it stays centered');
+    ok(zm.zoomAround(0, 100, 1, 2) === -100 && zm.zoomAround(0, 0, 1, 2.5) === 0, 'pinch and double tap zoom around the fingers');
+    ok(zm.shouldClose(200, 0, H) && !zm.shouldClose(40, 100, H) && zm.pageStep(-200, 0, W) === 1 && zm.pageStep(30, 0, W) === 0, 'at 1x: a long slide up/down closes, a small one returns; sideways changes the photo');
+    const pvSrc = src('ui/PhotoViewer.tsx');
+    ok(/backgroundColor: '#000'/.test(pvSrc) && !/C\.tab/.test(pvSrc) && /DOUBLE_TAP_ZOOM/.test(pvSrc) && /react-native-gesture-handler/.test(pvSrc) && /useEffect\(\(\) => \{\n    scale\.value = 1;/.test(pvSrc), 'viewer: black screen (no light-green areas), double tap 2.5x, zoom resets when the photo changes');
+
+    // 7. Terms
+    const terms = require(path.join(dir, 'terms.js'));
+    ok(terms.TERMS.en.sections.length === 8 && terms.TERMS.ar.sections.length === 8 && terms.TERMS.ar.title === 'شروط الاستخدام' && terms.TERMS.en.updated === 'Last updated: 24 December 2026' && terms.TERMS.ar.sections[7].items[3].endsWith('villagemarket.help@gmail.com'), 'Terms replaced with the new text in both languages (8 numbered sections, email at the end)');
+    const allTerms = JSON.stringify(terms.TERMS) + JSON.stringify(mk.NOT_ALLOWED);
+    ok(!/[Ff]ake brand|مقلدة/.test(allTerms) && require(path.join(dir, 'i18n.js')).t('rBanned', 'en') === 'Illegal item', '"Fake brands" removed everywhere; "Illegal item" stays as a report reason');
+    const nu = repo.createUser('newperson@example.com', 'rsi', 'Nora', terms.TERMS_VERSION);
+    ok(db().users.find((u) => u.id === nu).termsVersion === terms.TERMS_VERSION && !db().users.find((u) => u.id === nu).phone && /tAgree18/.test(src('screens/auth.tsx')) && /AgreeBox/.test(src('screens/sauth.tsx')), 'sign-up: "I am 18 or older and I agree…" box; the accepted version and date are saved; no phone asked');
+    ok(/termsUpdate/.test(src('core/Shell.tsx')) && /meTerms === TERMS_VERSION/.test(src('core/Shell.tsx')), 'when the terms change, the new version is shown and accepted again');
   }
 
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------

@@ -116,15 +116,16 @@ export function Pic({ pic, w, h, radius = 0, style, contain }: { pic?: string; w
     );
   }
   if (pic.startsWith('chat:')) return <PrivatePic path={pic.slice(5)} box={box} style={style} contain={contain} />;
+  if (pic.startsWith('ticket:')) return <PrivatePic path={pic.slice(7)} kind="ticket" box={box} style={style} contain={contain} />;
   return <PhotoPic uri={picUri(pic)} box={box} style={style} contain={contain} />;
 }
 
 /** A private chat photo: a temporary link is asked for first (only the two people in the chat get one). */
-function PrivatePic({ path, box, style, contain }: { path: string; box: ViewStyle; style?: StyleProp<ViewStyle>; contain?: boolean }) {
+function PrivatePic({ path, box, style, contain, kind = 'chat' }: { path: string; box: ViewStyle; style?: StyleProp<ViewStyle>; contain?: boolean; kind?: 'chat' | 'ticket' }) {
   const [uri, setUri] = useState<string | null>(null);
   useEffect(() => {
     let on = true;
-    const get = picResolvers.chat;
+    const get = picResolvers[kind];
     if (!get) setUri('about:blank');
     else get(path).then((u) => on && setUri(u), () => on && setUri('about:blank'));
     return () => { on = false; };

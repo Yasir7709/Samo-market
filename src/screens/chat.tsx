@@ -8,6 +8,11 @@ import { isArabic, repo, useDB } from '../data/repo';
 import type { Chat, Message } from '../data/types';
 import { isServer } from '../data/mode';
 import { adminReadChat, refreshChat, reportError } from '../data/server/sync';
+import { sb } from '../data/server/client';
+import { canMessage } from '../data/privacy';
+import { hasPhone } from '../data/contact';
+import { firstName } from '../data/market';
+import { useBlockFlow } from './mprivacy';
 import { ago, clockOf, countdown, timeLabel } from '../i18n';
 import { C, F, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -35,7 +40,7 @@ function ChatRow({ c }: { c: any }) {
       <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={60} h={60} radius={10} />
       <View style={{ flex: 1 }}>
         <T size={16} w={unread ? 'b' : 's'}>
-          {other?.name || L.t('sDeletedUser')}
+          {other?.name || ((c.buyerId === me ? c.sellerId : c.buyerId) === 'deleted' ? L.t('sDeletedUser') : L.t('bUser'))}
         </T>
         <T size={13} color={C.sub}>
           {title}
@@ -131,6 +136,8 @@ export function ChatThread({ params }: ScreenProps) {
   const [menu, setMenu] = useState(false);
   const [offerOpen, setOfferOpen] = useState(false);
   const [offer, setOffer] = useState('');
+  const blockFlow = useBlockFlow();
+  const [serverCan, setServerCan] = useState<boolean | null>(null);
   const sv = useRef<ScrollView>(null);
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
@@ -143,6 +150,12 @@ export function ChatThread({ params }: ScreenProps) {
   }, [params.chatId]);
   const c = (readOnly && isServer() ? adminChat : null) ?? db.chats.find((x) => x.id === params.chatId);
   const me = app.session.userId!;
+  const myBlocks = (db.users.find((u) => u.id === me)?.blocked ?? []).join(',');
+  // Server: ask whether this chat can still be used (it never says who blocked whom).
+  useEffect(() => {
+    if (!isServer() || readOnly) return;
+    Promise.resolve(sb().rpc('can_message', { p_chat: params.chatId })).then(({ data }) => setServerCan(!!data)).catch(() => {});
+  }, [params.chatId, myBlocks]);
   useEffect(() => {
     if (c && !readOnly) repo.markRead(c.id, me);
     setTimeout(() => sv.current?.scrollToEnd({ animated: false }), 50);
@@ -161,6 +174,9 @@ export function ChatThread({ params }: ScreenProps) {
   }
   const otherId = c.buyerId === me ? c.sellerId : c.buyerId;
   const other = repo.user(otherId);
+  const otherName = other?.name || (otherId === 'deleted' ? L.t('sDeletedUser') : L.t('bUser'));
+  const canSend = readOnly ? false : isServer() ? serverCan !== false && canMessage(db, c, me) || (serverCan === true) : canMessage(db, c, me);
+  const phoneTip = hasPhone(text);
   const iBlocked = !!db.users.find((u) => u.id === me)?.blocked.includes(otherId);
   // Choosing a photo never sends it: it waits above the text box until Send.
   const send = (s: string) => {
@@ -172,13 +188,13 @@ export function ChatThread({ params }: ScreenProps) {
   const onHold = it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
   const holdLine = onHold ? `${L.t('onHold')} · ${countdown(it!.hold!.until - clockNow())}` : it?.status === 'sold' ? L.t('sold') : null;
   const quick = quickQuestions(it, c.buyerId === me, !!onHold).map((x) => L.tr(x));
-  const canOffer = c.buyerId === me && it?.status === 'active';
+  const canOffer = canSend && c.buyerId === me && it?.status === 'active';
   const rtlText = /[؀-ۿ]/.test(text) || (!text && L.rtl);
   const can = !!text.trim() || attach.length > 0;
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} {...closeOnTap}>
       <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
-        <Header title={other?.name || L.t('sDeletedUser')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
+        <Header title={otherName} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (
           <Pressable onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', marginHorizontal: PAD, padding: 10, backgroundColor: C.card, borderRadius: 12 }}>
             <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={48} h={48} radius={8} />
@@ -192,15 +208,17 @@ export function ChatThread({ params }: ScreenProps) {
         ) : null}
         {!kb.shown ? (
           <View style={{ marginHorizontal: PAD, marginTop: 8, backgroundColor: C.notice, borderRadius: 10, padding: 10 }}>
-            <T size={13}>{iBlocked ? L.t('blockedNote') : L.t('safetyTip')}</T>
+            <T size={13}>{!canSend && !readOnly ? L.t('bCantSend') : L.t('safetyTip')}</T>
           </View>
         ) : null}
         <ScrollView ref={sv} style={{ flex: 1 }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
           {c.messages.map((m) => (m.offer ? <OfferBubble key={m.id} m={m} mine={m.from === me} chatId={c.id} /> : <Bubble key={m.id} m={m} mine={m.from === me} chatId={c.id} />))}
         </ScrollView>
         {readOnly ? <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 14) }}><T size={14} w="s" color={C.sub} center>{L.t('mReadOnly')}</T></View> : null}
-        {readOnly ? null : (
+        {!readOnly && !canSend ? <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 14) }}><T size={14} w="s" color={C.sub} center>{L.t('bCantSend')}</T></View> : null}
+        {readOnly || !canSend ? null : (
         <>
+        {phoneTip ? <View style={{ marginHorizontal: PAD, marginTop: 6, backgroundColor: C.notice, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, flexDirection: L.row, alignItems: 'center', gap: 6 }}><Icon name="shield" size={14} color={C.brown} /><T size={13} w="s" color={C.brown}>{L.t('pChatTip')}</T></View> : null}
         <View style={{ paddingTop: 10, paddingBottom: 8, paddingHorizontal: PAD, borderTopWidth: 1, borderTopColor: C.border }}>
           <ChipRow>
             {canOffer ? <Chip title={`${L.t('mMakeOffer')} ＋`} selected onPress={() => setOfferOpen(true)} /> : null}
@@ -253,7 +271,7 @@ export function ChatThread({ params }: ScreenProps) {
       </Sheet>
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         <View style={{ gap: 10 }}>
-          <Choice title={iBlocked ? L.t('unblockUser') : L.t('blockUser')} left={<Icon name="shield" />} onPress={async () => { setMenu(false); if (!iBlocked && !(await app.confirm({ title: L.t('mBlockQ', { n: other?.name ?? '' }), text: L.t('mBlockText'), yes: L.t('mYesBlock'), danger: true }))) return; repo.toggleBlock(me, otherId); if (!iBlocked) app.toast(L.t('blockedNote')); }} />
+          {otherId !== 'deleted' ? <Choice title={iBlocked ? L.t('bUnblock') : L.t('bBlockUser')} left={<Icon name="shield" />} onPress={async () => { setMenu(false); if (iBlocked) { repo.unblockUser(me, otherId); app.toast(L.t('bUnblocked')); return; } if (await blockFlow(otherId, firstName(other?.name), c.id)) app.pop(); }} /> : null}
           <Choice title={L.t('reportUser')} left={<Icon name="flag" color={C.brown} />} onPress={() => { repo.report('user', otherId, me, 'chat', undefined, c.id); setMenu(false); app.toast(L.t('reportSent')); }} />
         </View>
       </Sheet>
@@ -272,7 +290,7 @@ function OfferBubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: s
   const [asking, setAsking] = useState(false);
   const o = m.offer!;
   const side = mine ? (L.rtl ? 'flex-start' : 'flex-end') : L.rtl ? 'flex-end' : 'flex-start';
-  const label = o.status === 'accepted' ? L.t('mOfferAccepted', { p: L.m(o.amount) }) : o.status === 'declined' ? `${L.t('mOfferX', { p: L.m(o.amount) })} · ${L.t('mOfferDeclined')}` : o.status === 'countered' ? `${L.t('mOfferX', { p: L.m(o.amount) })} · ${L.t('mOfferCountered')}` : L.t('mOfferX', { p: L.m(o.amount) });
+  const label = o.status === 'cancelled' ? `${L.t('mOfferX', { p: L.m(o.amount) })} · ${L.t('oCancelled')}` : o.status === 'accepted' ? L.t('mOfferAccepted', { p: L.m(o.amount) }) : o.status === 'declined' ? `${L.t('mOfferX', { p: L.m(o.amount) })} · ${L.t('mOfferDeclined')}` : o.status === 'countered' ? `${L.t('mOfferX', { p: L.m(o.amount) })} · ${L.t('mOfferCountered')}` : L.t('mOfferX', { p: L.m(o.amount) });
   return (
     <View style={{ alignSelf: side, maxWidth: '86%', backgroundColor: o.status === 'accepted' ? C.selBg : C.notice, borderRadius: 14, padding: 12, borderWidth: 1.5, borderColor: o.status === 'accepted' ? C.primary : '#E5D9A8' }}>
       <T size={17} w="b">{label}</T>

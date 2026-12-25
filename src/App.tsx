@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { I18nManager, Platform, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { setupLocalNotifications } from './core/localNotify';
 import { PhoneApp } from './core/PhoneApp';
 import { WebPreview } from './core/WebPreview';
@@ -53,6 +54,7 @@ export default function App() {
   const webW = forcedW || Math.min(width, 520);
   const preview = Platform.OS === 'web' && width >= 1000 && !(typeof window !== 'undefined' && window.location.search.includes('single'));
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <StatusBar style="dark" />
       {preview ? (
@@ -67,5 +69,6 @@ export default function App() {
         <PhoneApp instanceId="phone" width={width} />
       )}
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

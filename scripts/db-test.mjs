@@ -107,5 +107,19 @@ if (norm) {
   }
 }
 
+// Server contact rules = app contact rules (phone numbers, emails, links).
+if (process.argv[3]) {
+  const c = createRequire(path.join(process.argv[3], 'x.js'))(path.join(process.argv[3], 'data', 'contact.js'));
+  let same = 0;
+  for (const [text, expected] of c.CONTACT_SAMPLES) {
+    const r = await db.query('select public.has_contact($1) as h', [text]);
+    const server = r.rows[0].h;
+    const app = c.hasContactInfo(text);
+    if (server === expected && app === expected) same++;
+    else fail(`contact rule for "${text}": expected ${expected}, server ${server}, app ${app}`);
+  }
+  if (same === c.CONTACT_SAMPLES.length) pass(`contact rules match on the server and in the app (${same} samples: phones, emails and links refused; prices, sizes, years and models allowed)`);
+}
+
 console.log(fails ? `\n${fails} database checks failed.` : '\nAll database checks passed.');
 process.exit(fails ? 1 : 0);

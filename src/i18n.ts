@@ -7,6 +7,7 @@ import { S5 } from './strings5';
 import { S6 } from './strings6';
 import { S7 } from './strings7';
 import { S8 } from './strings8';
+import { S9 } from './strings9';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -170,7 +171,7 @@ export const S = {
   welcomeTitle: { en: "Buy and sell near you", ar: "اشترِ وبِع بالقرب منك" },
   welcomeSub: { en: "Used things from your neighbours.", ar: "أغراض مستعملة من جيرانك." },
   phoneLabel: { en: 'Your phone number', ar: 'رقم جوالك' },
-  phoneHint: { en: 'We send you a code to sign in.', ar: 'نرسل لك رمزًا لتسجيل الدخول.' },
+  phoneHint: { en: 'Demo: we send a code to this email to sign in.', ar: 'تجريبي: نرسل رمزًا إلى هذا البريد لتسجيل الدخول.' },
   continue: { en: 'Continue', ar: 'متابعة' },
   demoAccounts: { en: 'Demo accounts', ar: 'حسابات تجريبية' },
   demoAccountsHint: { en: 'Sign in with one tap to test.', ar: 'ادخل بلمسة واحدة للتجربة.' },
@@ -240,7 +241,8 @@ export const S = {
   reportSub: { en: 'Tell us what is wrong. We check every report.', ar: 'أخبرنا بالمشكلة. نراجع كل بلاغ.' },
   rScam: { en: 'Looks like a scam', ar: 'يبدو احتيالًا' },
   rWrong: { en: 'Wrong price or photos', ar: 'سعر أو صور غير صحيحة' },
-  rBanned: { en: 'Item not allowed', ar: 'غرض غير مسموح' },
+  rBanned: { en: 'Illegal item', ar: 'سلعة ممنوعة' },
+  rBlocked: { en: 'Reported after blocking', ar: 'بلاغ بعد الحظر' },
   rOther: { en: 'Something else', ar: 'سبب آخر' },
   reportSent: { en: 'Thanks. We will check this post.', ar: 'شكرًا. سنراجع هذا الإعلان.' },
   cancel: { en: 'Cancel', ar: 'إلغاء' },
@@ -593,7 +595,7 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6, ...S7, ...S8 };
+const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6, ...S7, ...S8, ...S9 };
 export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {

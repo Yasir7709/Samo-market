@@ -31,6 +31,8 @@ import { MyPost2, MyPosts2, NiceSale, SoldPrice2, WhoBought2 } from './msell';
 import { Help2, MarketTerms, Me2, Privacy, Purchases2, SavedSearches, SellerProfile } from './mme';
 import { CheckEmail, ForgotPassword, NewPassword, ServerSignup, ServerWelcome } from './sauth';
 import { ServerEditProfile } from './sprofile';
+import { AdminTicket, AdminTickets, ContactUs, MyTickets, NewTicket, TicketThread } from './mcontact';
+import { BlockedUsers, HelpPage, PrivacyPage, TermsPage, TermsUpdate } from './mprivacy';
 import { isServer } from '../data/mode';
 import { AdminDash2, AdminInterest, AdminPosts, AdminReports2, AdminSettings, AdminUser, AdminUsers2 } from './madmin';
 
@@ -57,7 +59,9 @@ const MARKET: Record<string, React.ComponentType<ScreenProps>> = {
 /** Real accounts (server mode): email and password instead of demo accounts and the 123456 code. */
 const ACCOUNTS: Record<string, React.ComponentType<ScreenProps>> = {
   signupEmail: ServerSignup, checkEmail: CheckEmail, forgotPassword: ForgotPassword, newPassword: NewPassword,
-  ...(isServer() ? { welcome: ServerWelcome, otp: ServerWelcome, signup: ServerSignup, editProfile: ServerEditProfile } : {}),
+  editProfile: ServerEditProfile, help: HelpPage, terms: TermsPage, privacy: PrivacyPage, termsUpdate: TermsUpdate, blockedUsers: BlockedUsers,
+  contactUs: ContactUs, newTicket: NewTicket, myTickets: MyTickets, ticket: TicketThread, adminTickets: AdminTickets, adminTicket: AdminTicket,
+  ...(isServer() ? { welcome: ServerWelcome, otp: ServerWelcome, signup: ServerSignup } : {}),
 };
 export const SCREENS: Record<string, React.ComponentType<ScreenProps>> = { ...BASE, ...MARKET, ...ACCOUNTS };
 
@@ -83,7 +87,7 @@ export function tabsFor(role: Role, store?: Store, open = false): TabDef[] {
       { id: 'adminPosts', title: { en: 'Posts', ar: 'المنشورات' }, icon: 'grid' },
       { id: 'adminUsers', title: { en: 'Users', ar: 'المستخدمون' }, icon: 'user' },
       { id: 'adminReports', title: { en: 'Reports', ar: 'البلاغات' }, icon: 'flag' },
-      { id: 'adminInterest', title: { en: 'Stores', ar: 'المتاجر' }, icon: 'store' },
+      { id: 'adminTickets', title: { en: 'Tickets', ar: 'التذاكر' }, icon: 'chat' },
       { id: 'adminSettings', title: { en: 'Settings', ar: 'الإعدادات' }, icon: 'settings' },
     ];
   }

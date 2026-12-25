@@ -6,7 +6,8 @@
 import { clockNow } from '../core/clock';
 import { normalizeDigits } from '../i18n';
 import { DAY, itemName, logAdmin, MIN, notify, notifyAdmins, state, uid, update } from './core';
-import type { AreaId, Condition, DB, Item, L10n, SavedSearch } from './types';
+import type { AreaId, Condition, DB, HideReason, Item, L10n, SavedSearch } from './types';
+import { blockedWith } from './privacy';
 
 // ---------- categories (Admin can rename, hide or add) ----------
 export const DEFAULT_CATS: { id: string; name: L10n; emoji: string; words: string[] }[] = [
@@ -32,9 +33,9 @@ export const catOf = (d: DB, id: string) => catList(d).find((c) => c.id === id) 
 
 /** Not allowed: shown in Help and as a report reason. */
 export const NOT_ALLOWED: L10n[] = [
-  { en: 'Weapons', ar: 'الأسلحة' }, { en: 'Alcohol', ar: 'الكحول' }, { en: 'Drugs', ar: 'المخدرات' }, { en: 'Medicines', ar: 'الأدوية' },
-  { en: 'Fake brands', ar: 'الماركات المقلدة' }, { en: 'Stolen things', ar: 'المسروقات' }, { en: 'ID or access cards', ar: 'الهويات وبطاقات الدخول' },
-  { en: 'SIM cards', ar: 'شرائح الاتصال' }, { en: 'Company property', ar: 'ممتلكات الشركات' },
+  { en: 'Weapons and ammunition', ar: 'الأسلحة والذخائر' }, { en: 'Alcohol and drugs', ar: 'الكحول والمخدرات' }, { en: 'Medicines', ar: 'الأدوية' },
+  { en: 'Stolen things', ar: 'المسروقات' }, { en: 'Company or employer property', ar: 'ممتلكات الشركات وجهات العمل' }, { en: 'ID cards and access passes', ar: 'الهويات وتصاريح الدخول' },
+  { en: 'SIM cards and numbers', ar: 'شرائح الاتصال والأرقام' }, { en: 'Anything prohibited in Saudi Arabia', ar: 'كل ما تمنعه أنظمة المملكة' },
 ];
 
 // ---------- conditions ----------
@@ -133,12 +134,11 @@ export type Filters = { q: string; cat: string; min: string; max: string; cond: 
 export const NO_FILTERS: Filters = { q: '', cat: '', min: '', max: '', cond: '', area: '', days: 0, leaving: false, photos: false, sort: 'new' };
 /** What shows on Home and in search: never removed, sold or hidden posts. */
 export function searchItems(d: DB, f: Filters, viewer?: string | null): Item[] {
-  const blocked = d.users.find((u) => u.id === viewer)?.blocked ?? [];
   const now = clockNow();
   const min = Number(normalizeDigits(f.min)) || 0;
   const max = Number(normalizeDigits(f.max)) || Infinity;
   const list = d.items.filter((it) =>
-    (it.status === 'active' || it.status === 'hold') && !it.hidden && !blocked.includes(it.sellerId)
+    (it.status === 'active' || it.status === 'hold') && !it.hidden && !blockedWith(d, viewer, it.sellerId)
     && (!f.cat || it.category === f.cat) && it.price >= min && it.price <= max && (!f.cond || it.condition === f.cond)
     && (!f.area || it.area === f.area) && (!f.days || now - it.createdAt <= f.days * DAY) && (!f.leaving || it.leavingSoon)
     && (!f.photos || it.photos.some((p) => !p.startsWith('art:') || true)) && (!f.q.trim() || matchesText(d, it, f.q)));
@@ -153,9 +153,9 @@ export function firstName(name?: string): string {
   return p.length > 1 && /^\d+$/.test(p[1]) ? `${p[0]} ${p[1]}` : p[0] || '';
 }
 
-export function similar(d: DB, it: Item, n = 6): Item[] {
+export function similar(d: DB, it: Item, n = 6, viewer?: string | null): Item[] {
   return d.items
-    .filter((x) => x.id !== it.id && x.status === 'active' && !x.hidden && x.sellerId !== it.sellerId)
+    .filter((x) => x.id !== it.id && x.status === 'active' && !x.hidden && x.sellerId !== it.sellerId && !blockedWith(d, viewer, x.sellerId))
     .map((x) => ({ x, s: (x.category === it.category ? 0 : 1000) + Math.abs(x.price - it.price) / Math.max(1, it.price) }))
     .sort((a, b) => a.s - b.s)
     .slice(0, n)
@@ -191,6 +191,8 @@ export const marketRepo = {
   // ---------- offers ----------
   makeOffer(chatId: string, from: string, amount: number) {
     if (!(amount > 0)) return;
+    const c0 = state.db.chats.find((x) => x.id === chatId);
+    if (!c0 || blockedWith(state.db, c0.buyerId, c0.sellerId)) return;
     update((d) => {
       const c = d.chats.find((x) => x.id === chatId);
       if (!c) return;
@@ -288,20 +290,45 @@ export const marketRepo = {
       d.storeWaitlist = [...new Set([...(d.storeWaitlist ?? []), userId])];
     });
   },
-  addStoreInterest(userId: string, x: { name: string; type: string; area: string; phone: string }) {
+  addStoreInterest(userId: string, x: { name: string; type: string; area: string }) {
     update((d) => {
       (d.storeInterest = d.storeInterest ?? []).unshift({ id: uid('si'), userId, ...x, at: clockNow() });
       notifyAdmins(d, { en: `Store interest: ${x.name}`, ar: `اهتمام بمتجر: ${x.name}` }, { screen: 'adminInterest' });
     });
   },
   // ---------- Admin ----------
-  adminHidePost(adminId: string, itemId: string, hide: boolean) {
+  adminHidePost(adminId: string, itemId: string, hide: boolean, reason: HideReason = 'other', message = '', note = '') {
     update((d) => {
       const it = d.items.find((x) => x.id === itemId);
       if (!it) return;
       Object.assign(it, { hidden: hide, hiddenBy: hide ? 'admin' : undefined });
-      if (hide) notify(d, it.sellerId, { en: `${itemName(it, 'en')} was hidden by Village Marketplace.`, ar: `أخفى سوق القرية ${itemName(it, 'ar')}.` });
+      if (hide) {
+        it.moderation = { reason, message: message.trim(), at: clockNow() };
+        notify(d, it.sellerId, { en: `Your post ${itemName(it, 'en')} was hidden. Tap to read why.`, ar: `تم إخفاء إعلانك ${itemName(it, 'ar')}. اضغط لمعرفة السبب.` }, { screen: 'myPost', params: { itemId } });
+      } else {
+        it.moderation = undefined;
+        notify(d, it.sellerId, { en: `Your post ${itemName(it, 'en')} is visible again.`, ar: `إعلانك ${itemName(it, 'ar')} ظاهر مرة أخرى.` }, { screen: 'myPost', params: { itemId } });
+      }
+      if (note.trim()) d.postNotes = [...(d.postNotes ?? []), { id: uid('pn'), postId: itemId, adminId, note: note.trim(), at: clockNow() }];
       logAdmin(d, adminId, hide ? 'hide_post' : 'show_post', itemName(it, 'en'));
+    });
+  },
+  /** After editing, the seller asks for a review; the post stays hidden until Admin shows it again. */
+  requestReview(itemId: string) {
+    update((d) => {
+      const it = d.items.find((x) => x.id === itemId);
+      if (!it || !it.hidden || it.hiddenBy !== 'admin' || !it.moderation) return;
+      it.moderation = { ...it.moderation, reviewRequestedAt: clockNow() };
+      notifyAdmins(d, { en: 'A hidden post was edited and waits for review.', ar: 'إعلان مخفي تم تعديله وينتظر المراجعة.' }, { screen: 'adminPosts' });
+    });
+  },
+  adminKeepHidden(adminId: string, itemId: string, message: string) {
+    update((d) => {
+      const it = d.items.find((x) => x.id === itemId);
+      if (!it || !it.moderation) return;
+      it.moderation = { ...it.moderation, reviewRequestedAt: undefined, message: message.trim() || it.moderation.message };
+      notify(d, it.sellerId, { en: `Your post ${itemName(it, 'en')} stays hidden. Tap to read why.`, ar: `يبقى إعلانك ${itemName(it, 'ar')} مخفيًا. اضغط لمعرفة السبب.` }, { screen: 'myPost', params: { itemId } });
+      logAdmin(d, adminId, 'keep_hidden', itemName(it, 'en'));
     });
   },
   adminWarn(adminId: string, userId: string, note: string) {
@@ -332,7 +359,7 @@ export const marketRepo = {
 /** After posting: alert people whose saved search matches the new post. */
 export function alertSavedSearches(d: DB, it: Item) {
   for (const s of d.savedSearches ?? []) {
-    if ((s.hits ?? []).includes(it.id) || !matchesSaved(d, s, it)) continue;
+    if ((s.hits ?? []).includes(it.id) || !matchesSaved(d, s, it) || blockedWith(d, s.userId, it.sellerId)) continue;
     s.hits = [...(s.hits ?? []), it.id];
     notify(d, s.userId, { en: `New post for your saved search "${s.q || 'all'}": ${itemName(it, 'en')}, SAR ${it.price}`, ar: `إعلان جديد لبحثك المحفوظ "${s.q || 'الكل'}": ${itemName(it, 'ar')}، ${it.price} ريال` }, { screen: 'item', params: { itemId: it.id } });
   }

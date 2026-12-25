@@ -60,14 +60,27 @@ export function MyPost2({ params }: ScreenProps) {
   const sale = it.saleId ? db.sales.find((s) => s.id === it.saleId) : undefined;
   const buyer = sale?.buyerId ? repo.user(sale.buyerId) : undefined;
   const open = it.status === 'active' || it.status === 'hold';
+  // Hidden by Admin: the reason and Admin's message; the seller edits and asks for a review (only Admin can show it again).
+  const adminHidden = !!it.hidden && it.hiddenBy === 'admin';
+  const removePost = async () => {
+    if (await app.confirm({ title: L.t('removePostQ'), text: L.t('removePostText'), yes: L.t('yesRemove'), danger: true })) {
+      repo.removeItem(it.id);
+      app.pop();
+    }
+  };
   return (
-    <Screen header={<Header title={title} sub={statusLabel(it, L) ?? ''} />} footer={open ? (
+    <Screen header={<Header title={title} sub={statusLabel(it, L) ?? ''} />} footer={adminHidden && open ? (
+      <View style={{ flexDirection: L.row, gap: 10 }}>
+        <Btn flex v="outline" icon="edit" title={L.t('hEditReview')} onPress={() => app.push('postEdit', { itemId: it.id, askReview: '1' })} />
+        <Btn flex v="danger" title={L.t('mRemovePost')} onPress={removePost} />
+      </View>
+    ) : open ? (
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: L.row, gap: 10 }}>
           <Btn flex v="outline" icon="edit" title={L.t('edit')} onPress={() => app.push('postEdit', { itemId: it.id })} />
           <Btn flex title={L.t('mRemovePost')} onPress={() => app.push('whoBought', { itemId: it.id })} />
         </View>
-        <Btn v="ghost" icon="send" title={L.t('mShareWhatsApp')} onPress={() => sharePost(it, L)} />
+        <Btn v="ghost" icon="send" title={L.t('shShare')} onPress={() => sharePost(it, L)} />
       </View>
     ) : null}>
       <Pressable onPress={() => app.viewPhotos(it.photos)}><Pic pic={it.photos[0]} w="100%" h={220} radius={12} /></Pressable>
@@ -75,8 +88,26 @@ export function MyPost2({ params }: ScreenProps) {
         <T size={22} w="b" color={C.primary}>{L.m(sale ? sale.price : it.price)}</T>
         {it.prevPrice && !sale ? <T size={15} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(it.prevPrice)}</T> : null}
       </View>
-      {(it.askedAt || it.hidden) && open ? (
-        <Notice style={{ marginTop: 12 }} title={L.t('mStillQ')} text={it.hidden ? (it.hiddenBy === 'admin' ? L.t('mHiddenAdmin') : L.t('mHiddenStale')) : undefined}>
+      {adminHidden ? (
+        <View style={{ marginTop: 12, backgroundColor: '#F3E3DA', borderRadius: 12, padding: 14, gap: 6 }}>
+          <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8 }}><Icon name="info" color={C.brown} /><T size={18} w="b" color={C.brown}>{L.t('hHiddenTitle')}</T></View>
+          {it.moderation ? (
+            <>
+              <T size={15}><T size={15} w="b">{`${L.t('hReason')}: `}</T>{L.t(`hR_${it.moderation.reason}` as 'hR_other')}</T>
+              {it.moderation.message ? (
+                <View style={{ backgroundColor: C.card, borderRadius: 10, padding: 10 }}>
+                  <T size={13} w="b" color={C.sub}>{L.t('hAdminMsg')}</T>
+                  <T size={15} style={{ marginTop: 2 }}>{it.moderation.message}</T>
+                </View>
+              ) : null}
+              <T size={13} color={C.sub}>{L.t('hDate', { d: dateLabel(it.moderation.at, L.lang) })}</T>
+              {it.moderation.reviewRequestedAt ? <T size={14} w="s" color={C.primary}>{L.t('hWaiting')}</T> : null}
+            </>
+          ) : null}
+        </View>
+      ) : null}
+      {!adminHidden && (it.askedAt || it.hidden) && open ? (
+        <Notice style={{ marginTop: 12 }} title={L.t('mStillQ')} text={it.hidden ? L.t('mHiddenStale') : undefined}>
           {it.hiddenBy !== 'admin' ? (
             <View style={{ flexDirection: L.row, gap: 8, marginTop: 10 }}>
               <Btn flex small title={L.t('mYes')} onPress={() => marketRepo.answerStill(it.id, 'yes')} />

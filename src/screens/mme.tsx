@@ -14,6 +14,8 @@ import { isServer } from '../data/mode';
 import { deleteAccount } from '../data/server/actions';
 import { signOut } from '../data/server/auth';
 import { ensureUser, loadAll, useNet } from '../data/server/sync';
+import { blockedWith } from '../data/privacy';
+import { useBlockFlow } from './mprivacy';
 import { ActivityIndicator } from 'react-native';
 import { areaName, dateLabel } from '../i18n';
 import { REFUND_RULES } from '../strings';
@@ -119,8 +121,7 @@ export function Me2(_: ScreenProps) {
             <Avatar name={u.name} size={56} />
             <View style={{ flex: 1 }}>
               <T size={18} w="b">{u.name}</T>
-              {u.phone ? <T ltr size={14} color={C.sub}>{'‎' + u.phone + '‎'}</T> : null}
-              {server && u.email ? <T ltr size={14} color={C.sub}>{u.email}</T> : null}
+              {u.email ? <T ltr size={14} color={C.sub}>{u.email}</T> : null}
               <T size={13} color={C.sub}>{r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')}</T>
             </View>
             <Icon name="edit" size={20} color={C.sub} />
@@ -134,6 +135,8 @@ export function Me2(_: ScreenProps) {
       <Row icon="bell" title={L.t('mSavedSearches')} sub={`${(db.savedSearches ?? []).filter((x) => x.userId === u.id).length}`} onPress={() => app.push('savedSearches')} />
       <Row icon="tag" title={L.t('mMyPurchases')} onPress={() => app.push('purchases')} />
       <Row icon="bell" title={L.t('mAlerts')} onPress={() => app.push('notices')} />
+      <Row icon="chat" title={L.t('cContactUs')} onPress={() => app.push('contactUs')} />
+      <Row icon="list" title={L.t('cMyTickets')} sub={(db.tickets ?? []).filter((t) => t.userId === u.id && t.status === 'answered').length ? L.t('cStatusAnswered') : undefined} onPress={() => app.push('myTickets')} />
       <Row icon="shield" title={L.t('help')} onPress={() => app.push('help')} />
       <Row icon="list" title={L.t('termsTitle')} onPress={() => app.push('terms')} />
       <Row icon="shield" title={L.t('mPrivacy')} onPress={() => app.push('privacy')} />
@@ -147,6 +150,8 @@ export function Me2(_: ScreenProps) {
           ) : <Row icon="store" title={L.t('addMyStore')} onPress={() => { repo.createStoreDraft(u.id); app.push('wizard'); }} />}
         </>
       ) : null}
+      <T size={17} w="b" style={{ marginTop: 18, marginBottom: 2 }}>{L.t('bSettings')}</T>
+      <Row icon="shield" title={L.t('bBlockedUsers')} sub={u.blocked.length ? String(u.blocked.length) : undefined} onPress={() => app.push('blockedUsers')} />
       <Gap h={16} />
       <LangChips />
       <View style={{ marginTop: 16 }}><SelectField label={L.t('myArea')} value={areaName(s.area, L.lang)} onPress={() => setAreaOpen(true)} /></View>
@@ -176,8 +181,11 @@ export function SellerProfile({ params }: ScreenProps) {
   useEffect(() => {
     if (isServer()) ensureUser(params.userId);
   }, [params.userId]);
+  const blockFlow = useBlockFlow();
   const u = repo.user(params.userId);
   if (!u) return null;
+  // Blocked (either way): the profile is not shown.
+  if (u.id !== app.session.userId && app.session.role !== 'admin' && blockedWith(db, app.session.userId, u.id)) return <Screen header={<Header title={L.t('mSeller')} />}><T>{L.t('bNotAvailable')}</T></Screen>;
   const r = rating(db, 'user', u.id);
   const soldN = itemsSold(db, u.id);
   const mine = app.session.userId === u.id || app.session.role === 'admin';
@@ -194,8 +202,9 @@ export function SellerProfile({ params }: ScreenProps) {
             <T size={13} color={C.sub}>{`${r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')} · ${L.t('mItemsSoldN', { n: soldN })}`}</T>
           </View>
         </View>
-        <T size={12} color={C.sub} style={{ marginTop: 8 }}>{L.t('mNoPhone')}</T>
+        <T size={12} color={C.sub} style={{ marginTop: 8 }}>{L.t('pOnlyChat')}</T>
       </Card>
+      {u.id !== app.session.userId && app.session.role !== 'admin' ? <Btn small v="ghost" icon="shield" style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', marginTop: 6 }} title={L.t('bBlockUser')} onPress={async () => { if (await blockFlow(u.id, firstName(u.name))) app.pop(); }} /> : null}
       {mine ? <TotalSoldCard userId={u.id} /> : null}
       {reviews.map((rv) => <T key={rv.id} size={14} color={C.sub} style={{ marginTop: 8 }}>{`${'★'.repeat(rv.stars)} ${rv.text.en ?? rv.text.ar ?? ''}`}</T>)}
       <T size={18} w="b" style={{ marginTop: 18, marginBottom: 10 }}>{L.t('mOtherItems')}</T>

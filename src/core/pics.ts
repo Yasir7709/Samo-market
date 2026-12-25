@@ -31,4 +31,4 @@ export function picStored(uri: string): string {
 }
 
 /** Private photos (chat photos on the server) are opened with a temporary link. Server mode fills this in. */
-export const picResolvers: { chat?: (path: string) => Promise<string> } = {};
+export const picResolvers: { chat?: (path: string) => Promise<string>; ticket?: (path: string) => Promise<string> } = {};

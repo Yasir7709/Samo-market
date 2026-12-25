@@ -14,9 +14,10 @@ import { sb } from './client';
 
 export const POST_BUCKET = 'post-photos';
 export const CHAT_BUCKET = 'chat-photos';
+export const TICKET_BUCKET = 'ticket-photos';
 export const publicUrl = (path: string) => `${SUPABASE_URL}/storage/v1/object/public/${POST_BUCKET}/${path}`;
 /** Paths saved in the app for photos already on the server. */
-export const isRemote = (p: string) => p.startsWith('http') || p.startsWith('chat:');
+export const isRemote = (p: string) => p.startsWith('http') || p.startsWith('chat:') || p.startsWith('ticket:');
 export const pathFromUrl = (url: string) => url.split(`/object/public/${POST_BUCKET}/`)[1] ?? null;
 
 function size(uri: string): Promise<{ w: number; h: number }> {
@@ -89,20 +90,39 @@ export async function uploadChatPhotos(me: string, chatId: string, msgId: string
   return out;
 }
 
+/** Ticket photos: "<my id>/<ticket id>/<file>" in the private bucket (only that person and Admin can open them). */
+export async function uploadTicketPhotos(me: string, ticketId: string, msgId: string, pics: string[]): Promise<string[]> {
+  const out: string[] = [];
+  let i = 0;
+  for (const p of pics) {
+    if (p.startsWith('ticket:')) {
+      out.push(p.slice(7));
+      continue;
+    }
+    const { full } = await preparePhoto(p);
+    const path = `${me}/${ticketId}/${msgId}-${i++}.jpg`;
+    await uploadFile(TICKET_BUCKET, path, full);
+    out.push(path);
+  }
+  return out;
+}
+
 // Temporary links for private chat photos (1 hour), kept for 50 minutes.
 const signed = new Map<string, { url: string; until: number }>();
-export async function chatPhotoUrl(path: string): Promise<string> {
-  const hit = signed.get(path);
+export async function chatPhotoUrl(path: string, bucket = CHAT_BUCKET): Promise<string> {
+  const key = bucket + '/' + path;
+  const hit = signed.get(key);
   if (hit && hit.until > Date.now()) return hit.url;
-  const { data, error } = await sb().storage.from(CHAT_BUCKET).createSignedUrl(path, 3600);
+  const { data, error } = await sb().storage.from(bucket).createSignedUrl(path, 3600);
   if (error || !data?.signedUrl) throw error ?? new Error('no_url');
-  signed.set(path, { url: data.signedUrl, until: Date.now() + 50 * 60 * 1000 });
+  signed.set(key, { url: data.signedUrl, until: Date.now() + 50 * 60 * 1000 });
   return data.signedUrl;
 }
+export const ticketPhotoUrl = (path: string) => chatPhotoUrl(path, TICKET_BUCKET);
 
 /** Delete every file in my own folders (before deleting the account). */
 export async function deleteMyFiles(me: string) {
-  for (const bucket of [POST_BUCKET, CHAT_BUCKET]) {
+  for (const bucket of [POST_BUCKET, CHAT_BUCKET, TICKET_BUCKET]) {
     const folders = bucket === POST_BUCKET ? [me] : [me, ...(await listNames(bucket, me)).map((n) => `${me}/${n}`)];
     for (const folder of folders) {
       const names = await listNames(bucket, folder);

@@ -74,9 +74,11 @@ export function sb(): SupabaseClient {
 }
 
 /** Plain-language reason for an error (never the raw technical text). */
-export function errorKind(e: any): 'offline' | 'auth' | 'too_fast' | 'not_allowed' | 'exists' | 'weak' | 'unconfirmed' | 'missing_setup' | 'other' {
+export function errorKind(e: any): 'contact_info' | 'too_many' | 'offline' | 'auth' | 'too_fast' | 'not_allowed' | 'exists' | 'weak' | 'unconfirmed' | 'missing_setup' | 'other' {
   const m = String(e?.message ?? e ?? '').toLowerCase();
   const code = String(e?.code ?? '');
+  if (m.includes('contact_info')) return 'contact_info';
+  if (m.includes('too_many')) return 'too_many';
   if (m.includes('network') || m.includes('fetch') || m.includes('timeout') || m.includes('offline')) return 'offline';
   if (m.includes('too_fast') || m.includes('rate limit') || code === '429') return 'too_fast';
   if (m.includes('invalid login') || m.includes('invalid_credentials')) return 'auth';

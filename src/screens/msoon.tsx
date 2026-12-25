@@ -1,6 +1,6 @@
 /**
  * "Stores are coming soon": one calm olive page with a shop illustration, "Tell me when it opens" and a small
- * "I own a store" link (store name, type, area, phone → Admin's store interest list). No other text, no fake stores, no date.
+ * "I own a store" link (store name, type, area → Admin's store interest list; Admin sees the account email). No other text, no fake stores, no date.
  * Old store links open this page while stores are locked.
  */
 import React, { useState } from 'react';
@@ -39,7 +39,7 @@ export function StoresSoon({ inline }: { inline?: boolean }) {
   const db = useDB();
   const me = app.session.userId;
   const [form, setForm] = useState(false);
-  const [f, setF] = useState({ name: '', type: 'bakery', area: app.session.area as string, phone: '' });
+  const [f, setF] = useState({ name: '', type: 'bakery', area: app.session.area as string });
   const joined = !!me && (db.storeWaitlist ?? []).includes(me);
   const body = (
     <View style={{ backgroundColor: '#EEF1E4', borderRadius: 18, paddingVertical: 34, paddingHorizontal: 20, alignItems: 'center', gap: 14, marginTop: inline ? 16 : 0 }}>
@@ -57,9 +57,8 @@ export function StoresSoon({ inline }: { inline?: boolean }) {
       <ChipRow>{TYPES.map((t) => <Chip key={t.id} title={L.tr(t.name)} selected={f.type === t.id} onPress={() => setF({ ...f, type: t.id })} />)}</ChipRow>
       <T size={15} w="s" style={{ marginTop: 10, marginBottom: 6 }}>{L.t('mStoreArea')}</T>
       <ChipRow>{AREAS.map((a) => <Chip key={a.id} title={L.tr(a.short)} selected={f.area === a.id} onPress={() => setF({ ...f, area: a.id })} />)}</ChipRow>
-      <Field style={{ marginTop: 10 }} label={L.t('mStorePhone')} value={f.phone} onChangeText={(t) => setF({ ...f, phone: t.replace(/[^\d+\s]/g, '') })} keyboardType="phone-pad" dir="ltr" />
-      <Btn style={{ marginTop: 14 }} title={L.t('mSend')} disabled={!f.name.trim() || f.phone.replace(/\D/g, '').length < 9} onPress={() => {
-        if (me) marketRepo.addStoreInterest(me, { name: f.name.trim(), type: f.type, area: f.area, phone: f.phone.trim() });
+      <Btn style={{ marginTop: 14 }} title={L.t('mSend')} disabled={!f.name.trim()} onPress={() => {
+        if (me) marketRepo.addStoreInterest(me, { name: f.name.trim(), type: f.type, area: f.area });
         setForm(false);
         app.toast(L.t('mInterestThanks'));
       }} />

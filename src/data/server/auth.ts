@@ -6,9 +6,10 @@
 import { AppState, Linking, Platform } from 'react-native';
 import { AUTH_REDIRECT, MIN_PASSWORD } from '../../config/server';
 import type { AreaId, Lang } from '../types';
-import { installServerActions, retryWaiting } from './actions';
+import { TERMS_VERSION } from '../../terms';
+import { installServerActions, installServerTickets, retryWaiting } from './actions';
 import { errorKind, sb } from './client';
-import { chatPhotoUrl } from './photos';
+import { chatPhotoUrl, ticketPhotoUrl } from './photos';
 import { picResolvers } from '../../core/pics';
 import { loadAll, net, setNet, signedOut, startFor } from './sync';
 
@@ -21,7 +22,7 @@ export async function signUp(p: { email: string; password: string; firstName: st
   if (p.password.length < MIN_PASSWORD) return { ok: false, kind: 'short' };
   const { data, error } = await sb().auth.signUp({
     email: p.email.trim(), password: p.password,
-    options: { data: { first_name: p.firstName.trim().slice(0, 40), area: p.area, lang: p.lang }, emailRedirectTo: redirect() },
+    options: { data: { first_name: p.firstName.trim().slice(0, 40), area: p.area, lang: p.lang, terms_version: TERMS_VERSION }, emailRedirectTo: redirect() },
   });
   if (error) return { ok: false, kind: errorKind(error) };
   // Email confirmation ON: no session until the link in the email is opened.
@@ -89,7 +90,9 @@ export async function initServer() {
   if (started) return;
   started = true;
   installServerActions();
-  picResolvers.chat = chatPhotoUrl;
+  installServerTickets();
+  picResolvers.chat = (p) => chatPhotoUrl(p);
+  picResolvers.ticket = ticketPhotoUrl;
   const client = sb();
   client.auth.onAuthStateChange((event, session) => {
     if (event === 'PASSWORD_RECOVERY') setNet({ recovery: true });

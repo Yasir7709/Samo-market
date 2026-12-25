@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from '../terms';
 /**
  * Shared state and rules for the data layer: saving, time, store hours, staff availability, balance and prices.
  * Screens use repo.ts (which re-exports this and db.ts).
@@ -362,6 +363,14 @@ export function normalize(d: DB): DB {
       demoDiscount(d);
       demoPapers(d.stores, clockNow());
       clearSaleFees(d);
+      // No phone numbers in the marketplace (store owners keep theirs while stores are locked); login is by email.
+      d.users.forEach((u) => {
+        if (!u.storeId) u.phone = '';
+        if (u.demo && !u.termsVersion) u.termsVersion = TERMS_VERSION;
+        if (!u.email && u.demo) u.email = `${u.id.replace(/^u_/, '')}@example.com`;
+      });
+      d.items.forEach((it) => { delete (it as any).whatsapp; });
+      (d.storeInterest ?? []).forEach((x) => { delete (x as any).phone; });
       d.patch = PATCH;
     }
   } catch {

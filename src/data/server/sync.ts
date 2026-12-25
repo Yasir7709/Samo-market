@@ -9,7 +9,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { useSyncExternalStore } from 'react';
 import { emit, scheduleSave, state, storage, textOf } from '../core';
 import { makeSeed } from '../seed';
-import type { AreaId, Chat, Condition, DB, Item, Message, Notice, Report, Review, Sale, SavedSearch, User } from '../types';
+import type { AreaId, Chat, Condition, DB, HideReason, Item, Message, Notice, Report, Review, Sale, SavedSearch, Ticket, TicketMsg, User } from '../types';
 import { errorKind, sb } from './client';
 import { publicUrl } from './photos';
 
@@ -61,6 +61,7 @@ const side = {
   offers: new Map<string, { amount: number; status: 'pending' | 'accepted' | 'declined' | 'countered'; postId: string | null; chatId: string; from: string | null; at: number }>(),
   saved: new Set<string>(),
   posts: new Map<string, any>(),
+  moderation: new Map<string, { reason: HideReason; message: string; at: number; reviewRequestedAt?: number }>(),
 };
 
 /** An empty data copy: no sample posts, people or stores (demo data is never used or uploaded in server mode). */
@@ -79,7 +80,7 @@ export function emptyDb(keep?: Partial<DB>): DB {
 export function toUser(p: any, priv?: any, prev?: User): User {
   const me = status.me;
   return {
-    id: p.id, name: p.first_name || '', phone: priv?.phone ?? (p.id === me ? prev?.phone ?? '' : ''), email: priv?.email ?? (p.id === me ? prev?.email : undefined),
+    id: p.id, name: p.first_name || '', phone: '', email: priv?.email ?? (p.id === me ? prev?.email : undefined), termsVersion: priv?.terms_version ?? (p.id === me ? prev?.termsVersion : undefined),
     area: (p.area ?? 'rsi') as AreaId, lang: p.lang, blocked: p.id === me ? prev?.blocked ?? [] : [], createdAt: ms(p.created_at),
     admin: p.id === me ? status.admin : undefined,
     suspended: priv?.suspended_at ? { reason: priv.suspend_note ?? '', at: ms(priv.suspended_at) } : p.id === me ? prev?.suspended : undefined,
@@ -107,9 +108,10 @@ export function toItem(p: any, d: DB = state.db): Item {
     condition: p.condition as Condition, category: p.category, area: p.area as AreaId, leavingSoon: !!p.leaving_soon, leaveBy: ms(p.leave_by) || undefined,
     photos: photos.map((x) => publicUrl(x.path)), thumbs: photos.map((x) => publicUrl(x.thumb ?? x.path)),
     status: p.status === 'hold' && !holding ? 'active' : p.status, hold: holding ? { buyerId: h && h.until > Date.now() ? h.buyerId : '', until, startedAt: ms(p.hold_started) } : undefined,
-    createdAt: ms(p.created_at), savedBy: side.saved.has(p.id) && status.me ? [status.me] : [], saleId: sale?.id, issue: p.issue ?? undefined, whatsapp: !!p.whatsapp,
+    createdAt: ms(p.created_at), savedBy: side.saved.has(p.id) && status.me ? [status.me] : [], saleId: sale?.id, issue: p.issue ?? undefined,
     prevPrice: num(p.prev_price), askedAt: ms(p.asked_at) || undefined, confirmedAt: ms(p.confirmed_at) || undefined, hidden: !!p.hidden, hiddenBy: p.hidden_by ?? undefined,
     removedAt: ms(p.removed_at) || undefined, offer: acceptedOffer(p.id),
+    moderation: p.hidden && p.hidden_by === 'admin' ? side.moderation.get(p.id) : undefined,
   };
 }
 function toMessage(m: any): Message {
@@ -136,6 +138,34 @@ function toSale(s: any, price?: any): Sale {
 const toReview = (r: any): Review => ({ id: r.id, target: 'user', targetId: r.to_id, byUserId: r.from_id ?? 'deleted', ref: r.sale_id, stars: r.stars, text: textOf(r.body || ' '), at: ms(r.created_at) });
 const toNotice = (n: any): Notice => ({ id: n.id, userId: n.user_id, text: { en: n.text_en, ar: n.text_ar }, at: ms(n.created_at), link: n.link ?? undefined });
 const toReport = (r: any): Report => ({ id: r.id, kind: r.kind, targetId: r.target_id, by: r.reporter_id ?? 'deleted', reason: r.reason, note: r.note ?? undefined, at: ms(r.created_at), status: r.status, chatId: r.chat_id ?? undefined, closedNote: r.closed_note ?? undefined });
+const toModeration = (m: any) => ({ reason: m.reason as HideReason, message: m.message ?? '', at: ms(m.hidden_at), reviewRequestedAt: ms(m.review_requested_at) || undefined });
+const ticketPhoto = (p: string) => 'ticket:' + p;
+export const toTicketMsg = (m: any): TicketMsg => ({ id: m.id, from: m.author_id ?? 'deleted', fromAdmin: !!m.from_admin, body: m.body ?? '', photos: (m.photos ?? []).map(ticketPhoto), at: ms(m.created_at) });
+export const toTicket = (t: any, msgs: TicketMsg[]): Ticket => ({
+  id: t.id, number: Number(t.number), userId: t.user_id, subject: t.subject, status: t.status, userName: t.user_name ?? '', userEmail: t.user_email ?? '',
+  appVersion: t.app_version ?? '', device: t.device_model ?? '', os: t.os_version ?? '', lang: t.lang === 'en' ? 'en' : 'ar', createdAt: ms(t.created_at), updatedAt: ms(t.updated_at), messages: msgs,
+});
+/** Tickets: mine, or all for Admin (with Admin's private notes, which only Admin can read). */
+export async function loadTickets(d?: DB) {
+  const c = sb();
+  const list = await rows(c.from('tickets').select('*').order('updated_at', { ascending: false }).limit(300));
+  const msgs: any[] = [];
+  for (const part of chunks(list.map((t) => t.id), 50)) msgs.push(...(await rows(c.from('ticket_messages').select('*').in('ticket_id', part).order('created_at'))));
+  const notes = status.admin ? await rows(c.from('ticket_notes').select('*').order('created_at')) : [];
+  const by = new Map<string, TicketMsg[]>();
+  msgs.forEach((m) => { if (!by.has(m.ticket_id)) by.set(m.ticket_id, []); by.get(m.ticket_id)!.push(toTicketMsg(m)); });
+  const apply1 = (x: DB) => {
+    const waiting = (x.tickets ?? []).flatMap((t) => t.messages.filter((m) => m.state).map((m) => ({ t: t.id, m })));
+    x.tickets = list.map((t) => {
+      const got = by.get(t.id) ?? [];
+      return toTicket(t, [...got, ...waiting.filter((w) => w.t === t.id && !got.some((g) => g.id === w.m.id)).map((w) => w.m)]);
+    });
+    x.ticketNotes = notes.map((n) => ({ id: n.id, ticketId: n.ticket_id, adminId: n.admin_id ?? '', body: n.body, at: ms(n.created_at) }));
+  };
+  if (d) apply1(d);
+  else apply((x) => apply1(x));
+}
+
 const toSearch = (s: any): SavedSearch => ({ id: s.id, userId: s.user_id, q: s.q ?? '', cat: s.cat ?? undefined, min: num(s.min_price), max: num(s.max_price), cond: s.cond ?? undefined, area: s.area ?? undefined, at: ms(s.created_at) });
 
 /** Put items into the copy (keeps the order of the list; new ones go first). */
@@ -215,13 +245,13 @@ export function loadAll(): Promise<void> {
     if (status.phase !== 'ready') setNet({ phase: 'loading' });
     try {
       const c = sb();
-      const [isAdmin, cats, settings, myProf, myPriv, blocks, chatsRows, myPosts, saved, salesRows, priceRows, ratings, notes, searches, interest, holds] = await Promise.all([
+      const [isAdmin, cats, settings, myProf, myPriv, blocks, chatsRows, myPosts, saved, salesRows, priceRows, ratings, notes, searches, interest, holds, moderation] = await Promise.all([
         c.rpc('is_admin').then((r) => !!r.data),
         rows(c.from('categories').select('*').order('sort')),
         rows(c.from('settings').select('key, value')),
         rows(c.from('profiles').select('*').eq('id', me)),
         rows(c.from('private_profiles').select('*').eq('user_id', me)),
-        rows(c.from('blocks').select('blocked_id').eq('blocker_id', me)),
+        Promise.resolve(c.rpc('my_blocked_users')).then((r) => { if (r.error) throw r.error; return (r.data ?? []) as any[]; }),
         rows(c.from('chats').select('*').or(`buyer_id.eq.${me},seller_id.eq.${me}`).order('last_at', { ascending: false }).limit(300)),
         rows(c.from('posts').select('*').eq('seller_id', me).order('created_at', { ascending: false }).limit(500)),
         rows(c.from('saved_items').select('post_id').eq('user_id', me)),
@@ -232,8 +262,10 @@ export function loadAll(): Promise<void> {
         rows(c.from('saved_searches').select('*').eq('user_id', me)),
         rows(c.from('store_interest').select('*').order('created_at', { ascending: false }).limit(500)),
         rows(c.from('holds').select('*').is('ended_at', null)),
+        rows(c.from('post_moderation').select('*').limit(1000)),
       ]);
       setNet({ admin: isAdmin });
+      side.moderation = new Map(moderation.map((m) => [m.post_id, toModeration(m)]));
       const chatIds = chatsRows.map((x) => x.id);
       const msgs: any[] = [];
       const offers: any[] = [];
@@ -258,7 +290,7 @@ export function loadAll(): Promise<void> {
       d.notices = notes.map(toNotice).reverse();
       d.savedSearches = searches.map(toSearch);
       d.storeWaitlist = interest.filter((x) => x.kind === 'waitlist').map((x) => x.user_id);
-      d.storeInterest = interest.filter((x) => x.kind === 'owner').map((x) => ({ id: x.id, userId: x.user_id, name: x.store_name ?? '', type: x.store_type ?? '', area: x.area ?? '', phone: x.phone ?? '', at: ms(x.created_at) }));
+      d.storeInterest = interest.filter((x) => x.kind === 'owner').map((x) => ({ id: x.id, userId: x.user_id, name: x.store_name ?? '', type: x.store_type ?? '', area: x.area ?? '', at: ms(x.created_at) }));
       const byChat = new Map<string, Message[]>();
       msgs.forEach((m) => { if (!byChat.has(m.chat_id)) byChat.set(m.chat_id, []); byChat.get(m.chat_id)!.push(toMessage(m)); });
       // Messages still waiting to be sent stay in their chat.
@@ -269,10 +301,13 @@ export function loadAll(): Promise<void> {
       // Me
       const meUser = myProf[0] ? toUser(myProf[0], myPriv[0], prev.users.find((u) => u.id === me)) : undefined;
       if (meUser) {
-        meUser.blocked = blocks.map((b) => b.blocked_id);
+        meUser.blocked = blocks.map((b) => b.id);
         meUser.admin = isAdmin;
         d.users.push(meUser);
       }
+      // People I blocked: only their first name, for Me > Blocked users (their posts and profile stay hidden).
+      blocks.forEach((b) => { if (!d.users.some((u) => u.id === b.id)) d.users.push({ id: b.id, name: b.first_name ?? '', phone: '', area: 'rsi', blocked: [], createdAt: 0 }); });
+      await loadTickets(d);
 
       // Posts: mine, saved, in my chats, bought.
       const postIds = uniq([...saved.map((x) => x.post_id), ...chatsRows.map((x) => x.post_id), ...salesRows.map((x) => x.post_id)]).filter((id) => !myPosts.some((p) => p.id === id));
@@ -308,13 +343,17 @@ export function loadAll(): Promise<void> {
 /** Admin lists: all people (with private details), all reports, recent posts and Admin actions. */
 async function loadAdmin(d: DB) {
   const c = sb();
-  const [profiles, privs, reports, actions, posts] = await Promise.all([
+  const [profiles, privs, reports, actions, posts, notes, counts] = await Promise.all([
     rows(c.from('profiles').select('*').order('created_at', { ascending: false }).limit(1000)),
     rows(c.from('private_profiles').select('*').limit(1000)),
     rows(c.from('reports').select('*').order('created_at', { ascending: false }).limit(300)),
     rows(c.from('admin_actions').select('*').order('created_at', { ascending: false }).limit(100)),
     rows(c.from('posts').select('*').order('created_at', { ascending: false }).limit(500)),
+    rows(c.from('post_admin_notes').select('*').order('created_at', { ascending: false }).limit(500)),
+    Promise.resolve(c.rpc('admin_block_counts')).then((r) => (r.data ?? []) as any[]),
   ]);
+  d.postNotes = notes.map((n) => ({ id: n.id, postId: n.post_id, adminId: n.admin_id ?? '', note: n.note, at: ms(n.created_at) }));
+  d.blockCounts = Object.fromEntries(counts.map((x) => [x.user_id, Number(x.blocked_by)]));
   const priv = new Map(privs.map((p) => [p.user_id, p]));
   putUsers(d, profiles.map((p) => toUser(p, priv.get(p.id), d.users.find((u) => u.id === p.id))));
   d.reports = reports.map(toReport);
@@ -466,6 +505,14 @@ export function startLive() {
       else side.holds.delete(h.post_id);
       remapItem(h.post_id);
     })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, () => { loadTickets().catch(() => {}); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'ticket_messages' }, () => { loadTickets().catch(() => {}); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'post_moderation' }, (e: any) => {
+      const m = e.new ?? e.old;
+      if (!m?.post_id) return;
+      if (e.new) side.moderation.set(m.post_id, toModeration(e.new));
+      remapItem(m.post_id);
+    })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${me}` }, (e: any) => {
       const n = toNotice(e.new);
       apply((d) => { if (!d.notices.some((x) => x.id === n.id)) d.notices.push(n); });
@@ -489,7 +536,7 @@ const cacheKey = (me: string) => `village-server-cache-${me}`;
 export async function startFor(me: string) {
   if (status.me === me && status.phase !== 'signedOut') return;
   stopLive();
-  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear();
+  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear(); side.moderation.clear();
   setNet({ me, phase: 'loading', error: undefined });
   storage.key = cacheKey(me);
   try {

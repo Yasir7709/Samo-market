@@ -19,6 +19,13 @@ export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_m5IDSWQyyg-r3pswbqw5OQ_U
 export const APP_SCHEME = 'villagemarket';
 export const AUTH_REDIRECT = `${APP_SCHEME}://auth`;
 
+/**
+ * The web address for shared posts, e.g. 'https://villagemarket.example'. EMPTY NOW: while empty, sharing sends the
+ * text only (title, price, area) and never a link, so nobody gets a broken link. When the share page is hosted
+ * (see README "Share page"), put the address here: links become SHARE_BASE_URL + '/p/' + the post's random id.
+ */
+export const SHARE_BASE_URL = '';
+
 /** Apple and Google sign-in are prepared but hidden. Turn on only after adding them in Supabase
  *  (Authentication > Providers) and, for Apple, the paid Apple account (Sign in with Apple capability). */
 export const SOCIAL_LOGIN_ENABLED = false;

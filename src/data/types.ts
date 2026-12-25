@@ -31,6 +31,7 @@ export interface User {
   deleted?: boolean;
   warnings?: { at: number; note: string; by: string }[];
   lang?: Lang;
+  termsVersion?: string; // the terms version this person accepted
   /** Server mode: public numbers kept by the server (other people's sales are never downloaded). */
   soldCount?: number;
   ratingAvg?: number;
@@ -70,6 +71,8 @@ export interface Item {
   confirmedAt?: number; // seller answered "Yes, still available"
   hidden?: boolean; // hidden after 21 days with no answer, or by Admin (kept in My posts)
   hiddenBy?: 'stale' | 'admin';
+  /** Hidden by Admin: the reason and Admin's message for the seller (Admin's private note is kept apart). */
+  moderation?: { reason: HideReason; message: string; at: number; reviewRequestedAt?: number };
   offer?: { buyerId: string; price: number }; // accepted offer (fills the sold price)
 }
 
@@ -80,7 +83,7 @@ export interface Message {
   at: number;
   photo?: Pic;
   photos?: Pic[]; // several photos in one message
-  offer?: { amount: number; status: 'pending' | 'accepted' | 'declined' | 'countered' }; // "Make an offer"
+  offer?: { amount: number; status: 'pending' | 'accepted' | 'declined' | 'countered' | 'cancelled' }; // "Make an offer"
   offerId?: string; // server mode
   state?: 'sending' | 'failed'; // server mode: waiting to send, or "Not sent" (Try again)
 }
@@ -480,16 +483,51 @@ export interface SavedSearch {
   hits?: string[]; // items already alerted
 }
 
+export type HideReason = 'not_allowed' | 'misleading' | 'spam' | 'wrong_category' | 'contact_info' | 'other';
+export type TicketSubject = 'account' | 'post' | 'user' | 'app_error' | 'suggestion' | 'other';
+export type TicketStatus = 'open' | 'answered' | 'closed';
+export interface TicketMsg {
+  id: string;
+  from: string;
+  fromAdmin: boolean;
+  body: string;
+  photos: Pic[];
+  at: number;
+  state?: 'sending' | 'failed';
+}
+/** "Contact us" ticket: only that person and Admin can see it. Admin's notes stay with Admin. */
+export interface Ticket {
+  id: string;
+  number: number;
+  userId: string;
+  subject: TicketSubject;
+  status: TicketStatus;
+  userName: string;
+  userEmail: string;
+  appVersion: string;
+  device: string;
+  os: string;
+  lang: Lang;
+  createdAt: number;
+  updatedAt: number;
+  messages: TicketMsg[];
+}
+
 export interface DB {
   version: number;
   patch?: number;
   locks?: SlotLock[];
   savedSearches?: SavedSearch[];
-  storeInterest?: { id: string; userId: string; name: string; type: string; area: string; phone: string; at: number }[];
+  storeInterest?: { id: string; userId: string; name: string; type: string; area: string; at: number }[];
+  blockCounts?: Record<string, number>; // server mode, Admin only: how many different people blocked each user
   storeWaitlist?: string[]; // users who tapped "Tell me when it opens"
   drafts?: Record<string, { title: string; price: string; category?: string; condition?: Condition; issue?: string; description: string; area?: AreaId; leavingSoon: boolean; photos: Pic[]; whatsapp?: boolean; at: number }>;
   recentSearches?: Record<string, string[]>;
   catList?: { id: string; name: L10n; emoji: string; hidden?: boolean }[]; // categories (Admin can edit)
+  tickets?: Ticket[];
+  ticketNotes?: { id: string; ticketId: string; adminId: string; body: string; at: number }[]; // Admin only
+  postNotes?: { id: string; postId: string; adminId: string; note: string; at: number }[]; // Admin only
+  ticketDrafts?: Record<string, { id: string; subject: TicketSubject | ''; body: string; photos: Pic[] }>; // kept if sending fails
   clockOffset?: number; // demo: Admin moved time forward by this many ms // small data updates applied once (keeps saved stores, orders and balances)
   users: User[];
   items: Item[];

@@ -17,6 +17,7 @@ import { DoneBar, dismissThen } from '../ui/keyboard';
 import { AppCtx, ConfirmRequest, Ctx, makeL, PayRequest, Route, Session, ToastOpts } from './ctx';
 import { playChime } from './sound';
 import { isServer } from '../data/mode';
+import { TERMS_VERSION } from '../terms';
 import { netHooks, setNet, useNet } from '../data/server/sync';
 import { backOnline } from '../data/server/auth';
 import { ActivityIndicator } from 'react-native';
@@ -146,6 +147,24 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     setTab(firstTab(role));
     setStack(id ? [{ key: rk(), name: 'main' }] : [{ key: rk(), name: 'welcome' }]);
   }, [server, netSt.me, netSt.admin, netSt.phase, !!session]);
+  // A shared post link (villagemarket://p/<id>, also used by the share page's "Open in app") opens the post.
+  useEffect(() => {
+    if (Platform.OS === 'web' || !session?.userId) return;
+    let Lk: any = null;
+    try { Lk = require('react-native').Linking; } catch { Lk = null; }
+    if (!Lk) return;
+    const open = (url?: string | null) => { const m = (url ?? '').match(/\/p\/([0-9a-zA-Z_-]{6,64})/); if (m) setStack((st) => [...st, { key: rk(), name: 'item', params: { itemId: m[1] } }]); };
+    Lk.getInitialURL().then(open, () => {});
+    const sub = Lk.addEventListener('url', (e: any) => open(e.url));
+    return () => sub?.remove?.();
+  }, [session?.userId]);
+  // New terms: show them and ask again (the accepted version and date are saved).
+  const meTerms = session?.userId ? db.users.find((u) => u.id === session.userId)?.termsVersion : undefined;
+  const meLoaded = !!(session?.userId && db.users.some((u) => u.id === session.userId));
+  useEffect(() => {
+    if (!session?.userId || !meLoaded || meTerms === TERMS_VERSION || session.role === 'store') return;
+    setStack((st) => (st.some((r) => r.name === 'termsUpdate') ? st : [...st, { key: rk(), name: 'termsUpdate' }]));
+  }, [session?.userId, meLoaded, meTerms]);
   useEffect(() => {
     if (server && netSt.recovery) setStack((st) => (st.some((r) => r.name === 'newPassword') ? st : [...st, { key: rk(), name: 'newPassword' }]));
   }, [server, netSt.recovery]);

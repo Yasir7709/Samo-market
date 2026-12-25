@@ -5,11 +5,11 @@ const fs = require('fs');
 const path = require('path');
 const { loadTable } = require('./check-strings.js');
 
-const FILES = ['mhome.tsx', 'mpost.tsx', 'msell.tsx', 'mme.tsx', 'item.tsx', 'chat.tsx', 'auth.tsx', 'shared.tsx', 'bits.tsx', 'madmin.tsx'];
+const FILES = ['mhome.tsx', 'mpost.tsx', 'msell.tsx', 'mme.tsx', 'item.tsx', 'chat.tsx', 'auth.tsx', 'shared.tsx', 'bits.tsx', 'madmin.tsx', 'mcontact.tsx', 'mprivacy.tsx', 'sauth.tsx', 'sprofile.tsx'];
 // From me.tsx only the language and auto-translate parts are used now (the old Me page stays in the code, unused).
 const EXTRA_KEYS = ['language', 'autoTranslate', 'autoTranslateSub', 'trStatusLbl', 'trReady', 'trNotDownloaded', 'trDownloading', 'trSlow', 'trUnsupported', 'downloadBtn', 'tryAgain', 'trHelpIos', 'trHelpAndroid'];
 // Keys used only inside "stores open" branches, or that name the Stores tab / Coming soon page itself.
-const STORE_ONLY = new Set(['myOrders', 'myStore', 'openStoreMode', 'continueSetup', 'addMyStore', 'refundsLbl', 'mStores', 'mSoon', 'mStoresSoonTitle', 'mDemoStores', 'mDemoStoresSub', 'mInterest', 'mWaitlistN', 'adminDash', 'storeSub', 'storeTitle', 'payWith', 'payMethodNote', 'refundBox', 'refundBoxOrder']);
+const STORE_ONLY = new Set(['myOrders', 'myStore', 'openStoreMode', 'continueSetup', 'addMyStore', 'refundsLbl', 'mStores', 'mSoon', 'mStoresSoonTitle', 'mDemoStores', 'mDemoStoresSub', 'mInterest', 'mWaitlistN', 'adminDash', 'storeSub', 'storeTitle', 'payWith', 'payMethodNote', 'refundBox', 'refundBoxOrder', 'aStoreInterest']);
 const BAD_EN = /\b(fee|fees|free|owe|owes|owed|balance|payment|payments|refund|refunds|order|orders|booking|bookings|store|stores|checkout|cart)\b/i;
 const BAD_AR = /(رسوم|مجان|عليك|رصيد|استرداد|الطلبات|طلبك|طلباتي|الحجوزات|متجر|المتاجر|الدفع الإلكتروني)/;
 

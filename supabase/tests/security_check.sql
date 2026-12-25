@@ -11,7 +11,8 @@
 do $test$
 declare
   ua uuid := gen_random_uuid(); ub uuid := gen_random_uuid(); uc uuid := gen_random_uuid();
-  ud uuid := gen_random_uuid(); adm uuid := gen_random_uuid();
+  ud uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); ue uuid := gen_random_uuid(); uf uuid := gen_random_uuid();
+  pe uuid := gen_random_uuid(); pf uuid := gen_random_uuid(); chat_ef uuid; tk uuid := gen_random_uuid(); num bigint; num2 bigint;
   pa uuid := gen_random_uuid(); pa2 uuid := gen_random_uuid(); pa3 uuid := gen_random_uuid(); pd uuid := gen_random_uuid();
   chat_ab uuid; chat_ab2 uuid; chat_ad uuid; chat_cb uuid; sale1 uuid := gen_random_uuid(); sale2 uuid := gen_random_uuid();
   n int; t text; ok int := 0; bad text[] := '{}'; r text; j jsonb;
@@ -22,7 +23,9 @@ begin
     (ub, 'test-b@example.invalid', '{"first_name":"Badr","area":"rsi","lang":"en"}'),
     (uc, 'test-c@example.invalid', '{"first_name":"Cyra","area":"umluj"}'),
     (ud, 'test-d@example.invalid', '{"first_name":"Dana","area":"wajh"}'),
-    (adm, 'test-admin@example.invalid', '{"first_name":"Admin"}');
+    (adm, 'test-admin@example.invalid', '{"first_name":"Admin"}'),
+    (ue, 'test-e@example.invalid', '{"first_name":"Eman","area":"rsi","terms_version":"2026-12-24"}'),
+    (uf, 'test-f@example.invalid', '{"first_name":"Fahad","area":"rsi"}');
   insert into public.admins (user_id) values (adm);
   update public.settings set value = '0' where key = 'last_checks';
 
@@ -30,13 +33,12 @@ begin
   select count(*) into n from public.profiles where id in (ua, ub, uc, ud, adm) and first_name <> '';
   if n = 5 then ok := ok + 1; else bad := bad || 'profiles made on sign-up'::text; end if;
 
-  -- ---------- User A posts and sets a phone ----------
+  -- ---------- User A posts ----------
   perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  perform public.publish_post(pa, 'City bike', 'Red bike, works well', 320, 'good', null, 'sports', 'rsi', false, true, '[]'::jsonb);
-  perform public.publish_post(pa2, 'Three-seat sofa', 'Clean', 450, 'good', null, 'furniture', 'rsi', false, true, '[]'::jsonb);
-  perform public.publish_post(pa3, 'Old lamp', '', 40, 'fair', null, 'home', 'rsi', false, false, '[]'::jsonb);
-  update public.private_profiles set phone = '+966 500000001' where user_id = ua;
+  perform public.publish_post(pa, 'City bike', 'Red bike, works well', 320, 'good', null, 'sports', 'rsi', false, '[]'::jsonb);
+  perform public.publish_post(pa2, 'Three-seat sofa', 'Clean', 450, 'good', null, 'furniture', 'rsi', false, '[]'::jsonb);
+  perform public.publish_post(pa3, 'Old lamp', '', 40, 'fair', null, 'home', 'rsi', false, '[]'::jsonb);
   -- 2. A cannot write a sold count or rating into their own profile.
   begin update public.profiles set sold_count = 99 where id = ua; bad := bad || 'A changed own sold count'::text;
   exception when others then ok := ok + 1; end;
@@ -47,13 +49,13 @@ begin
   begin insert into public.admins (user_id) values (ua); bad := bad || 'A became Admin'::text;
   exception when others then ok := ok + 1; end;
   -- 5. Text length, price and allowed values are checked on the server.
-  begin perform public.publish_post(gen_random_uuid(), 'Too long', repeat('x', 2500), 10, 'good', null, 'other', 'rsi', false, false, '[]'); bad := bad || 'long description accepted'::text;
+  begin perform public.publish_post(gen_random_uuid(), 'Too long', repeat('x', 2500), 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'long description accepted'::text;
   exception when others then ok := ok + 1; end;
-  begin perform public.publish_post(gen_random_uuid(), 'Negative', '', -5, 'good', null, 'other', 'rsi', false, false, '[]'); bad := bad || 'negative price accepted'::text;
+  begin perform public.publish_post(gen_random_uuid(), 'Negative', '', -5, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'negative price accepted'::text;
   exception when others then ok := ok + 1; end;
-  begin perform public.publish_post(gen_random_uuid(), 'Bad condition', '', 5, 'broken', null, 'other', 'rsi', false, false, '[]'); bad := bad || 'unknown condition accepted'::text;
+  begin perform public.publish_post(gen_random_uuid(), 'Bad condition', '', 5, 'broken', null, 'other', 'rsi', false, '[]'); bad := bad || 'unknown condition accepted'::text;
   exception when others then ok := ok + 1; end;
-  begin perform public.publish_post(gen_random_uuid(), 'Needs repair', '', 5, 'repair', null, 'other', 'rsi', false, false, '[]'); bad := bad || 'repair without "what is wrong"'::text;
+  begin perform public.publish_post(gen_random_uuid(), 'Needs repair', '', 5, 'repair', null, 'other', 'rsi', false, '[]'); bad := bad || 'repair without "what is wrong"'::text;
   exception when others then ok := ok + 1; end;
   -- 6. A can upload photos only to their own folder.
   begin insert into storage.objects (bucket_id, name) values ('post-photos', ub::text || '/x.jpg'); bad := bad || 'A uploaded into B''s folder'::text;
@@ -76,9 +78,9 @@ begin
   -- 9. Search on the server, both spellings.
   select count(*) into n from public.search_posts('[["دراجة","bike"]]'::jsonb);
   if n >= 1 then ok := ok + 1; else bad := bad || 'search did not find the bike'::text; end if;
-  -- 10. B cannot read A's phone or email.
+  -- 10. B cannot read A's email.
   select count(*) into n from public.private_profiles where user_id = ua;
-  if n = 0 then ok := ok + 1; else bad := bad || 'B read A''s phone/email'::text; end if;
+  if n = 0 then ok := ok + 1; else bad := bad || 'B read A''s email'::text; end if;
   -- 11. B cannot edit A's post.
   update public.posts set title = 'Hacked' where id = pa;
   select count(*) into n from public.posts where id = pa and title = 'Hacked';
@@ -91,9 +93,9 @@ begin
   insert into public.messages (id, chat_id, body) values (gen_random_uuid(), chat_ab, 'Is it still available?');
   -- 13. Holds: B gets it; C is too late.
   if public.place_hold(pa) = 'ok' then ok := ok + 1; else bad := bad || 'B could not hold'::text; end if;
-  -- 14. WhatsApp number only through the server, only if allowed.
-  if public.get_whatsapp(pa) = '966500000001' then ok := ok + 1; else bad := bad || 'WhatsApp number not given'::text; end if;
-  if public.get_whatsapp(pa3) is null then ok := ok + 1; else bad := bad || 'WhatsApp given while off'::text; end if;
+  -- 14. B cannot read anyone's email.
+  select count(*) into n from public.private_profiles where email is not null and user_id <> ub;
+  if n = 0 then ok := ok + 1; else bad := bad || 'B read another person''s email'::text; end if;
   -- 15. B cannot call internal helpers or Admin actions.
   begin perform public.notify_user(ua, 'x', 'x'); bad := bad || 'B wrote an alert for A'::text;
   exception when others then ok := ok + 1; end;
@@ -218,12 +220,12 @@ begin
   -- ---------- Blocks and suspension (User D) ----------
   perform set_config('request.jwt.claims', json_build_object('sub', ud, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  perform public.publish_post(pd, 'Desk lamp', '', 25, 'good', null, 'home', 'wajh', false, false, '[]');
+  perform public.publish_post(pd, 'Desk lamp', '', 25, 'good', null, 'home', 'wajh', false, '[]');
   chat_ad := public.open_chat(pa, gen_random_uuid());
   reset role;
   perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  insert into public.blocks (blocked_id) values (ud);
+  perform public.block_user(ud);
   -- 33. A cannot block on behalf of someone else.
   begin insert into public.blocks (blocker_id, blocked_id) values (ub, ud); bad := bad || 'A wrote B''s block'::text;
   exception when others then ok := ok + 1; end;
@@ -234,7 +236,7 @@ begin
   begin insert into public.messages (id, chat_id, body) values (gen_random_uuid(), chat_ad, 'hello?'); bad := bad || 'blocked user sent a message'::text;
   exception when others then ok := ok + 1; end;
   if public.make_offer(chat_ad, gen_random_uuid(), gen_random_uuid(), 50) = 'blocked' then ok := ok + 1; else bad := bad || 'blocked user sent an offer'::text; end if;
-  if public.get_whatsapp(pa) is null then ok := ok + 1; else bad := bad || 'blocked user got WhatsApp number'::text; end if;
+  if public.place_hold(pa3) = 'blocked' then ok := ok + 1; else bad := bad || 'blocked user held an item'::text; end if;
   begin perform public.open_chat(pa3, gen_random_uuid()); bad := bad || 'blocked user opened a new chat'::text;
   exception when others then ok := ok + 1; end;
   -- 35. Blocked sellers' posts don't show in search.
@@ -248,8 +250,8 @@ begin
   -- 36. Admin: sees sale totals, private data, dashboard.
   select count(*) into n from public.sale_prices where sale_id = sale1 and price = 390;
   if n = 1 then ok := ok + 1; else bad := bad || 'Admin cannot see sale totals'::text; end if;
-  select count(*) into n from public.private_profiles where user_id = ua and phone is not null;
-  if n = 1 then ok := ok + 1; else bad := bad || 'Admin cannot see private profile'::text; end if;
+  select count(*) into n from public.private_profiles where user_id = ua and email is not null;
+  if n = 1 then ok := ok + 1; else bad := bad || 'Admin cannot see the email'::text; end if;
   j := public.admin_stats(null);
   if (j ->> 'sold')::int >= 1 then ok := ok + 1; else bad := bad || 'Admin stats wrong'::text; end if;
   -- 37. Admin cannot read chats directly, only a reported chat through admin_read_chat (recorded).
@@ -271,7 +273,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', ud, 'role', 'authenticated')::text, true);
   set local role authenticated;
   -- 39. Suspended users cannot post or message.
-  begin perform public.publish_post(gen_random_uuid(), 'Another lamp', '', 5, 'good', null, 'home', 'wajh', false, false, '[]'); bad := bad || 'suspended user posted'::text;
+  begin perform public.publish_post(gen_random_uuid(), 'Another lamp', '', 5, 'good', null, 'home', 'wajh', false, '[]'); bad := bad || 'suspended user posted'::text;
   exception when others then ok := ok + 1; end;
   if public.place_hold(pa3) = 'suspended' then ok := ok + 1; else bad := bad || 'suspended user held an item'::text; end if;
   reset role;
@@ -286,11 +288,11 @@ begin
   exception when others then ok := ok + 1; end;
   begin select count(*) into n from public.sale_prices; bad := bad || 'visitor read sold prices'::text;
   exception when others then ok := ok + 1; end;
-  begin select count(*) into n from public.private_profiles; bad := bad || 'visitor read phones'::text;
+  begin select count(*) into n from public.private_profiles; bad := bad || 'visitor read emails'::text;
   exception when others then ok := ok + 1; end;
   begin perform public.search_posts('[]'::jsonb); bad := bad || 'visitor searched'::text;
   exception when others then ok := ok + 1; end;
-  begin perform public.get_whatsapp(pa); bad := bad || 'visitor got a WhatsApp number'::text;
+  begin perform public.open_ticket(gen_random_uuid(), 'other', 'hi', '{}', '', '', '', 'en'); bad := bad || 'visitor opened a ticket'::text;
   exception when others then ok := ok + 1; end;
   begin perform public.place_hold(pa3); bad := bad || 'visitor held an item'::text;
   exception when others then ok := ok + 1; end;
@@ -326,6 +328,216 @@ begin
   begin insert into public.messages (id, chat_id, body) values ('00000000-0000-4000-8000-0000000000aa', chat_ab, 'once'); bad := bad || 'message saved twice'::text;
   exception when others then ok := ok + 1; end;
   reset role;
+
+  -- ---------- No phone numbers anywhere in the marketplace database ----------
+  select count(*) into n from information_schema.columns where table_schema = 'public' and column_name ilike '%phone%';
+  if n = 0 then ok := ok + 1; else bad := bad || 'a phone column exists'::text; end if;
+  select count(*) into n from pg_proc p join pg_namespace x on x.oid = p.pronamespace where x.nspname = 'public' and (p.proname ilike '%whatsapp%' or p.proname ilike '%phone%');
+  if n = 0 then ok := ok + 1; else bad := bad || 'a function returns phone numbers'::text; end if;
+
+  -- ---------- No phone numbers, emails or links in posts (prices, sizes, years, models are fine) ----------
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin perform public.publish_post(gen_random_uuid(), 'Call 0551234567', '', 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'phone in title accepted'::text;
+  exception when others then ok := ok + 1; end;
+  begin perform public.publish_post(gen_random_uuid(), 'Sofa ٠٥٥١٢٣٤٥٦٧', '', 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'Arabic-digit phone accepted'::text;
+  exception when others then ok := ok + 1; end;
+  begin perform public.publish_post(gen_random_uuid(), 'Sofa', 'call me 055 123 4567', 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'spaced phone accepted'::text;
+  exception when others then ok := ok + 1; end;
+  begin perform public.publish_post(gen_random_uuid(), 'Sofa', 'WhatsApp +966 55 123 4567', 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || '+966 phone accepted'::text;
+  exception when others then ok := ok + 1; end;
+  begin perform public.publish_post(gen_random_uuid(), 'Sofa', 'mail me at seller@example.com', 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'email accepted'::text;
+  exception when others then ok := ok + 1; end;
+  begin perform public.publish_post(gen_random_uuid(), 'Sofa', 'photos on www.example.com', 10, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'link accepted'::text;
+  exception when others then ok := ok + 1; end;
+  begin perform public.publish_post(gen_random_uuid(), 'iPhone 13 Pro 256GB 2023', 'Model A2638, 6.1 inch, battery 89%, size 120 x 200 cm, SAR 1,500', 1500, 'good', null, 'phones', 'rsi', false, '[]'); ok := ok + 1;
+  exception when others then bad := bad || ('normal post refused: ' || sqlerrm); end;
+  reset role;
+
+  -- ---------- Block: F blocks E (both ways, nobody is told) ----------
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.publish_post(pf, 'Wooden desk', '', 200, 'good', null, 'furniture', 'rsi', false, '[]');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.publish_post(pe, 'Gaming chair', '', 300, 'good', null, 'furniture', 'rsi', false, '[]');
+  chat_ef := public.open_chat(pf, gen_random_uuid());
+  insert into public.messages (id, chat_id, body) values (gen_random_uuid(), chat_ef, 'Is it free?');
+  r := public.make_offer(chat_ef, '00000000-0000-4000-8000-0000000000e1', gen_random_uuid(), 150);
+  r := public.place_hold(pf);
+  insert into public.saved_items (post_id) values (pf);
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  if public.block_user(ue) = 'ok' then ok := ok + 1; else bad := bad || 'block failed'::text; end if;
+  -- The person who blocked: no chat in the list, no posts, no profile, no search results.
+  select count(*) into n from public.chats where id = chat_ef;
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocker still sees the chat'::text; end if;
+  select count(*) into n from public.posts where seller_id = ue;
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocker sees blocked person''s posts'::text; end if;
+  select count(*) into n from public.profiles where id = ue;
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocker sees blocked person''s profile'::text; end if;
+  select count(*) into n from public.search_posts('[]'::jsonb) x where x.seller_id = ue;
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocked person in blocker''s search'::text; end if;
+  select count(*) into n from public.my_blocked_users() x where x.id = ue and x.first_name = 'Eman';
+  if n = 1 then ok := ok + 1; else bad := bad || 'block list wrong'::text; end if;
+  -- Lower the price: the blocked person (who saved it) gets no alert.
+  update public.posts set price = 180 where id = pf;
+  reset role;
+  -- The hold ended and the offer was cancelled.
+  select count(*) into n from public.posts where id = pf and status = 'active';
+  if n = 1 then ok := ok + 1; else bad := bad || 'hold did not end on block'::text; end if;
+  select count(*) into n from public.offers where id = '00000000-0000-4000-8000-0000000000e1' and status = 'cancelled';
+  if n = 1 then ok := ok + 1; else bad := bad || 'offer not cancelled on block'::text; end if;
+  select count(*) into n from public.notifications where user_id = ue and text_en like 'Price dropped%';
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocked person got a price alert'::text; end if;
+  -- The blocked person: no posts (not even saved or chatted), no profile, can't send, hold or offer, and can't see who blocked them.
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where id = pf;
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocked person sees the post via saved/chat'::text; end if;
+  select count(*) into n from public.profiles where id = uf;
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocked person sees blocker''s profile'::text; end if;
+  select count(*) into n from public.blocks;
+  if n = 0 then ok := ok + 1; else bad := bad || 'blocked person can see who blocked them'::text; end if;
+  if not public.can_message(chat_ef) then ok := ok + 1; else bad := bad || 'blocked person can message'::text; end if;
+  select count(*) into n from public.chats where id = chat_ef;
+  if n = 1 then ok := ok + 1; else bad := bad || 'blocked person lost the old chat'::text; end if;
+  begin insert into public.messages (id, chat_id, body, photos) values (gen_random_uuid(), chat_ef, 'hello', '{}'); bad := bad || 'blocked person sent a message'::text;
+  exception when others then ok := ok + 1; end;
+  if public.make_offer(chat_ef, gen_random_uuid(), gen_random_uuid(), 100) = 'blocked' then ok := ok + 1; else bad := bad || 'blocked person sent an offer'::text; end if;
+  if public.place_hold(pf) = 'blocked' then ok := ok + 1; else bad := bad || 'blocked person held the item'::text; end if;
+  begin perform public.block_user(uf); perform public.unblock_user(uf); ok := ok + 1;
+  exception when others then bad := bad || 'blocked person could not block back'::text; end;
+  reset role;
+  -- Unblock: they see each other again; old offers and holds do not come back.
+  perform set_config('request.jwt.claims', json_build_object('sub', uf, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.unblock_user(ue);
+  select count(*) into n from public.chats where id = chat_ef;
+  if n = 1 then ok := ok + 1; else bad := bad || 'chat did not come back after unblock'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where id = pf and status = 'active';
+  if n = 1 then ok := ok + 1; else bad := bad || 'post not visible after unblock'::text; end if;
+  if public.can_message(chat_ef) then ok := ok + 1; else bad := bad || 'cannot message after unblock'::text; end if;
+  select count(*) into n from public.offers where id = '00000000-0000-4000-8000-0000000000e1' and status = 'pending';
+  if n = 0 then ok := ok + 1; else bad := bad || 'old offer came back'::text; end if;
+  reset role;
+
+  -- ---------- Contact us: tickets ----------
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  insert into storage.objects (bucket_id, name) values ('ticket-photos', ua::text || '/' || tk::text || '/1.jpg'), ('ticket-photos', ua::text || '/' || tk::text || '/2.jpg'), ('ticket-photos', ua::text || '/' || tk::text || '/3.jpg');
+  num := public.open_ticket(tk, 'app_error', 'The app closes when I add photos', array[ua::text || '/' || tk::text || '/1.jpg', ua::text || '/' || tk::text || '/2.jpg', ua::text || '/' || tk::text || '/3.jpg'], '1.0.0', 'iPhone 15', 'iOS 18.2', 'en');
+  if num >= 1001 then ok := ok + 1; else bad := bad || 'ticket number missing'::text; end if;
+  num2 := public.open_ticket(tk, 'app_error', 'The app closes when I add photos', '{}', '1.0.0', 'iPhone 15', 'iOS 18.2', 'en');
+  if num2 = num then ok := ok + 1; else bad := bad || 'the same ticket was saved twice'::text; end if;
+  begin
+    r := gen_random_uuid()::text;
+    perform public.open_ticket(r::uuid, 'other', 'Four photos', array[ua::text || '/' || r || '/1.jpg', ua::text || '/' || r || '/2.jpg', ua::text || '/' || r || '/3.jpg', ua::text || '/' || r || '/4.jpg'], '', '', '', 'en');
+    bad := bad || 'a 4th photo was accepted'::text;
+  exception when others then ok := ok + 1; end;
+  select count(*) into n from public.tickets where id = tk and user_email = 'test-a@example.invalid' and user_name = 'Amal' and device_model = 'iPhone 15';
+  if n = 1 then ok := ok + 1; else bad := bad || 'ticket details not added'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.tickets where id = tk;
+  if n = 0 then ok := ok + 1; else bad := bad || 'B opened A''s ticket'::text; end if;
+  select count(*) into n from public.ticket_messages where ticket_id = tk;
+  if n = 0 then ok := ok + 1; else bad := bad || 'B read A''s ticket messages'::text; end if;
+  select count(*) into n from storage.objects where bucket_id = 'ticket-photos';
+  if n = 0 then ok := ok + 1; else bad := bad || 'B saw A''s ticket photos'::text; end if;
+  if public.reply_ticket(tk, gen_random_uuid(), 'me too', '{}') = 'not_allowed' then ok := ok + 1; else bad := bad || 'B replied on A''s ticket'::text; end if;
+  if public.admin_close_ticket(tk) = 'not_allowed' then ok := ok + 1; else bad := bad || 'B closed a ticket'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from storage.objects where bucket_id = 'ticket-photos' and name like '%' || tk::text || '%';
+  if n = 3 then ok := ok + 1; else bad := bad || 'Admin cannot see ticket photos'::text; end if;
+  if public.admin_reply_ticket(tk, gen_random_uuid(), 'Please update the app and try again.', '{}') = 'ok' then ok := ok + 1; else bad := bad || 'Admin could not answer'::text; end if;
+  perform public.admin_ticket_note(tk, 'PRIVATE: second ticket this week');
+  if public.admin_close_ticket(tk) = 'ok' then ok := ok + 1; else bad := bad || 'Admin could not close'::text; end if;
+  j := public.admin_stats(null);
+  if j ? 'open_tickets' then ok := ok + 1; else bad := bad || 'dashboard has no open tickets number'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.ticket_messages where ticket_id = tk and from_admin;
+  if n = 1 then ok := ok + 1; else bad := bad || 'user cannot read the answer'::text; end if;
+  select count(*) into n from public.ticket_notes;
+  if n = 0 then ok := ok + 1; else bad := bad || 'the private note reached the user'::text; end if;
+  select count(*) into n from public.notifications where user_id = ua and text_en like 'We answered your ticket%';
+  if n = 1 then ok := ok + 1; else bad := bad || 'no alert for the answer'::text; end if;
+  if public.reply_ticket(tk, gen_random_uuid(), 'Still closing', '{}') = 'ok' then ok := ok + 1; else bad := bad || 'user could not reply'::text; end if;
+  select count(*) into n from public.tickets where id = tk and status = 'open';
+  if n = 1 then ok := ok + 1; else bad := bad || 'reply did not open the closed ticket again'::text; end if;
+  -- 5 new tickets per day
+  for n in 1..4 loop perform public.open_ticket(gen_random_uuid(), 'suggestion', 'Idea ' || n, '{}', '', '', '', 'en'); end loop;
+  begin perform public.open_ticket(gen_random_uuid(), 'suggestion', 'Idea 6', '{}', '', '', '', 'en'); bad := bad || 'more than 5 tickets in a day'::text;
+  exception when others then ok := ok + 1; end;
+  -- Terms: the accepted version is saved.
+  perform public.accept_terms('2026-12-24');
+  select count(*) into n from public.private_profiles where user_id = ua and terms_version = '2026-12-24' and terms_accepted_at is not null;
+  if n = 1 then ok := ok + 1; else bad := bad || 'terms version not saved'::text; end if;
+  reset role;
+  -- A suspended person can still open a ticket.
+  update public.private_profiles set suspended_at = now() where user_id = uc;
+  perform set_config('request.jwt.claims', json_build_object('sub', uc, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin perform public.open_ticket(gen_random_uuid(), 'account', 'Why am I paused?', '{}', '', '', '', 'ar'); ok := ok + 1;
+  exception when others then bad := bad || 'suspended person could not open a ticket'::text; end;
+  reset role;
+  update public.private_profiles set suspended_at = null where user_id = uc;
+  select count(*) into n from public.private_profiles where user_id = ue and terms_version = '2026-12-24';
+  if n = 1 then ok := ok + 1; else bad := bad || 'terms version from sign-up not saved'::text; end if;
+
+  -- ---------- Hidden post: message to the user; Admin's private note never reaches them ----------
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  if public.admin_hide_post(pe, true, 'misleading', 'The photos do not match the item.', 'PRIVATE: same seller last week') = 'ok' then ok := ok + 1; else bad := bad || 'Admin could not hide'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.post_moderation where post_id = pe and reason = 'misleading' and message = 'The photos do not match the item.';
+  if n = 1 then ok := ok + 1; else bad := bad || 'seller cannot read why the post was hidden'::text; end if;
+  select count(*) into n from public.post_admin_notes;
+  if n = 0 then ok := ok + 1; else bad := bad || 'the private note reached the seller'::text; end if;
+  begin update public.posts set hidden = false where id = pe; bad := bad || 'seller made a hidden post visible'::text;
+  exception when others then ok := ok + 1; end;
+  update public.posts set title = 'Gaming chair, real photos' where id = pe;
+  if public.request_review(pe) = 'ok' then ok := ok + 1; else bad := bad || 'seller could not ask for review'::text; end if;
+  select count(*) into n from public.posts where id = pe and hidden;
+  if n = 1 then ok := ok + 1; else bad := bad || 'post became visible without Admin'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.post_moderation;
+  if n = 0 then ok := ok + 1; else bad := bad || 'others read hidden-post messages'::text; end if;
+  select count(*) into n from public.posts where id = pe;
+  if n = 0 then ok := ok + 1; else bad := bad || 'others see a hidden post'::text; end if;
+  begin perform * from public.share_card(pe); bad := bad || 'share page data open before publishing'::text;
+  exception when others then ok := ok + 1; end;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  j := public.admin_stats(null);
+  if (j ->> 'review_posts')::int = 1 then ok := ok + 1; else bad := bad || 'post not waiting for review'::text; end if;
+  perform public.admin_hide_post(pe, false);
+  select count(*) into n from public.admin_block_counts() x where x.user_id = ud and x.blocked_by = 1;
+  if n = 1 then ok := ok + 1; else bad := bad || 'Admin block counts wrong'::text; end if;
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.posts where id = pe;
+  if n = 1 then ok := ok + 1; else bad := bad || 'post not visible after Show again'::text; end if;
+  begin perform * from public.admin_block_counts(); bad := bad || 'B read block counts'::text;
+  exception when others then ok := ok + 1; end;
+  reset role;
+
 
   -- ---------- Delete account (User D) ----------
   update public.private_profiles set suspended_at = null where user_id = ud;

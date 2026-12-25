@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { blockedWith } from '../data/privacy';
 import { Platform, Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
@@ -174,7 +175,8 @@ export function EditProfile(_: ScreenProps) {
   const [phone, setPhone] = useState(u.phone.replace(/^\+966\s?/, ''));
   const [email, setEmail] = useState(u.email ?? '');
   const save = () => {
-    repo.updateProfile(u.id, { name: name.trim() || u.name, email: email.trim() || undefined });
+    repo.updateProfile(u.id, { name: name.trim() || u.name });
+    void email;
     const digits = normalizeDigits(phone).replace(/\D/g, '');
     const newPhone = `+966 ${digits.slice(-9)}`;
     if (digits.length >= 9 && newPhone.replace(/\D/g, '') !== u.phone.replace(/\D/g, '')) {
@@ -226,7 +228,8 @@ export function Saved(_: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
-  const list = db.items.filter((x) => x.savedBy.includes(app.session.userId!) && x.status !== 'removed');
+  // Blocked either way: their posts do not show here either.
+  const list = db.items.filter((x) => x.savedBy.includes(app.session.userId!) && x.status !== 'removed' && !blockedWith(db, app.session.userId, x.sellerId));
   return (
     <Screen header={<Header title={L.t('savedItems')} />}>
       {list.length ? list.map((it) => (
