@@ -1,88 +1,40 @@
 /**
- * Auto-translate on the device, free and with no keys:
- * - iPhone: Apple Translation (iOS 18+) through expo-translate-text 0.2.1
- * - Android: Google ML Kit through expo-translate-text 0.2.1
- * - Web preview: a small built-in phrase list (demo only).
- *
- * Why new Arabic posts were not translated before: the iPhone translator does ONE job at a time and refuses
- * every other request with "A translation is already in progress". Home asks for many titles at once, so all
- * but one failed, and a failed text was never asked again. Now every request waits its turn in one queue,
- * failures are never saved, and failed texts are tried again when the languages finish downloading, when the
- * app opens again, or when the post is opened.
- *
- * The Apple "Required Downloads" window only opens after the person taps "Download" (Home card or
- * Settings > Language). Nothing is sent to the translator before that, so Home is never interrupted.
+ * Translation WITHOUT downloads (the phone's own translator is no longer used: Apple's language download never finished).
+ * - Real server: the Supabase function "translate" (Microsoft Azure Translator). The app sends only the id of a post or a
+ *   message — never free text — and the server checks the person may read it. Posts are translated once and saved for
+ *   everyone (again after an edit); chat messages only for the two people in that chat. Saved translations come with the
+ *   posts and chats, so most texts never need a new call. Visitors see saved translations only.
+ * - Demo / web preview: a small built-in phrase list.
+ * "Auto translate" is OFF until the person agrees once: "To translate, the text of posts and chats is sent to Microsoft."
+ * If the key is missing, the free limit is reached or there is no internet, the original text is shown with no error.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Platform } from 'react-native';
 import { isArabic, repo } from '../data/repo';
 import type { L10n, Lang, Text } from '../data/types';
 import { normalizeDigits } from '../i18n';
 
-type NativeFn = (input: string[], from: Lang, to: Lang) => Promise<string[] | null>;
-let native: NativeFn | null = null;
-if (Platform.OS !== 'web') {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const mod = require('expo-translate-text');
-    native = async (input, from, to) => {
-      const r = await mod.onTranslateTask({ input, sourceLangCode: from, targetLangCode: to });
-      const out = r?.translatedTexts;
-      const arr = Array.isArray(out) ? out : typeof out === 'string' ? [out] : null;
-      return arr && arr.length === input.length && arr.every((x) => typeof x === 'string' && x.trim()) ? arr : null;
-    };
-  } catch {
-    native = null;
-  }
-}
-
-// ---------- status and settings (remembered on this phone) ----------
-/** "slow": the download has not finished after 3 minutes (the app keeps showing the original text meanwhile). */
-export type TrStatus = 'ready' | 'not_downloaded' | 'downloading' | 'slow' | 'unsupported';
-type TrState = { status: TrStatus; auto: boolean; cardHidden: boolean; epoch: number; requested: boolean };
-const SKEY = 'village-translate';
-const SLOW_MS = 3 * 60 * 1000;
-let st: TrState = {
-  status: Platform.OS === 'web' ? 'ready' : native ? 'not_downloaded' : 'unsupported',
-  auto: true,
-  cardHidden: false,
-  epoch: 0,
-  requested: false,
-};
+// ---------- settings (remembered on this phone) ----------
+export type TrStatus = 'ready';
+type TrState = { status: TrStatus; auto: boolean; consented: boolean; epoch: number };
+const SKEY = 'village-translate-2';
+let st: TrState = { status: 'ready', auto: false, consented: false, epoch: 0 };
 const subs = new Set<() => void>();
 function set(p: Partial<TrState>) {
   st = { ...st, ...p };
   subs.forEach((f) => f());
-  const { status, auto, cardHidden, requested } = st;
-  AsyncStorage.setItem(SKEY, JSON.stringify({ status: status === 'downloading' || status === 'slow' ? 'not_downloaded' : status, auto, cardHidden, requested })).catch(() => {});
+  AsyncStorage.setItem(SKEY, JSON.stringify({ auto: st.auto, consented: st.consented })).catch(() => {});
 }
 AsyncStorage.getItem(SKEY).then((raw) => {
   if (!raw) return;
   try {
     const s = JSON.parse(raw);
-    const status: TrStatus = Platform.OS === 'web' ? 'ready' : !native ? 'unsupported' : s.status === 'ready' || s.status === 'unsupported' ? s.status : 'not_downloaded';
-    st = { ...st, status, auto: s.auto !== false, cardHidden: !!s.cardHidden, requested: !!s.requested, epoch: st.epoch + 1 };
+    st = { ...st, auto: !!s.auto && !!s.consented, consented: !!s.consented, epoch: st.epoch + 1 };
     subs.forEach((f) => f());
-    recheck();
   } catch {
     // keep defaults
   }
 }).catch(() => {});
-
-/** Each time the app opens (or comes back from Apple's Translate app): if a download was asked for, check again. */
-function recheck() {
-  if (st.requested && (st.status === 'not_downloaded' || st.status === 'slow')) trActions.download();
-}
-if (Platform.OS !== 'web') {
-  try {
-    AppState.addEventListener('change', (s) => {
-      if (s === 'active') recheck();
-    });
-  } catch {
-    // ignore
-  }
-}
 
 export function useTr() {
   return useSyncExternalStore((f) => {
@@ -90,67 +42,52 @@ export function useTr() {
     return () => subs.delete(f);
   }, () => st, () => st);
 }
-let slowTimer: ReturnType<typeof setTimeout> | null = null;
+type Confirm = (c: { title: string; text?: string; yes: string; no?: string }) => Promise<boolean>;
+type Tr = { t: (k: any) => string };
 export const trActions = {
-  setAuto: (v: boolean) => set({ auto: v }),
-  hideCard: () => set({ cardHidden: true }),
-  /** Try failed texts again now (e.g. when a post is opened). */
+  /** Turn Auto translate on (asks once: "To translate, the text of posts and chats is sent to Microsoft.") or off. */
+  async setAuto(v: boolean, confirm?: Confirm, L?: Tr) {
+    if (!v) return set({ auto: false });
+    if (!st.consented) {
+      if (!confirm || !L) return;
+      const yes = await confirm({ title: L.t('trConsentTitle'), text: L.t('trConsentText'), yes: L.t('trTurnOn'), no: L.t('nNotNow') });
+      if (!yes) return;
+    }
+    set({ auto: true, consented: true, epoch: st.epoch + 1 });
+  },
+  /** Asks for agreement once before the first translation (returns true when allowed). */
+  async ensureConsent(confirm: Confirm, L: Tr) {
+    if (st.consented) return true;
+    await trActions.setAuto(true, confirm, L);
+    return st.consented;
+  },
+  /** Try again (e.g. when a post is opened). */
   retry: () => {
     failed.clear();
     set({ epoch: st.epoch + 1 });
   },
-  /** Opens the Apple download window (iPhone) or downloads the Google model (Android). Only after a tap. Never blocks a screen. */
-  async download() {
-    if (!native || st.status === 'downloading' || st.status === 'ready') return;
-    set({ status: 'downloading', requested: true });
-    if (slowTimer) clearTimeout(slowTimer);
-    slowTimer = setTimeout(() => {
-      if (st.status === 'downloading') set({ status: 'slow' });
-    }, SLOW_MS);
-    try {
-      const r = await runNative(['مرحبا'], 'ar', 'en', 10 * 60 * 1000);
-      if (slowTimer) clearTimeout(slowTimer);
-      if (r) {
-        failed.clear();
-        set({ status: 'ready', cardHidden: true, epoch: st.epoch + 1 }); // translate everything by itself
-      } else set({ status: st.status === 'slow' ? 'slow' : 'not_downloaded' });
-    } catch (e: any) {
-      if (slowTimer) clearTimeout(slowTimer);
-      const msg = String(e?.message ?? e);
-      set({ status: /only supported|iOS 1[78]|not supported|unsupported/i.test(msg) ? 'unsupported' : 'not_downloaded' });
-    }
-  },
-  /** "Try again" after a slow download. */
-  tryAgain() {
-    set({ status: 'not_downloaded' });
-    trActions.download();
-  },
 };
 
-/**
- * The translation engine. Today: on the device (Apple / Google). Later an online translation service can be
- * plugged in here with setEngine() — the screens do not change.
- */
-export function setEngine(fn: NativeFn | null, ready = true) {
-  native = fn;
-  set({ status: fn && ready ? 'ready' : st.status, epoch: st.epoch + 1 });
+// ---------- where a text comes from (a post field or a chat message), so the server gets only an id ----------
+export type TrRef = { kind: 'post' | 'message'; id: string };
+const refs = new Map<string, TrRef>();
+/** Remember which post / message a text belongs to (called when posts and messages are loaded). */
+export function noteSource(text: string | undefined, ref: TrRef) {
+  const k = (text ?? '').trim();
+  if (k) refs.set(k, ref);
+}
+/** The server engine: translates one post or message; gives back pairs { original text → translation }. */
+type ServerFn = (ref: TrRef, to: Lang) => Promise<[string, string][] | null>;
+let server: ServerFn | null = null;
+export function setServerTranslator(fn: ServerFn | null) {
+  server = fn;
+  set({ epoch: st.epoch + 1 });
 }
 
-// ---------- one job at a time (a job that never answers is given up, so nothing waits forever) ----------
-let chain: Promise<unknown> = Promise.resolve();
-function runNative(input: string[], from: Lang, to: Lang, timeoutMs = 30000): Promise<string[] | null> {
-  const job = chain.then(() => Promise.race([
-    native ? native(input, from, to) : Promise.resolve(null),
-    new Promise<null>((res) => setTimeout(() => res(null), timeoutMs)),
-  ]));
-  chain = job.catch(() => null);
-  return job;
-}
-
-// ---------- demo phrase list (web preview) ----------
+// ---------- demo phrase list (web preview, demo data) ----------
 const PHRASES: [string, string][] = [
-  ['لابتوب للبيع ماك ١٦ جيجا', 'Mac laptop for sale, 16 GB'],
-  ['لابتوب ماك نظيف، ذاكرة ١٦ جيجا، البطارية ممتازة، مع الشاحن.', 'Clean Mac laptop, 16 GB memory, excellent battery, with the charger.'],
+  ['لابتوب للبيع ١٦ جيجا', 'Laptop for sale, 16 GB'],
+  ['لابتوب نظيف، ذاكرة ١٦ جيجا، البطارية ممتازة، مع الشاحن.', 'Clean laptop, 16 GB memory, excellent battery, with the charger.'],
   ['السلام عليكم، هل تقبل 400 ريال؟', 'Hello, would you accept SAR 400?'],
   ['حجزت الدراجة، سأدفع نقدًا عندما نلتقي.', 'I held the bike. I will pay cash when we meet.'],
   ['الخبز ممتاز لكن الانتظار طويل قليلًا.', 'The bread is excellent but the wait is a bit long.'],
@@ -189,7 +126,7 @@ function phrasebook(text: string, from: Lang, to: Lang): string | null {
   return to === 'en' ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
-// ---------- never translate links, emails or phone numbers ----------
+// ---------- never translate links, emails or phone numbers (kept as they are) ----------
 const KEEP = /(https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+|\+?\d[\d\s-]{6,}\d)/g;
 function split(text: string): { keep: boolean; s: string }[] {
   const out: { keep: boolean; s: string }[] = [];
@@ -206,6 +143,14 @@ function split(text: string): { keep: boolean; s: string }[] {
 /** Language of the text itself (never the app language used when posting): Arabic letters mean Arabic. */
 export const detectLang = (s: string): Lang => (isArabic(s) ? 'ar' : 'en');
 const key = (from: Lang, to: Lang, text: string) => `${from}>${to}|${text}`;
+/** Save a translation that came with the data (saved on the server for everyone who may read it). */
+export function rememberTranslation(orig: string, translated: string, to: Lang) {
+  const o = (orig ?? '').trim(), t = (translated ?? '').trim();
+  if (!o || !t || o === t) return;
+  const from = detectLang(o);
+  if (from === to) return;
+  if (repo.cachedTranslation(key(from, to, o)) !== t) repo.saveTranslation(key(from, to, o), t);
+}
 const failed = new Set<string>();
 const pending = new Map<string, Promise<string | null>>();
 
@@ -215,33 +160,36 @@ export function translateText(text: string, from: Lang, to: Lang, opts: { force?
   const k = key(from, to, text);
   const cached = repo.cachedTranslation(k);
   if (cached) return Promise.resolve(cached);
-  if (!opts.force && (st.status !== 'ready' || failed.has(k))) return Promise.resolve(null);
+  if (failed.has(k) && !opts.force) return Promise.resolve(null);
   const running = pending.get(k);
   if (running) return running;
   const job = (async () => {
-    const parts = split(text);
-    const todo = parts.filter((p) => !p.keep).map((p) => p.s.trim());
-    let got: string[] | null = null;
-    if (!todo.length) got = [];
-    else if (Platform.OS === 'web' || !native) {
-      const r = todo.map((x) => phrasebook(x, from, to));
-      got = r.every(Boolean) ? (r as string[]) : null;
+    await null; // the job is registered as running before it starts (a finished try is never reused)
+    let out: string | null = null;
+    if (server) {
+      // Real server: only after the person agreed, and only by id (never free text).
+      const ref = refs.get(text.trim());
+      if (st.consented && ref) {
+        try {
+          const pairs = await server(ref, to);
+          (pairs ?? []).forEach(([o, t]) => rememberTranslation(o, t, to));
+          out = repo.cachedTranslation(k) ?? null;
+        } catch {
+          out = null;
+        }
+      }
     } else {
-      try {
-        got = await runNative(todo, from, to);
-      } catch {
-        got = null;
+      const parts = split(text);
+      const todo = parts.filter((p) => !p.keep).map((p) => p.s.trim());
+      const r = todo.map((x) => phrasebook(x, from, to));
+      if (!todo.length || r.every(Boolean)) {
+        let i = 0;
+        out = parts.map((p) => (p.keep ? p.s : (p.s.match(/^\s*/)![0] + (r[i++] as string) + p.s.match(/\s*$/)![0]))).join('').trim() || null;
+        if (out) repo.saveTranslation(k, out);
       }
     }
     pending.delete(k);
-    if (!got) {
-      failed.add(k);
-      return null;
-    }
-    let i = 0;
-    const out = parts.map((p) => (p.keep ? p.s : (p.s.match(/^\s*/)![0] + got![i++] + p.s.match(/\s*$/)![0]))).join('').trim();
-    if (!out) return null;
-    repo.saveTranslation(k, out);
+    if (!out) failed.add(k);
     return out;
   })();
   pending.set(k, job);
@@ -276,7 +224,7 @@ export function useTranslated(t: Text | undefined, lang: Lang) {
     return () => {
       alive = false;
     };
-  }, [source, from, lang, want, own, cached, tr.epoch, tr.status]);
+  }, [source, from, lang, want, own, cached, tr.epoch]);
   const none = { text: source || ' ', translated: false, link: null as null | 'seeOriginal' | 'showTranslation' | 'translate' | 'translating', toggle: () => {} };
   if (!t) return { ...none, text: '' };
   if (from === lang) return none;
@@ -284,7 +232,8 @@ export function useTranslated(t: Text | undefined, lang: Lang) {
   if (want && done) return { text: done, translated: true, link: 'seeOriginal' as const, toggle: () => setMode('orig') };
   if (busy) return { ...none, link: 'translating' as const };
   if (tr.auto) return { ...none, link: done ? ('showTranslation' as const) : null, toggle: () => setMode('auto') };
-  return { ...none, link: 'translate' as const, toggle: () => setMode('tr') };
+  // Auto translate is off: a saved translation can still be shown; asking for a new one needs the agreement first.
+  return { ...none, link: done || tr.consented || !server ? ('translate' as const) : ('translate' as const), toggle: () => setMode('tr'), needsConsent: !!server && !tr.consented && !done };
 }
 
 /** Store text (name, description, products): the store's own text in this language first; otherwise a translation. */
@@ -306,4 +255,4 @@ export function searchText(t: Text | L10n | undefined): string {
   }
   return normalizeDigits(parts.join(' ')).toLowerCase();
 }
-export const isAndroid = Platform.OS === 'android';
+export const isAndroid = false;

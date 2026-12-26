@@ -101,7 +101,7 @@ export function MapView({ value, onMove, height = 220, still }: { value: LatLng;
     },
   }), [still]);
   return (
-    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ height, borderRadius: 12, overflow: 'hidden', backgroundColor: '#E8E4DA', borderWidth: 1, borderColor: C.border }} {...pan.panHandlers}>
+    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ height, borderRadius: 12, overflow: 'hidden', backgroundColor: C.tab, borderWidth: 1, borderColor: C.border }} {...pan.panHandlers}>
       {w ? <Tiles center={value} z={z} w={w} h={height} off={off} /> : null}
       <View pointerEvents="none" style={{ position: 'absolute', left: w / 2 - 16, top: height / 2 - 34 }}>
         <Icon name="pin" size={32} color={C.brown} stroke={2.4} />
@@ -148,7 +148,7 @@ export function MapPicker({ value, confirmed, onChange, onConfirm }: { value: La
     } else app.toast(L.t('linkNoPlace'), { ms: 6000 });
   };
   const input = (v: string, set: (s: string) => void, ph: string, onSubmit: () => void) => (
-    <TextInput value={v} onChangeText={set} placeholder={ph} placeholderTextColor="#8C8C7A" onSubmitEditing={onSubmit} style={{ flex: 1, minWidth: 0, height: 46, borderRadius: R.field, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 12, fontFamily: F.regular, fontSize: 15, color: C.ink, textAlign: L.rtl ? 'right' : 'left', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }} />
+    <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'} value={v} onChangeText={set} placeholder={ph} placeholderTextColor={C.placeholder} onSubmitEditing={onSubmit} style={{ flex: 1, minWidth: 0, height: 46, borderRadius: R.field, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 12, fontFamily: F.regular, fontSize: 15, color: C.ink, textAlign: L.rtl ? 'right' : 'left', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }} />
   );
   return (
     <View style={{ gap: 10 }}>

@@ -17,12 +17,12 @@ import type { ScreenProps } from './registry';
 function ShopArt({ size = 150 }: { size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 120 120">
-      <Rect x={18} y={48} width={84} height={56} rx={6} fill="#EDF0E2" />
-      <Path d="M14 30 L24 14 H96 L106 30 Z" fill="#5C6B3C" />
-      <Path d="M14 30 h18 v8 a9 9 0 0 1 -18 0 z M32 30 h18 v8 a9 9 0 0 1 -18 0 z M50 30 h20 v8 a10 10 0 0 1 -20 0 z M70 30 h18 v8 a9 9 0 0 1 -18 0 z M88 30 h18 v8 a9 9 0 0 1 -18 0 z" fill="#F7F3EC" stroke="#5C6B3C" strokeWidth={2} />
-      <Rect x={50} y={66} width={20} height={38} rx={3} fill="#5C6B3C" />
-      <Rect x={26} y={60} width={18} height={16} rx={3} fill="#C9D3AE" />
-      <Rect x={76} y={60} width={18} height={16} rx={3} fill="#C9D3AE" />
+      <Rect x={18} y={48} width={84} height={56} rx={6} fill={C.selBg} />
+      <Path d="M14 30 L24 14 H96 L106 30 Z" fill={C.primary} />
+      <Path d="M14 30 h18 v8 a9 9 0 0 1 -18 0 z M32 30 h18 v8 a9 9 0 0 1 -18 0 z M50 30 h20 v8 a10 10 0 0 1 -20 0 z M70 30 h18 v8 a9 9 0 0 1 -18 0 z M88 30 h18 v8 a9 9 0 0 1 -18 0 z" fill={C.bg} stroke={C.primary} strokeWidth={2} />
+      <Rect x={50} y={66} width={20} height={38} rx={3} fill={C.primary} />
+      <Rect x={26} y={60} width={18} height={16} rx={3} fill={C.dim} />
+      <Rect x={76} y={60} width={18} height={16} rx={3} fill={C.dim} />
     </Svg>
   );
 }
@@ -42,7 +42,7 @@ export function StoresSoon({ inline }: { inline?: boolean }) {
   const [f, setF] = useState({ name: '', type: 'bakery', area: app.session.area as string });
   const joined = !!me && (db.storeWaitlist ?? []).includes(me);
   const body = (
-    <View style={{ backgroundColor: '#EEF1E4', borderRadius: 18, paddingVertical: 34, paddingHorizontal: 20, alignItems: 'center', gap: 14, marginTop: inline ? 16 : 0 }}>
+    <View style={{ backgroundColor: C.selBg, borderRadius: 18, paddingVertical: 34, paddingHorizontal: 20, alignItems: 'center', gap: 14, marginTop: inline ? 16 : 0 }}>
       <ShopArt />
       <T size={24} w="b" color={C.primary} center>{L.t('mStoresSoonTitle')}</T>
       <Btn icon={joined ? 'check' : 'bell'} v={joined ? 'soft' : 'ink'} title={joined ? L.t('mTellMeDone') : L.t('mTellMe')} onPress={() => { if (me && !joined) { marketRepo.joinStoreWaitlist(me); app.toast(L.t('mTellMeDone')); } }} style={{ alignSelf: 'stretch' }} />

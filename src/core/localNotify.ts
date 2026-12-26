@@ -13,9 +13,6 @@ export async function setupLocalNotifications() {
   if (Platform.OS === 'web') return;
   try {
     const N = await import('expo-notifications');
-    N.setNotificationHandler({
-      handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
-    });
     if (Platform.OS === 'android') {
       await N.setNotificationChannelAsync('holds', { name: 'Holds', importance: N.AndroidImportance.DEFAULT });
     }

@@ -43,7 +43,7 @@ function OpenSwitch({ s }: { s: Store }) {
       accessibilityRole="switch"
       accessibilityState={{ checked: open }}
       onPress={() => repo.setTempClosed(s.id, open ? {} : null)}
-      style={{ flexDirection: L.row, alignItems: 'center', gap: 10, minHeight: 54, borderRadius: 27, paddingHorizontal: 8, backgroundColor: open ? C.primary : '#E5DED3' }}
+      style={{ flexDirection: L.row, alignItems: 'center', gap: 10, minHeight: 54, borderRadius: 27, paddingHorizontal: 8, backgroundColor: open ? C.primary : C.border }}
     >
       <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name={open ? 'check' : 'x'} size={20} color={open ? C.primary : C.brown} stroke={2.6} />
@@ -104,17 +104,17 @@ export function StoreToday(_: ScreenProps) {
 
       {books ? (
         <View style={{ marginTop: 16, backgroundColor: C.money, borderRadius: 16, padding: 16 }}>
-          <T size={14} color="#D8D2C8">{L.t('nextCustomer')}</T>
+          <T size={14} color={C.onDarkSub}>{L.t('nextCustomer')}</T>
           {next ? (
             <>
               <Pressable onPress={() => app.push('storeOrder', { orderId: next.id })}>
                 <T size={30} w="b" color={C.white} lh={40}>{timeLabel(next.booking!.time, L.lang)}</T>
                 <T size={18} w="b" color={C.white}>{who(next) || L.t('phoneTag')}</T>
-                <T size={15} color="#E7E2D8">{`${what(next, L)} · ${staffName(s.staff.find((x) => x.id === next.booking!.staffId), L.lang)}`}</T>
+                <T size={15} color={C.tab}>{`${what(next, L)} · ${staffName(s.staff.find((x) => x.id === next.booking!.staffId), L.lang)}`}</T>
               </Pressable>
               <View style={{ flexDirection: L.row, gap: 8, marginTop: 12 }}>
                 <Btn flex small v="soft" icon="phone" title={L.t('callBtn')} onPress={() => call(next)} style={{ height: 48 }} />
-                <Btn flex small title={L.t('doneBtn')} onPress={() => repo.setOrderStatus(next.id, 'completed')} style={{ height: 48, backgroundColor: '#7D8C55' }} />
+                <Btn flex small title={L.t('doneBtn')} onPress={() => repo.setOrderStatus(next.id, 'completed')} style={{ height: 48, backgroundColor: C.primary }} />
                 <Btn flex small v="danger" title={L.t('noShowBtn')} onPress={() => repo.setOrderStatus(next.id, 'noshow')} style={{ height: 48 }} />
               </View>
             </>

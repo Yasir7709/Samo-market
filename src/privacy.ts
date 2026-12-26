@@ -1,0 +1,39 @@
+/**
+ * Privacy Policy, exactly as approved (26 December 2026), with headings. The Arabic text applies if the two differ.
+ */
+import type { Lang } from './data/types';
+
+export type PrivacyDoc = { title: string; updated: string; sections: { h: string; p: string }[] };
+
+export const PRIVACY: Record<Lang, PrivacyDoc> = {
+  en: {
+    title: 'Privacy Policy',
+    updated: 'Last updated: 26 December 2026',
+    sections: [
+      { h: '1. Who we are', p: 'Village Marketplace is run by the developer named on its App Store page, in Saudi Arabia. Contact: villagemarket.help@gmail.com' },
+      { h: '2. What we collect', p: 'Your first name, email, area and language, and your phone number if you choose to add it; your posts, photos, chats, offers, holds, sales, prices, ratings, saved items, reports and support tickets; a code for notifications if you allow them; and the app version, phone model and system version when you open a ticket. If you use Apple or Google to sign in, we receive your name and email from them. We do not collect your GPS location and we do not track you in other apps.' },
+      { h: '3. How we use it', p: 'To run your account, show posts, deliver messages and notifications, translate text, keep users safe, answer you and meet legal duties. We do not sell your data or show ads based on it.' },
+      { h: '4. Who can see it', p: 'Visitors and users see your posts, first name, rating and number of items sold. Only you and the Admin can see your email, and your phone number if you added it. Chats are seen by the two people in them. The Admin can open a chat only after it is reported. The price of a sale is seen by the seller, the chosen buyer and the Admin.' },
+      { h: '5. Companies that help us', p: 'Supabase stores the data in Germany. Apple and Google handle sign-in, and Apple delivers notifications. Google sends our emails. Microsoft translates posts and chats only if you turn translation on. They may use your data only to provide these services, and must protect it. Your data is therefore processed outside Saudi Arabia.' },
+      { h: '6. How long we keep it', p: 'Until you delete it or your account. When you delete your account, we delete your profile, phone number, email, posts and photos. Messages you sent stay with the other person without your name. If an account is suspended, we keep a protected code of its email, and phone if added, to stop it from returning. We may keep records that the law requires.' },
+      { h: '7. Your rights', p: 'You can see and correct your data, get a copy, withdraw consent, turn off translation and notifications, and delete your account in Me > Delete account. You can also write to us, or complain to the Saudi Data and AI Authority (SDAIA).' },
+      { h: '8. Age and safety', p: 'The app is for people aged 18 or older. We use secure connections and access rules, but no system is completely safe.' },
+      { h: '9. Changes', p: 'We will tell you in the app before important changes. The Arabic text applies if the two differ.' },
+    ],
+  },
+  ar: {
+    title: 'سياسة الخصوصية',
+    updated: 'آخر تحديث: 26 ديسمبر 2026',
+    sections: [
+      { h: '1. من نحن', p: 'يدير سوق القرية المطوّر المذكور اسمه في صفحة التطبيق على App Store، في المملكة العربية السعودية. للتواصل: villagemarket.help@gmail.com' },
+      { h: '2. ما نجمعه', p: 'اسمك الأول وبريدك ومنطقتك ولغتك، ورقم جوالك إذا اخترت إضافته، وإعلاناتك وصورك ومحادثاتك وعروضك وحجوزاتك ومبيعاتك وأسعارها وتقييماتك والأغراض المحفوظة والبلاغات وتذاكر الدعم، ورمز الإشعارات إذا سمحت بها، وإصدار التطبيق ونوع الجوال وإصدار نظامه عند فتح تذكرة. إذا سجلت الدخول عبر Apple أو Google فنستلم منهما اسمك وبريدك. لا نجمع موقعك الجغرافي ولا نتتبعك في التطبيقات الأخرى.' },
+      { h: '3. كيف نستخدمها', p: 'لتشغيل حسابك وعرض الإعلانات وإيصال الرسائل والإشعارات وترجمة النصوص وحماية المستخدمين والرد عليك والوفاء بالالتزامات النظامية. لا نبيع بياناتك ولا نعرض إعلانات مبنية عليها.' },
+      { h: '4. من يراها', p: 'يرى الزوار والمستخدمون إعلاناتك واسمك الأول وتقييمك وعدد ما بعته. لا يرى بريدك، ورقم جوالك إذا أضفته، إلا أنت والمشرف. لا يرى المحادثة إلا طرفاها، ولا يفتحها المشرف إلا بعد الإبلاغ عنها. ويرى سعر البيع البائع والمشتري المحدد والمشرف.' },
+      { h: '5. الجهات التي تساعدنا', p: 'تحفظ Supabase البيانات في ألمانيا، وتتولى Apple وGoogle تسجيل الدخول، وتوصل Apple الإشعارات، وترسل Google رسائلنا البريدية، وتترجم Microsoft الإعلانات والمحادثات فقط إذا فعّلت الترجمة. لا يحق لها استخدام بياناتك إلا لتقديم هذه الخدمات وعليها حمايتها. ولذلك تُعالج بياناتك خارج المملكة.' },
+      { h: '6. مدة الاحتفاظ', p: 'حتى تحذفها أو تحذف حسابك. عند حذف الحساب نحذف ملفك ورقمك وبريدك وإعلاناتك وصورك، وتبقى الرسائل التي أرسلتها لدى الطرف الآخر دون اسمك. وإذا أُوقف حساب نحتفظ برمز محمي لبريده، ولرقمه إن وُجد، لمنع عودته. وقد نحتفظ بما يلزمنا به النظام.' },
+      { h: '7. حقوقك', p: 'يمكنك الاطلاع على بياناتك وتصحيحها والحصول على نسخة منها وسحب موافقتك وإيقاف الترجمة والإشعارات وحذف حسابك من أنا > حذف الحساب. ويمكنك مراسلتنا أو تقديم شكوى إلى الهيئة السعودية للبيانات والذكاء الاصطناعي (سدايا).' },
+      { h: '8. العمر والأمان', p: 'التطبيق لمن أعمارهم 18 سنة أو أكثر. نستخدم اتصالًا آمنًا وقواعد وصول، لكن لا يوجد نظام آمن تمامًا.' },
+      { h: '9. التغييرات', p: 'سنبلغك داخل التطبيق قبل التغييرات المهمة، ويُعتمد النص العربي عند الاختلاف.' },
+    ],
+  },
+};

@@ -1,7 +1,7 @@
 import { clockNow } from './clock';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
+import { AppState, BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { repo, useDB } from '../data/repo';
 import type { CardType, Role } from '../data/types';
@@ -19,18 +19,23 @@ import { playChime } from './sound';
 import { isServer } from '../data/mode';
 import { TERMS_VERSION } from '../terms';
 import { PHONE_REQUIRED } from '../config/server';
+import { phoneRequired } from '../data/appSettings';
 import { lastProblem, netHooks, setNet, useNet } from '../data/server/sync';
+import { ClosingPage, motionReduced, StackPage, useClosing } from './stack';
+import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { backOnline, signInProvider } from '../data/server/auth';
 import { myProfileMissing } from '../data/server/actions';
 import { alertsApi, noticeKind, prefsOf } from '../data/privacy';
 import { chatUnread, myChats } from '../screens/chat';
 import { Badge } from '../screens/alertsui';
-import { onPushTap, registerPush } from './push';
+import { onPushTap, registerPush, setAppBadge } from './push';
 import { purchaseApi, saleWindow } from '../data/purchases';
 import { BuyerSaleHost } from '../screens/buyersale';
 import { ActivityIndicator } from 'react-native';
 
 let keyN = 0;
+/** Where to go back after "Log in to continue". */
+export const loginReturn: { route: { name: string; params?: Record<string, any> } | null } = { route: null };
 const rk = () => `r${++keyN}`;
 const DEFAULT: Session = { userId: null, role: 'user', lang: 'en', area: 'rsi', demo: !isServer(), sound: true, seen: [] };
 
@@ -130,7 +135,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
       }
       setS(s);
       setTab(q?.get('tab') ?? firstTab(s.role, s.tablet));
-      const routes: Route[] = s.userId ? [{ key: rk(), name: 'main' }] : [{ key: rk(), name: 'welcome' }];
+      const routes: Route[] = s.userId || isServer() ? [{ key: rk(), name: 'main' }] : [{ key: rk(), name: 'welcome' }]; // server: visitors start on Home
       const scr = q && instanceId === 'phone' ? q.get('screen') : null;
       if (scr && SCREENS[scr]) {
         const params: Record<string, any> = {};
@@ -155,7 +160,10 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     const me = id ? repo.user(id) : undefined;
     setSession({ userId: id, role, demo: false, area: me?.area ?? session.area, seen: id ? repo.get().notices.map((n) => n.id) : [] });
     setTab(firstTab(role));
-    setStack(id ? [{ key: rk(), name: 'main' }] : [{ key: rk(), name: 'welcome' }]);
+    // Visitors browse Home, search and posts without an account; after logging in they go back to the same page.
+    const back = loginReturn.route;
+    loginReturn.route = null;
+    setStack(id ? [{ key: rk(), name: 'main' }, ...(back ? [{ key: rk(), name: back.name, params: back.params }] : [])] : [{ key: rk(), name: 'main' }]);
   }, [server, netSt.me, netSt.admin, netSt.phase, !!session]);
   // A shared post link (villagemarket://p/<id>, also used by the share page's "Open in app") opens the post.
   useEffect(() => {
@@ -194,7 +202,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   // Push (only when it is turned on): keep this phone's token up to date after logging in.
   useEffect(() => { if (server && session?.userId) registerPush(session.lang); }, [server, session?.userId]);
   useEffect(() => {
-    if (!PHONE_REQUIRED || !session?.userId || !meThere || mePhone || session.role === 'store') return;
+    if (!phoneRequired() || !session?.userId || !meThere || mePhone || session.role === 'store') return;
     if (server && (netSt.phase !== 'ready' || !profileChecked || needProfile)) return;
     setStack((st) => (st.some((r) => r.name === 'addPhone') ? st : [...st, { key: rk(), name: 'addPhone' }]));
   }, [session?.userId, meThere, mePhone, netSt.phase, profileChecked, needProfile]);
@@ -217,7 +225,14 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
       return n;
     });
   }, [skey]);
-  const push = useCallback((name: string, params?: Record<string, any>) => setStack((s) => [...s, { key: rk(), name, params }]), []);
+  // A fast double tap never opens the same page twice.
+  const lastPush = useRef<{ name: string; at: number }>({ name: '', at: 0 });
+  const push = useCallback((name: string, params?: Record<string, any>) => {
+    const now = Date.now();
+    if (lastPush.current.name === name && now - lastPush.current.at < 700) return;
+    lastPush.current = { name, at: now };
+    setStack((s) => [...s, { key: rk(), name, params }]);
+  }, []);
   const replace = useCallback((name: string, params?: Record<string, any>) => setStack((s) => [...s.slice(0, -1), { key: rk(), name, params }]), []);
   const pop = useCallback(() => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)), []);
   const resetTo = useCallback((t?: string, then?: { name: string; params?: Record<string, any> }) => {
@@ -285,7 +300,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     // (account paused, profile not finished); anything unknown says "Something went wrong. Try again or contact us" with a code.
     netHooks.onError = (k) => {
       const me = session.userId ? repo.user(session.userId) : undefined;
-      const unfinished = !!me && (!me.name?.trim() || (PHONE_REQUIRED && !me.phone) || !me.termsVersion);
+      const unfinished = !!me && (!me.name?.trim() || (phoneRequired() && !me.phone) || !me.termsVersion);
       const kk = String(k);
       if (kk === 'other') return toast(lastProblem.code ? L.t('eOtherCode', { c: lastProblem.code }) : L.t('eOther'));
       if (kk === 'not_allowed' && me?.suspended) return toast(L.t('eSuspended'));
@@ -295,6 +310,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   }, [session?.lang, toast]);
   useEffect(() => {
     const h = setInterval(() => {
+      // Nothing is asked from the server while the app is in the background.
+      if (Platform.OS !== 'web' && AppState.currentState !== 'active') return;
       repo.releaseExpiredHolds();
       marketRepo.runMarketChecks();
       if (storesOn(repo.get().settings)) repo.runChecks(); // store timers, reminders and alerts only when stores are open
@@ -357,12 +374,16 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     if (SCREENS[link.screen]) push(link.screen, link.params);
   }, [session?.role, myStore?.id, push, resetTo, open]);
   // A tapped phone notification (only when push is ON) opens the right page.
-  useEffect(() => onPushTap((l) => openLink(l)), [openLink]);
+  useEffect(() => onPushTap((l, nid) => { if (nid) alertsApi.markRead([nid]); openLink(l); }), [openLink]);
+  // The red number on the app icon = unread alerts (cleared when they are read).
+  const unreadAlerts = session?.userId ? db.notices.filter((n) => n.userId === session.userId && !n.readAt).length : 0;
+  useEffect(() => { if (session?.userId) setAppBadge(unreadAlerts); }, [unreadAlerts, session?.userId]);
 
   const ctx: AppCtx | null = useMemo(() => (session ? {
     instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide, confirm,
   } : null), [session, stack, tab, width, instanceId, wide]);
 
+  const closing = useClosing(stack);
   if (!ctx || !session || (server && netSt.phase === 'starting')) return <Starting />;
   const L = makeL(session.lang);
 
@@ -372,11 +393,16 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
         {stack.map((r, i) => {
           const Comp = r.name === 'main' ? MainTabs : !open && STORE_ROUTES.has(r.name) ? SCREENS.comingSoon : SCREENS[r.name];
           if (!Comp) return null;
+          // Pages slide in and out (and the page behind moves slightly back); swipe from the edge to go back.
           return (
-            <View key={r.key} style={[{ position: 'absolute', left: 0, right: 0, top: topBar, bottom: 0 }, i !== stack.length - 1 && { display: 'none' }]}>
+            <StackPage key={r.key} routeKey={r.key} name={r.name} index={i} depth={stack.length - 1 - i} width={width} height={height} rtl={L.rtl} top={topBar} onBack={pop}>
               <Comp params={r.params ?? {}} route={r} />
-            </View>
+            </StackPage>
           );
+        })}
+        {closing.map((r) => {
+          const Comp = r.name === 'main' ? MainTabs : SCREENS[r.name];
+          return Comp ? <ClosingPage key={'x' + r.key} name={r.name} width={width} height={height} rtl={L.rtl} top={topBar}><Comp params={r.params ?? {}} route={r} /></ClosingPage> : null;
         })}
         {storeMode && (!online || !myStore!.sounds || !session.sound || newOrders > 0) ? (
           <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: insets.top, height: 34, justifyContent: 'center', alignItems: 'center', zIndex: 80, backgroundColor: C.bg }}>
@@ -494,13 +520,13 @@ function MainTabs() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flex: 1 }}>{Comp ? <Comp params={{}} /> : null}</View>
+      <Animated.View key={cur.id} entering={motionReduced() ? undefined : FadeIn.duration(140)} style={{ flex: 1 }}>{Comp ? <Comp params={{}} /> : null}</Animated.View>
       <View style={{ flexDirection: L.row, backgroundColor: C.bg, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 8), paddingTop: 8, paddingHorizontal: 6 }}>
         {tabs.map((t) => {
           if (t.plus) {
             return (
               <View key={t.id} style={{ flex: 1, alignItems: 'center' }}>
-                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => app.push(t.plus!)} style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' }}>
+                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => (app.session.userId ? app.push(t.plus!) : app.push('loginGate'))} style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center' }}>
                   <Icon name="plus" size={26} color={C.white} stroke={2.4} />
                 </Pressable>
               </View>
@@ -508,7 +534,7 @@ function MainTabs() {
           }
           const on = t.id === cur.id;
           return (
-            <Pressable key={t.id} onPress={() => app.setTab(t.id)} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
+            <Pressable key={t.id} onPress={() => (app.session.userId || t.id === 'home' ? app.setTab(t.id) : app.push('loginGate'))} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
               <View>
                 <Icon name={t.icon} size={23} color={on ? C.primary : C.sub} />
                 {t.id === 'chats' ? <Badge n={unread} style={{ position: 'absolute', top: -6, [L.rtl ? 'left' : 'right']: -12 }} /> : badge(t.id) ? <View style={{ position: 'absolute', top: -2, right: -6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.brown }} /> : null}
@@ -588,13 +614,13 @@ function ConfirmSheet({ req, onDone }: { req: ConfirmRequest; onDone: (ok: boole
   const insets = useSafeAreaInsets();
   return (
     <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 150 }}>
-      <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={() => onDone(false)} />
-      <View style={{ backgroundColor: C.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: PAD, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 10 }}>
+      <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(160)} style={{ flex: 1, backgroundColor: C.overlay }}><Pressable style={{ flex: 1 }} onPress={() => onDone(false)} /></Animated.View>
+      <Animated.View entering={SlideInDown.duration(260)} exiting={SlideOutDown.duration(200)} style={{ backgroundColor: C.sheet, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: PAD, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 10 }}>
         <T size={20} w="b">{req.title}</T>
         {req.text ? <T size={15} color={C.sub} lh={22}>{req.text}</T> : null}
         <Btn v={req.danger ? 'danger' : 'ink'} title={req.yes} onPress={() => onDone(true)} style={{ marginTop: 6 }} />
         <Btn v="outline" title={req.no ?? L.t('goBack')} onPress={() => onDone(false)} />
-      </View>
+      </Animated.View>
     </View>
   );
 }

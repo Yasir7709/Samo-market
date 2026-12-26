@@ -155,7 +155,7 @@ export function StoreCalendar(_: ScreenProps) {
                     const first = o && toMin(o.booking!.time) === m;
                     return (
                       <Pressable key={m} onPress={() => (o ? app.push('storeOrder', { orderId: o.id }) : free ? setBlockOpen({ staffId: st.id, time: hhmm(m) }) : null)}
-                        style={{ height: 42, marginBottom: 2, borderRadius: 6, padding: 4, backgroundColor: o ? (o.kind === 'block' ? C.notice : C.selBg) : free ? C.card : '#ECEBE3', borderWidth: 1, borderColor: o ? C.primary : C.border }}>
+                        style={{ height: 42, marginBottom: 2, borderRadius: 6, padding: 4, backgroundColor: o ? (o.kind === 'block' ? C.notice : C.selBg) : free ? C.card : C.tab, borderWidth: 1, borderColor: o ? C.primary : C.border }}>
                         {first ? <T size={11} w="s" lh={14}>{o!.kind === 'block' ? L.t('phoneBooking') : orderTitle(o!, L)}</T> : null}
                       </Pressable>
                     );

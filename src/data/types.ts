@@ -87,6 +87,8 @@ export interface Message {
   offer?: { amount: number; status: 'pending' | 'accepted' | 'declined' | 'countered' | 'cancelled' }; // "Make an offer"
   offerId?: string; // server mode
   state?: 'sending' | 'failed'; // server mode: waiting to send, or "Not sent" (Try again)
+  /** May be offensive: hidden behind "Show message". */
+  flagged?: boolean;
 }
 
 export interface Chat {

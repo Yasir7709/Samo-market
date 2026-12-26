@@ -1,3 +1,4 @@
+import { C } from '../theme';
 import React from 'react';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
@@ -107,7 +108,7 @@ const P: Record<IconName, (c: string) => React.ReactNode> = {
 
 const MIRROR: IconName[] = ['back', 'forward', 'send'];
 
-export function Icon({ name, size = 22, color = '#1A1A1A', stroke = 1.8, rtl = false }: { name: IconName; size?: number; color?: string; stroke?: number; rtl?: boolean }) {
+export function Icon({ name, size = 22, color = C.ink, stroke = 1.8, rtl = false }: { name: IconName; size?: number; color?: string; stroke?: number; rtl?: boolean }) {
   const mirror = rtl && MIRROR.includes(name);
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" style={mirror ? { transform: [{ scaleX: -1 }] } : undefined}>

@@ -25,7 +25,7 @@ export function purchasesOf(d: DB, me: string | null | undefined): Purchase[] {
   });
 }
 
-type Res = 'ok' | 'already' | 'not_allowed' | 'offline' | 'other';
+type Res = 'ok' | 'already' | 'not_allowed' | 'offline' | 'other' | 'pending';
 export const purchaseApi = {
   /** The window was shown (it opens only once per sale). */
   seen(saleId: string) {
@@ -62,6 +62,13 @@ export const purchaseApi = {
   async deny(saleId: string, me: string): Promise<Res> {
     const s = state.db.sales.find((x) => x.id === saleId);
     if (!s || s.buyerId !== me) return 'not_allowed';
+    // The seller already rated the buyer: the ratings stay until Admin decides (a bad rating can't be erased alone).
+    if (state.db.reviews.some((r) => r.ref === saleId && r.byUserId === s.sellerId)) {
+      update((d) => {
+        notifyAdmins(d, { en: 'A buyer says they did not buy an item. The seller already rated: please decide.', ar: 'مشترٍ يقول إنه لم يشترِ غرضًا وقد قيّمه البائع. يرجى اتخاذ قرار.' }, { screen: 'adminDeny', params: { saleId } });
+      });
+      return 'pending';
+    }
     update((d) => {
       const x = d.sales.find((y) => y.id === saleId)!;
       d.reviews = d.reviews.filter((r) => r.ref !== saleId);

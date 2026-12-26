@@ -1,3 +1,4 @@
+import { usePhoneRequired } from '../data/appSettings';
 /**
  * Phone number field: country code (starts at +966 Saudi Arabia, can be changed) and the number.
  * Accepts 05…, 5…, +966… and Arabic digits (٠٥…). Shows a clear message beside the field and
@@ -16,10 +17,11 @@ export function PhoneField({ value, country, onChange, error, label, hint = true
 }) {
   const L = useL();
   const [open, setOpen] = useState(false);
+  const required = usePhoneRequired();
   const c = countryOf(country);
   return (
     <View>
-      <T size={15} w="s" style={{ marginBottom: 8 }}>{label ?? L.t('phPhone')}</T>
+      <T size={15} w="s" style={{ marginBottom: 8 }}>{label ?? (required ? L.t('phPhone') : L.t('phOptLabel'))}</T>
       {/* Numbers read left to right in both languages. */}
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <Pressable accessibilityLabel={L.t('phCountry')} onPress={() => setOpen(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.card, borderRadius: R.field, borderWidth: 1, borderColor: error ? C.brown : C.border, paddingHorizontal: 12, minHeight: 52 }}>
@@ -28,7 +30,7 @@ export function PhoneField({ value, country, onChange, error, label, hint = true
           <Icon name="down" size={14} color={C.sub} />
         </Pressable>
         <View style={{ flex: 1, backgroundColor: C.card, borderRadius: R.field, borderWidth: 1, borderColor: error ? C.brown : C.border, paddingHorizontal: 14, minHeight: 52, justifyContent: 'center' }}>
-          <TextInput
+          <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'}
             value={value}
             onChangeText={(t) => onChange(t.replace(/[^\d٠-٩۰-۹+\s()-]/g, '').slice(0, 20), country)}
             keyboardType="phone-pad"
@@ -36,13 +38,13 @@ export function PhoneField({ value, country, onChange, error, label, hint = true
             autoComplete="tel"
             autoFocus={autoFocus}
             placeholder={country === 'SA' ? '05X XXX XXXX' : ''}
-            placeholderTextColor="#A39B8F"
+            placeholderTextColor={C.placeholder}
             style={{ fontFamily: F.regular, fontSize: 16, color: C.ink, textAlign: 'left', writingDirection: 'ltr', minHeight: 50, ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }}
           />
         </View>
       </View>
       {error ? <T size={13} w="s" color={C.brown} style={{ marginTop: 6 }}>{error}</T> : null}
-      {hint ? <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6, marginTop: 6 }}><Icon name="shield" size={14} color={C.primary} /><T size={13} color={C.sub}>{L.t('phHint')}</T></View> : null}
+      {hint ? <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6, marginTop: 6 }}><Icon name="shield" size={14} color={C.primary} /><View style={{ flex: 1 }}><T size={13} color={C.sub}>{required ? L.t('phHint') : L.t('phOptHint')}</T></View></View> : null}
       <Sheet visible={open} onClose={() => setOpen(false)}>
         <T size={20} w="b">{L.t('phCountry')}</T>
         <View style={{ marginTop: 10 }}>

@@ -14,7 +14,6 @@ on:
           - macos-15-intel
           - macos-15
           - macos-26
-          - macos-14
       xcode:
         description: 'Xcode (Apple accepts only Xcode 26 or later)'
         type: choice
@@ -35,6 +34,8 @@ concurrency:
 
 env:
   CI: '1'
+  # Keeps push (aps-environment = production) and Sign in with Apple in this build (the SideStore build has neither).
+  KEEP_PAID_ENTITLEMENTS: '1'
   EXPO_NO_TELEMETRY: '1'
   NODE_VERSION: '22'
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -89,9 +90,9 @@ jobs:
       - name: The TestFlight build uses the real server (no demo mode, no test accounts)
         run: |
           grep -q "export const DATA_MODE: 'server' | 'demo' = 'server';" src/config/server.ts || { echo "::error::DATA_MODE must be 'server' in src/config/server.ts for TestFlight."; exit 1; }
-          grep -q "export const PUSH_ENABLED = false" src/config/server.ts || { echo "::error::Push must stay OFF for this first TestFlight build."; exit 1; }
-          grep -q "apple: false" src/config/server.ts || { echo "::error::Sign in with Apple must stay OFF for this first TestFlight build."; exit 1; }
-          echo "Server mode, push OFF, Sign in with Apple OFF."
+          grep -q "export const PUSH_ENABLED = true" src/config/server.ts || { echo "::error::PUSH_ENABLED must be true for the App Store version."; exit 1; }
+          grep -q "apple: true" src/config/server.ts || { echo "::error::Sign in with Apple must be ON for the App Store version."; exit 1; }
+          echo "Server mode, push ON, Sign in with Apple ON."
 
       - uses: actions/setup-node@v4
         with:
@@ -124,9 +125,13 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryUsageDescription" "$PLIST"
           if /usr/libexec/PlistBuddy -c "Print :NSLocationWhenInUseUsageDescription" "$PLIST" >/dev/null 2>&1; then echo "::error::Location permission should not be there."; exit 1; fi
           ls ios/*/PrivacyInfo.xcprivacy
-          for f in $(find ios -name "*.entitlements"); do
-            if grep -q "aps-environment\|com.apple.developer.applesignin" "$f"; then echo "::error::Push or Sign in with Apple found in $f (must stay OFF)."; exit 1; fi
-          done
+          ENT=$(ls ios/*/*.entitlements | head -1)
+          echo "ENT=$ENT" >> "$GITHUB_ENV"
+          # Make sure both permissions are in the entitlements file (they are signed into the app below).
+          /usr/libexec/PlistBuddy -c "Set :aps-environment production" "$ENT" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :aps-environment string production" "$ENT"
+          /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.applesignin" "$ENT" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :com.apple.developer.applesignin array" -c "Add :com.apple.developer.applesignin:0 string Default" "$ENT"
+          echo "Entitlements:"; cat "$ENT"
 
       - name: Install CocoaPods
         run: |
@@ -158,7 +163,16 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             archive | tail -n 200
 
-      - name: Sign and upload to App Store Connect (TestFlight)
+      - name: Put the permissions into the archive (ad hoc signature with the entitlements file)
+        run: |
+          APP=$(ls -d "$RUNNER_TEMP/VillageMarketplace.xcarchive/Products/Applications/"*.app | head -1)
+          # Frameworks first, then the app with the entitlements (push = production, Sign in with Apple).
+          find "$APP" -name "*.framework" -maxdepth 2 -type d -exec codesign --force --sign - {} \; || true
+          codesign --force --sign - --entitlements "$ENT" --timestamp=none "$APP"
+          codesign -d --entitlements :- "$APP" 2>/dev/null | tee "$RUNNER_TEMP/archive-ent.plist"
+          grep -q "aps-environment" "$RUNNER_TEMP/archive-ent.plist" && grep -q "com.apple.developer.applesignin" "$RUNNER_TEMP/archive-ent.plist" || { echo "::error::The archive lost push or Sign in with Apple."; exit 1; }
+
+      - name: Sign for the App Store (export, not uploaded yet)
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -171,7 +185,7 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>export</string>
             <key>signingStyle</key><string>automatic</string>
             <key>teamID</key><string>${APPLE_TEAM_ID}</string>
             <key>uploadSymbols</key><true/>
@@ -187,10 +201,46 @@ jobs:
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -n 120
+          ls -lh "$RUNNER_TEMP/export"
+
+      - name: Check push and Sign in with Apple are in the signed app (stops before upload if not)
+        run: |
+          IPA=$(ls "$RUNNER_TEMP/export/"*.ipa | head -1)
+          rm -rf "$RUNNER_TEMP/check" && mkdir -p "$RUNNER_TEMP/check" && cd "$RUNNER_TEMP/check" && unzip -q "$IPA"
+          APP=$(ls -d Payload/*.app | head -1)
+          codesign -d --entitlements :- "$APP" 2>/dev/null > ent.plist || true
+          cat ent.plist
+          if ! /usr/libexec/PlistBuddy -c "Print :aps-environment" ent.plist 2>/dev/null | grep -qx production; then
+            echo "::error::Push is missing from the signed app (aps-environment must be production). In developer.apple.com → Identifiers → com.villagemarketplace.app, turn on Push Notifications, then run again."; exit 1
+          fi
+          if ! /usr/libexec/PlistBuddy -c "Print :com.apple.developer.applesignin:0" ent.plist 2>/dev/null | grep -qx Default; then
+            echo "::error::Sign in with Apple is missing from the signed app. In developer.apple.com → Identifiers → com.villagemarketplace.app, turn on Sign in with Apple, then run again."; exit 1
+          fi
+          echo "IPA=$IPA" >> "$GITHUB_ENV"
+          echo "Push (production) and Sign in with Apple are in the signed app."
+
+      - name: Upload to App Store Connect (TestFlight)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          cp "$ASC_KEY_PATH" "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          # pipefail: a failed upload must fail this step (without it, "tail" would hide altool's error).
+          set -o pipefail
+          LOG="$RUNNER_TEMP/altool.log"
+          if ! xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee "$LOG" | tail -n 40; then
+            echo "::error::The upload to App Store Connect failed (see Apple's message above)."; exit 1
+          fi
+          # altool sometimes ends "successfully" while its output says the upload failed: stop on those words too.
+          if grep -Eiq 'ERROR ITMS-|\*\*\* Error|UPLOAD FAILED|Failed to upload|Validation failed|error: ' "$LOG"; then
+            grep -Ei 'ERROR ITMS-|\*\*\* Error|UPLOAD FAILED|Failed to upload|Validation failed|error: ' "$LOG" | head -n 20
+            echo "::error::App Store Connect refused the upload (see the lines above)."; exit 1
+          fi
           echo "Uploaded build $BUILD_NUMBER. It appears in App Store Connect → TestFlight after Apple finishes processing (usually 5–30 minutes)."
 
       - name: Delete the key and the signed app
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/export" "$RUNNER_TEMP/VillageMarketplace.xcarchive" "$RUNNER_TEMP/ExportOptions.plist"
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/export" "$RUNNER_TEMP/check" "$RUNNER_TEMP/VillageMarketplace.xcarchive" "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/altool.log" "$HOME/.appstoreconnect/private_keys"
           echo "Key file and signed app removed from the build machine."

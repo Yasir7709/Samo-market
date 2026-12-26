@@ -18,6 +18,7 @@ declare
   chat_ab uuid; chat_ab2 uuid; chat_ad uuid; chat_cb uuid; sale1 uuid := gen_random_uuid(); sale2 uuid := gen_random_uuid();
   n int; t text; ok int := 0; bad text[] := '{}'; r text; j jsonb;
 begin
+  update public.settings set value = 'true' where key = 'phone_required'; -- the older checks below test "phone required"
   -- ---------- pretend people (as the database owner) ----------
   insert into auth.users (id, email, raw_user_meta_data) values
     (ua, 'test-a@example.invalid', '{"terms_version":"2026-12-24","first_name":"Amal","area":"rsi","lang":"ar","phone":"0599999001"}'),
@@ -1358,7 +1359,22 @@ begin
     select rating_sum, rating_count into rs, rc from public.profiles where id = ub;
     perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
     set local role authenticated;
-    if public.deny_purchase(sk2) = 'ok' then ok := ok + 1; else bad := bad || 'S3 the buyer could not say "I didn''t buy this"'::text; end if;
+    -- The seller already rated: the ratings stay until Admin decides (a bad rating cannot be erased alone).
+    if public.deny_purchase(sk2) = 'pending' then ok := ok + 1; else bad := bad || 'S3 "I didn''t buy this" after the seller rated did not wait for Admin'::text; end if;
+    select count(*) into n from public.ratings where sale_id = sk2;
+    if n = 2 then ok := ok + 1; else bad := bad || 'S3 the buyer erased the ratings alone'::text; end if;
+    if public.admin_decide_deny(sk2, true) = 'not_allowed' then ok := ok + 1; else bad := bad || 'S3 a user made Admin''s decision'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    select count(*) into n from public.admin_deny_requests() x where x.sale_id = sk2;
+    if n = 1 then ok := ok + 1; else bad := bad || 'S3 Admin does not see the request'::text; end if;
+    if public.admin_decide_deny(sk2, true) = 'ok' then ok := ok + 1; else bad := bad || 'S3 Admin could not remove the buyer'::text; end if;
+    reset role;
+    select count(*) into n from public.notifications where user_id = ub and text_en like 'You were taken off the sale of Desk lamp%';
+    if n = 1 then ok := ok + 1; else bad := bad || 'S3 the buyer was not told the result'::text; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+    set local role authenticated;
     select count(*) into n from public.sales where id = sk2;
     if n = 0 then ok := ok + 1; else bad := bad || 'S3 the buyer still sees the sale'::text; end if;
     reset role;
@@ -1368,7 +1384,7 @@ begin
     if n = 0 then ok := ok + 1; else bad := bad || 'S3 the ratings of the sale stayed'::text; end if;
     select count(*) into n from public.profiles where id = ub and rating_sum = rs - 5 and rating_count = rc - 1;
     if n = 1 then ok := ok + 1; else bad := bad || 'S3 the buyer''s rating total was not corrected'::text; end if;
-    select count(*) into n from public.notifications where user_id = ua and text_en like '%did not buy Desk lamp%';
+    select count(*) into n from public.notifications where user_id = ua and text_en like 'The buyer was taken off the sale of Desk lamp%';
     if n = 1 then ok := ok + 1; else bad := bad || 'S3 the seller was not told'::text; end if;
     select count(*) into n from public.sale_prices where sale_id = sk2 and price = 40;
     if n = 1 then ok := ok + 1; else bad := bad || 'S3 the seller''s sale price changed'::text; end if;
@@ -1392,6 +1408,289 @@ begin
     set local role authenticated;
     perform public.unblock_user(ub);
     reset role;
+  end;
+
+  -- =========================== App Store version ===========================
+  declare
+    pv uuid := gen_random_uuid(); ph uuid := gen_random_uuid(); pr uuid := gen_random_uuid(); uz uuid := gen_random_uuid(); uo2 uuid := gen_random_uuid();
+    cv uuid; mv uuid := gen_random_uuid(); j2 jsonb; b2 boolean; nid uuid;
+  begin
+    -- P1. The phone number is optional: sign-up, posting, chatting, offers and holds work without one.
+    update public.settings set value = 'false' where key = 'phone_required';
+    insert into auth.users (id, email, raw_user_meta_data) values (uz, 'test-z@example.invalid', '{"first_name":"Zaid","area":"rsi","terms_version":"2026-12-24"}');
+    select count(*) into n from public.profiles where id = uz;
+    if n = 1 then ok := ok + 1; else bad := bad || 'P1 sign-up without a phone failed'::text; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', uz, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.can_act() then ok := ok + 1; else bad := bad || 'P1 an account without a phone cannot act'::text; end if;
+    if not ('phone' = any(public.my_profile_missing())) then ok := ok + 1; else bad := bad || 'P1 the phone is still asked for'::text; end if;
+    begin perform public.publish_post(pv, 'Green chair', 'Comfortable', 50, 'good', null, 'furniture', 'rsi', false, '[]'); ok := ok + 1;
+    exception when others then bad := bad || ('P1 posting without a phone failed: ' || sqlerrm); end;
+    if public.set_my_phone('0599999088') = 'ok' then ok := ok + 1; else bad := bad || 'P1 could not add a phone later'::text; end if;
+    if public.set_my_phone('0599999001') <> 'ok' then ok := ok + 1; else bad := bad || 'P1 took another account''s number'::text; end if;
+    if public.remove_my_phone() = 'ok' then ok := ok + 1; else bad := bad || 'P1 could not remove the phone'::text; end if;
+    select count(*) into n from public.private_phones where user_id = uz;
+    if n = 0 then ok := ok + 1; else bad := bad || 'P1 the phone was not removed'::text; end if;
+    if public.complete_profile('Zaid', 'rsi', '', '2026-12-24') = 'ok' then ok := ok + 1; else bad := bad || 'P1 finishing the profile asked for a phone'::text; end if;
+    reset role;
+    -- the old accounts keep their numbers
+    select count(*) into n from public.private_phones where user_id = ua;
+    if n = 1 then ok := ok + 1; else bad := bad || 'P1 an old account lost its number'::text; end if;
+    -- the app can read the setting before login (and nothing else)
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    set local role anon;
+    j2 := public.public_settings();
+    if (j2 ->> 'phone_required') = 'false' then ok := ok + 1; else bad := bad || 'P1 visitors cannot read the phone setting'::text; end if;
+    reset role;
+
+    -- V1. Visitors: only safe fields of visible posts; never hidden, removed or suspended users' posts; no table access.
+    perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.publish_post(ph, 'Hidden radio', '', 30, 'good', null, 'electronics', 'rsi', false, '[]');
+    perform public.publish_post(pr, 'Removed kettle', '', 20, 'good', null, 'home', 'rsi', false, '[]');
+    perform public.remove_post(pr);
+    reset role;
+    update public.posts set hidden = true, hidden_by = 'admin' where id = ph;
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    set local role anon;
+    select count(*) into n from public.public_post_rows() x where x.id = pv;
+    if n = 1 then ok := ok + 1; else bad := bad || 'V1 a visitor cannot see a visible post'::text; end if;
+    select count(*) into n from public.public_post_rows() x where x.id in (ph, pr);
+    if n = 0 then ok := ok + 1; else bad := bad || 'V1 a visitor sees a hidden or removed post'::text; end if;
+    select count(*) into n from public.public_post_rows(array[ph, pr]) x;
+    if n = 0 then ok := ok + 1; else bad := bad || 'V1 a visitor opened a hidden or removed post by its id'::text; end if;
+    select to_jsonb(x) into j2 from public.public_post_rows(array[pv]) x;
+    if j2 ? 'seller_name' and not (j2 ? 'search_text') and not (j2 ? 'hidden_by') and position('@' in j2::text) = 0 and position('059999' in j2::text) = 0 then ok := ok + 1; else bad := bad || 'V1 the visitor row has more than the safe fields'::text; end if;
+    j2 := public.public_profile(uz);
+    if j2 ? 'first_name' and not (j2 ? 'email') and not (j2 ? 'phone') then ok := ok + 1; else bad := bad || 'V1 the visitor profile is not safe'::text; end if;
+    begin select count(*) into n from public.posts; bad := bad || 'V1 a visitor read the posts table'::text;
+    exception when others then ok := ok + 1; end;
+    begin select count(*) into n from public.post_translations; bad := bad || 'V1 a visitor read the translations table'::text;
+    exception when others then ok := ok + 1; end;
+    begin perform public.my_unread_count(); bad := bad || 'V1 a visitor called a user function'::text;
+    exception when others then ok := ok + 1; end;
+    reset role;
+    update public.private_profiles set suspended_at = now() where user_id = uz;
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    set local role anon;
+    select count(*) into n from public.public_post_rows() x where x.seller_id = uz;
+    if n = 0 then ok := ok + 1; else bad := bad || 'V1 a visitor sees a suspended user''s post'::text; end if;
+    reset role;
+    update public.private_profiles set suspended_at = null where user_id = uz;
+
+    -- W1. Offensive words: refused in posts, names, ratings and the first message; later messages are hidden; normal words pass.
+    perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin perform public.publish_post(gen_random_uuid(), 'f.u.c.k this', '', 5, 'good', null, 'other', 'rsi', false, '[]'); ok := ok + 1;
+    exception when others then ok := ok + 1; end;
+    begin perform public.publish_post(gen_random_uuid(), 'Fuuuck chair', '', 5, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'W1 an offensive title (other spelling) was accepted'::text;
+    exception when others then if sqlerrm = 'offensive' then ok := ok + 1; else bad := bad || ('W1 wrong refusal: ' || sqlerrm); end if; end;
+    begin perform public.publish_post(gen_random_uuid(), 'كرسي', 'يا شرموط', 5, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'W1 an offensive Arabic description was accepted'::text;
+    exception when others then ok := ok + 1; end;
+    begin perform public.publish_post(gen_random_uuid(), 'Classic glass assistant desk', 'Kitchen scissors, Essex style, كلب لعبة, مكسيكي', 5, 'good', null, 'other', 'rsi', false, '[]'); ok := ok + 1;
+    exception when others then bad := bad || ('W1 normal words were refused: ' || sqlerrm); end;
+    begin update public.profiles set first_name = 'bitch' where id = ub; bad := bad || 'W1 an offensive first name was accepted'::text;
+    exception when others then ok := ok + 1; end;
+    cv := public.open_chat(pv, gen_random_uuid());
+    begin insert into public.messages (id, chat_id, body) values (gen_random_uuid(), cv, 'you whore'); bad := bad || 'W1 an offensive first message was sent'::text;
+    exception when others then ok := ok + 1; end;
+    insert into public.messages (id, chat_id, body) values (gen_random_uuid(), cv, 'Hello, is it available?');
+    insert into public.messages (id, chat_id, body) values (mv, cv, 'this is shit');
+    select flagged into b2 from public.messages where id = mv;
+    if b2 then ok := ok + 1; else bad := bad || 'W1 a later offensive message was not hidden'::text; end if;
+    reset role;
+    insert into public.sales (id, post_id, seller_id, buyer_id) values (gen_random_uuid(), null, ua, ub) returning id into nid;
+    perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.rate_sale(nid, 1, 'what a bastard') = 'offensive' then ok := ok + 1; else bad := bad || 'W1 an offensive rating was accepted'::text; end if;
+    begin insert into public.blocked_words (word) values ('chair'); bad := bad || 'W1 a user edited the word list'::text;
+    exception when others then ok := ok + 1; end;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin insert into public.blocked_words (word) values ('testbadword'); delete from public.blocked_words where word = 'testbadword'; ok := ok + 1;
+    exception when others then bad := bad || 'W1 Admin cannot edit the word list'::text; end;
+    reset role;
+    begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'test-w@example.invalid', '{"first_name":"Slut","terms_version":"2026-12-24"}'); bad := bad || 'W1 sign-up with an offensive name'::text;
+    exception when others then ok := ok + 1; end;
+
+    -- T1. Saved translations follow the rules of the post / message; nobody else reads a private chat's translation.
+    insert into public.message_translations (message_id, lang, body) values (mv, 'ar', 'نص');
+    insert into public.post_translations (post_id, lang, title) values (pr, 'ar', 'غلاية');
+    insert into public.post_translations (post_id, lang, title) values (pv, 'ar', 'كرسي أخضر');
+    perform set_config('request.jwt.claims', json_build_object('sub', ue, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    select count(*) into n from public.message_translations where message_id = mv;
+    if n = 0 then ok := ok + 1; else bad := bad || 'T1 a third person read a private chat''s translation'::text; end if;
+    select count(*) into n from public.post_translations where post_id = pr;
+    if n = 0 then ok := ok + 1; else bad := bad || 'T1 the translation of a removed post is readable'::text; end if;
+    select count(*) into n from public.post_translations where post_id = pv;
+    if n = 1 then ok := ok + 1; else bad := bad || 'T1 a visible post''s translation is not readable'::text; end if;
+    begin insert into public.post_translations (post_id, lang, title) values (pv, 'en', 'x'); bad := bad || 'T1 a user wrote a translation'::text;
+    exception when others then ok := ok + 1; end;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    select count(*) into n from public.message_translations where message_id = mv;
+    if n = 1 then ok := ok + 1; else bad := bad || 'T1 a chat member cannot read the translation'::text; end if;
+    reset role;
+    -- editing a post makes its translations again later
+    update public.posts set title = 'Green chair, comfy' where id = pv;
+    select count(*) into n from public.post_translations where post_id = pv;
+    if n = 0 then ok := ok + 1; else bad := bad || 'T1 an edited post kept its old translation'::text; end if;
+
+    -- N1. Push: tokens private; a failed push never stops an alert or a message; the red number counts unread alerts.
+    update public.settings set value = 'true' where key = 'push_enabled';
+    update public.app_secrets set value = 'http://127.0.0.1:1/unreachable' where key = 'push_url';
+    perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.register_device_token('apns-token-of-amal-1234567890', 'ios', 'ar', 'apns') = 'ok' then ok := ok + 1; else bad := bad || 'N1 could not save the phone token'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin insert into public.messages (id, chat_id, body) values (gen_random_uuid(), cv, 'Still there?'); ok := ok + 1;
+    exception when others then bad := bad || ('N1 a failed push stopped a message: ' || sqlerrm); end;
+    select count(*) into n from public.push_tokens;
+    if n = 0 then ok := ok + 1; else bad := bad || 'N1 someone read another person''s token'::text; end if;
+    reset role;
+    select count(*) into n from public.notifications where user_id = uz and text_en like '%Still there?%';
+    if n = 1 then ok := ok + 1; else bad := bad || 'N1 the alert was not saved when push failed'::text; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    select count(*) into n from public.notifications where read_at is null;
+    if public.my_unread_count() = n and n > 0 then ok := ok + 1; else bad := bad || 'N1 the red number is wrong'::text; end if;
+    begin perform public.notifications_push(); bad := bad || 'N1 a user called the push trigger'::text;
+    exception when others then ok := ok + 1; end;
+    begin select count(*) into n from public.app_secrets; bad := bad || 'N1 a user read the push secret'::text;
+    exception when others then ok := ok + 1; end;
+    begin select count(*) into n from public.apple_tokens; bad := bad || 'N1 a user read Sign in with Apple tokens'::text;
+    exception when others then ok := ok + 1; end;
+    begin perform public.admin_usage(); bad := bad || 'N1 a user read the space used'::text;
+    exception when others then ok := ok + 1; end;
+    begin select count(*) into n from public.apns_provider_token; bad := bad || 'N2 a user read Apple''s push token'::text;
+    exception when others then ok := ok + 1; end;
+    begin perform public.save_apns_token('x', 'y', null); bad := bad || 'N2 a user saved Apple''s push token'::text;
+    exception when others then ok := ok + 1; end;
+    begin perform public.current_apns_token('y'); bad := bad || 'N2 a user called the push token function'::text;
+    exception when others then ok := ok + 1; end;
+    reset role;
+    -- N2. Apple's push token is shared: a second run gets the first run's token; "expired" replaces it; after 45 minutes a new one.
+    delete from public.apns_provider_token;
+    t := public.save_apns_token('tok-A', 'KID1') ->> 'token';
+    r := public.save_apns_token('tok-B', 'KID1') ->> 'token';
+    if t = 'tok-A' and r = 'tok-A' then ok := ok + 1; else bad := bad || 'N2 two runs did not share one token'::text; end if;
+    t := public.current_apns_token('KID1') ->> 'token';
+    if t = 'tok-A' and public.current_apns_token('KID2') is null then ok := ok + 1; else bad := bad || 'N2 the saved token was not read back'::text; end if;
+    t := public.save_apns_token('tok-C', 'KID1', 'tok-OLD') ->> 'token';
+    r := public.save_apns_token('tok-C', 'KID1', 'tok-A') ->> 'token';
+    if t = 'tok-A' and r = 'tok-C' then ok := ok + 1; else bad := bad || 'N2 an expired token was not replaced exactly once'::text; end if;
+    update public.apns_provider_token set issued_at = now() - interval '30 minutes';
+    if (public.current_apns_token('KID1') ->> 'age')::int between 1795 and 1805 then ok := ok + 1; else bad := bad || 'N2 the token age is wrong'::text; end if;
+    update public.apns_provider_token set issued_at = now() - interval '50 minutes';
+    t := public.current_apns_token('KID1') ->> 'token';
+    r := public.save_apns_token('tok-D', 'KID1') ->> 'token';
+    if t is null and r = 'tok-D' then ok := ok + 1; else bad := bad || 'N2 the token was kept longer than 45 minutes'::text; end if;
+    if has_table_privilege('service_role', 'public.apns_provider_token', 'select') and not has_table_privilege('service_role', 'public.apns_provider_token', 'update')
+       and has_function_privilege('service_role', 'public.save_apns_token(text, text, text)', 'execute') and not has_function_privilege('authenticated', 'public.save_apns_token(text, text, text)', 'execute')
+       and not has_function_privilege('anon', 'public.current_apns_token(text)', 'execute') then ok := ok + 1; else bad := bad || 'N2 the push token rights are wrong'::text; end if;
+    update public.settings set value = 'false' where key = 'push_enabled';
+    -- the server functions have only the rights they need
+    if has_table_privilege('service_role', 'public.push_tokens', 'select') and has_table_privilege('service_role', 'public.push_tokens', 'delete')
+       and has_table_privilege('service_role', 'public.app_secrets', 'select') and not has_table_privilege('service_role', 'public.app_secrets', 'update')
+       and not has_table_privilege('service_role', 'public.private_phones', 'select') and not has_table_privilege('service_role', 'public.sale_prices', 'select')
+       and has_table_privilege('service_role', 'public.apple_tokens', 'insert') then ok := ok + 1; else bad := bad || 'N1 the server functions'' rights are not exactly what they need'::text; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    j2 := public.admin_usage();
+    if (j2 ->> 'db_bytes')::bigint > 0 and (j2 ->> 'db_limit')::bigint = 524288000 then ok := ok + 1; else bad := bad || 'N1 Admin cannot see the space used'::text; end if;
+    reset role;
+    delete from auth.users where id = uz;
+  end;
+
+  -- =========================== Fixes after checking ===========================
+  -- W2. Admin adds a word that an active post and a held post already have: every change that does not touch the
+  -- text still works (hide, remove, sell, hold, cancel the hold, the hold ending, run_post_checks); new text is checked.
+  declare
+    s2 uuid := gen_random_uuid(); b3 uuid := gen_random_uuid(); q1 uuid := gen_random_uuid(); q2 uuid := gen_random_uuid(); q3 uuid := gen_random_uuid();
+    cq uuid; ids uuid[];
+  begin
+    update public.settings set value = 'false' where key = 'phone_required';
+    insert into auth.users (id, email, raw_user_meta_data) values
+      (s2, 'test-w2s@example.invalid', '{"first_name":"Qasim zorkname","area":"rsi","terms_version":"2026-12-24"}'),
+      (b3, 'test-w2b@example.invalid', '{"first_name":"Rana","area":"rsi","terms_version":"2026-12-24"}');
+    perform set_config('request.jwt.claims', json_build_object('sub', s2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.publish_post(q1, 'Zorkword table', 'Wooden', 100, 'good', null, 'furniture', 'rsi', false, '[]'::jsonb);
+    perform public.publish_post(q2, 'Desk', 'Has a zorkword sticker', 200, 'good', null, 'furniture', 'rsi', false, '[]'::jsonb);
+    perform public.publish_post(q3, 'Shelf', 'Plain', 50, 'good', null, 'furniture', 'rsi', false, '[]'::jsonb);
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', b3, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    cq := public.open_chat(q2, gen_random_uuid());
+    if public.place_hold(q2) = 'ok' then ok := ok + 1; else bad := bad || 'W2 could not hold before the word was added'::text; end if;
+    reset role;
+    -- Admin adds the words and sees the visible posts that already have it (the held one too).
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.blocked_words (word) values ('zorkword'), ('zorkname');
+    select array_agg(x.id) into ids from public.admin_posts_with_word('zorkword') x;
+    if q1 = any(ids) and q2 = any(ids) and not (q3 = any(ids)) then ok := ok + 1; else bad := bad || 'W2 Admin does not see the visible posts that have the new word'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', b3, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin perform public.admin_posts_with_word('zorkword'); bad := bad || 'W2 a user used the Admin word search'::text;
+    exception when others then ok := ok + 1; end;
+    -- The buyer cancels the hold and holds again.
+    begin
+      if public.cancel_hold(q2) = 'ok' and public.place_hold(q2) = 'ok' then ok := ok + 1; else bad := bad || 'W2 cancel or hold again did not work'::text; end if;
+    exception when others then bad := bad || ('W2 cancel or hold failed: ' || sqlerrm); end;
+    reset role;
+    -- The seller changes the price and the description of a post whose title has the word; a new title with it is refused.
+    perform set_config('request.jwt.claims', json_build_object('sub', s2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin update public.posts set price = 90 where id = q1; update public.posts set description = 'Wooden, solid' where id = q1; ok := ok + 1;
+    exception when others then bad := bad || ('W2 price or description change refused: ' || sqlerrm); end;
+    begin update public.posts set title = 'Zorkword chair' where id = q1; bad := bad || 'W2 a changed title with the word was accepted'::text;
+    exception when others then if sqlerrm = 'offensive' then ok := ok + 1; else bad := bad || ('W2 wrong refusal: ' || sqlerrm); end if; end;
+    begin perform public.publish_post(gen_random_uuid(), 'New zorkword', '', 5, 'good', null, 'other', 'rsi', false, '[]'); bad := bad || 'W2 a new post with the word was accepted'::text;
+    exception when others then ok := ok + 1; end;
+    -- A name with the word: other profile changes still work; changing to another name with it is refused.
+    begin update public.profiles set area = 'umluj' where id = s2; update public.profiles set first_name = 'Qasim zorkname' where id = s2; ok := ok + 1;
+    exception when others then bad := bad || ('W2 an unchanged old name blocked a profile change: ' || sqlerrm); end;
+    if public.complete_profile('Qasim zorkname', 'rsi', null, '2026-12-24') = 'ok' then ok := ok + 1; else bad := bad || 'W2 complete_profile refused the unchanged name'::text; end if;
+    if public.complete_profile('zorkname', 'rsi', null, '2026-12-24') = 'name_offensive' then ok := ok + 1; else bad := bad || 'W2 a changed name with the word was accepted'::text; end if;
+    reset role;
+    -- The hold ends by itself and run_post_checks works for everyone.
+    update public.posts set hold_until = now() - interval '1 minute' where id = q2;
+    update public.holds set until = now() - interval '1 minute' where post_id = q2 and ended_at is null;
+    update public.settings set value = '0' where key = 'last_checks';
+    perform set_config('request.jwt.claims', json_build_object('sub', b3, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin perform public.run_post_checks(); ok := ok + 1;
+    exception when others then bad := bad || ('W2 run_post_checks failed: ' || sqlerrm); end;
+    reset role;
+    if (select status from public.posts where id = q2) = 'active' then ok := ok + 1; else bad := bad || 'W2 the hold did not end'::text; end if;
+    -- Admin hides and shows the post again.
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      if public.admin_hide_post(q1, true, 'not_allowed', '', '') = 'ok' and public.admin_hide_post(q1, false) = 'ok' then ok := ok + 1; else bad := bad || 'W2 Admin could not hide the post'::text; end if;
+    exception when others then bad := bad || ('W2 hide failed: ' || sqlerrm); end;
+    reset role;
+    -- Hold again, then the seller sells it to the buyer; the other post is removed.
+    perform set_config('request.jwt.claims', json_build_object('sub', b3, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.place_hold(q2) = 'ok' then ok := ok + 1; else bad := bad || 'W2 hold after the word was added did not work'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', s2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      if public.mark_sold(q2, gen_random_uuid(), b3, 180) = 'ok' then ok := ok + 1; else bad := bad || 'W2 could not sell the held post'::text; end if;
+      if public.remove_post(q1) = 'ok' then ok := ok + 1; else bad := bad || 'W2 could not remove the post'::text; end if;
+    exception when others then bad := bad || ('W2 sell or remove failed: ' || sqlerrm); end;
+    reset role;
+    delete from public.blocked_words where word in ('zorkword', 'zorkname');
+    delete from auth.users where id in (s2, b3);
   end;
 
   if array_length(bad, 1) is null then

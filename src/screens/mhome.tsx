@@ -1,3 +1,4 @@
+import { needLogin } from './logingate';
 /**
  * Home (marketplace first): two tabs, "Items" and "Stores" (with a small "Soon" label while stores are locked).
  * Items: category icons, search while typing (Arabic and English, small spelling mistakes), recent searches and
@@ -161,6 +162,7 @@ function ItemsBrowse({ f, setF, search }: { f: Filters; setF: (f: Filters) => vo
     if (me && f.q.trim()) marketRepo.addRecent(me, f.q);
   };
   const saveSearch = () => {
+    if (needLogin(app)) return;
     if (!me) return;
     marketRepo.saveSearch(me, { q: f.q.trim(), cat: f.cat || undefined, min: Number(f.min) || undefined, max: Number(f.max) || undefined, cond: f.cond || undefined, area: f.area || undefined });
     app.toast(L.t('mSearchSaved'), { ms: 5000 });
@@ -170,14 +172,14 @@ function ItemsBrowse({ f, setF, search }: { f: Filters; setF: (f: Filters) => vo
       <View style={{ flexDirection: L.row, gap: 8, marginTop: 14 }}>
         <View style={{ flex: 1, flexDirection: L.row, alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: R.field, paddingHorizontal: 14, height: 52 }}>
           <Icon name="search" size={20} color={C.sub} />
-          <TextInput
+          <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'}
             value={f.q}
             onChangeText={(q) => { set({ q }); setTyping(true); }}
             onFocus={() => setTyping(true)}
             onSubmitEditing={submit}
             onBlur={() => setTimeout(() => setTyping(false), 200)}
             placeholder={L.t('mSearchPh')}
-            placeholderTextColor="#8C8C7A"
+            placeholderTextColor={C.placeholder}
             returnKeyType="search"
             style={{ flex: 1, minWidth: 0, fontFamily: F.regular, fontSize: 16, color: C.ink, textAlign: L.rtl || /[؀-ۿ]/.test(f.q) ? 'right' : 'left', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }}
           />

@@ -31,8 +31,11 @@ import { MyPost2, MyPosts2, NiceSale, SoldPrice2, WhoBought2 } from './msell';
 import { Help2, MarketTerms, Me2, Privacy, Purchases2, SavedSearches, SellerProfile } from './mme';
 import { CheckEmail, EmailAuth, ForgotPassword, NewPassword, ServerSignup, ServerWelcome } from './sauth';
 import { CompleteProfile, SignInHome } from './signin';
-import { AlertsPage, NotificationSettings } from './alertsui';
+import { AlertsPage, NotificationSettings, PushAsk } from './alertsui';
 import { SaleClaim } from './buyersale';
+import { AdminDeny, AdminWords } from './madmin2';
+import { LoginGate } from './logingate';
+import { ChangeEmail, ChangePassword, ForgotPassword2, NewPassword2, VerifyCode } from './codes';
 import { AddPhone, ServerEditProfile } from './sprofile';
 import { AdminTicket, AdminTickets, ContactUs, MyTickets, NewTicket, TicketThread } from './mcontact';
 import { BlockedUsers, HelpPage, PrivacyPage, TermsPage, TermsUpdate } from './mprivacy';
@@ -57,16 +60,18 @@ const BASE: Record<string, React.ComponentType<ScreenProps>> = {
 const MARKET: Record<string, React.ComponentType<ScreenProps>> = {
   home: MarketHome, postEdit: PostEdit2, myPosts: MyPosts2, myPost: MyPost2, whoBought: WhoBought2, soldPrice: SoldPrice2, niceSale: NiceSale,
   me: Me2, sellerProfile: SellerProfile, savedSearches: SavedSearches, purchases: Purchases2, help: Help2, terms: MarketTerms, privacy: Privacy, comingSoon: ComingSoon,
-  notices: AlertsPage, notifSettings: NotificationSettings, completeProfile: CompleteProfile, saleClaim: SaleClaim,
+  notices: AlertsPage, notifSettings: NotificationSettings, completeProfile: CompleteProfile, saleClaim: SaleClaim, loginGate: LoginGate, pushAsk: PushAsk, adminDeny: AdminDeny, adminWords: AdminWords,
   adminDash: AdminDash2, adminPosts: AdminPosts, adminUsers: AdminUsers2, adminUser: AdminUser, adminReports: AdminReports2, adminInterest: AdminInterest, adminSettings: AdminSettings,
 };
 /** Real accounts (server mode): email and password instead of demo accounts and the 123456 code. */
 const ACCOUNTS: Record<string, React.ComponentType<ScreenProps>> = {
-  signupEmail: ServerSignup, checkEmail: CheckEmail, forgotPassword: ForgotPassword, newPassword: NewPassword,
+  signupEmail: ServerSignup,
   editProfile: ServerEditProfile, addPhone: AddPhone, help: HelpPage, terms: TermsPage, privacy: PrivacyPage, termsUpdate: TermsUpdate, blockedUsers: BlockedUsers,
   contactUs: ContactUs, newTicket: NewTicket, myTickets: MyTickets, ticket: TicketThread, adminTickets: AdminTickets, adminTicket: AdminTicket,
   // The sign-in page (Apple, Google, Facebook, email) in both modes; "Continue with email" opens Log in / Create account.
   welcome: SignInHome,
+  // 6-digit email codes: confirm the account, forgot password, change the email.
+  verifyCode: VerifyCode, forgotPassword: ForgotPassword2, newPassword: NewPassword2, changeEmail: ChangeEmail, changePassword: ChangePassword, checkEmail: VerifyCode,
   emailAuth: isServer() ? EmailAuth : Welcome,
   ...(isServer() ? { otp: ServerWelcome, signup: ServerSignup } : {}),
 };

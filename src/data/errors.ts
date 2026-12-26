@@ -5,7 +5,7 @@
  */
 export type Problem =
   | 'offline' | 'contact_info' | 'too_many' | 'too_fast' | 'suspended' | 'profile' | 'photo' | 'blocked' | 'not_available'
-  | 'title' | 'description' | 'price' | 'issue' | 'other';
+  | 'title' | 'description' | 'price' | 'issue' | 'offensive' | 'other';
 
 /** A short code for an unknown problem, e.g. "E23514-TI" (database code + a hint of where). Never personal data. */
 export function problemCode(e: any): string {
@@ -21,6 +21,7 @@ export function problemOf(e: any): Problem {
   const code = String(e?.code ?? '');
   if (m.includes('network request failed') || m.includes('failed to fetch') || m.includes('networkerror') || m.includes('timeout') || m.includes('offline') || m.includes('load failed') || code === 'ECONNREFUSED') return 'offline';
   if (m.includes('contact_info') || m.includes('name_contact')) return 'contact_info';
+  if (m.includes('offensive')) return 'offensive';
   if (m.includes('too_many')) return 'too_many';
   if (m.includes('too_fast') || m.includes('rate limit') || code === '429') return 'too_fast';
   if (m.includes('suspended')) return 'suspended';
@@ -41,6 +42,7 @@ export function problemKey(p: Problem): string {
   switch (p) {
     case 'offline': return 'eOffline';
     case 'contact_info': return 'pNoContact';
+    case 'offensive': return 'wOffensive';
     case 'too_many': return 'eTooMany';
     case 'too_fast': return 'sTooFast';
     case 'suspended': return 'eSuspended';

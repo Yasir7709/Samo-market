@@ -18,6 +18,7 @@ import type { HideReason, TicketMsg } from '../types';
 import { apply, ensurePost, fetchPosts, loadAll, loadPurchases, loadTickets, net, refreshChat, refreshChatStates, reportError, signedOut, sideData } from './sync';
 import { alertsApi, canDirect, chatApi, directChatWith, prefsOf } from '../privacy';
 import { purchaseApi } from '../purchases';
+import { setServerTranslator } from '../../core/translate';
 import { problemCode, problemOf } from '../errors';
 import { unregisterPush } from '../../core/push';
 
@@ -137,6 +138,18 @@ export function retryWaiting() {
 
 // ---------------------------------------------------------------- the actions
 export function installServerActions() {
+  // Translation on the server (Microsoft Azure Translator through the Supabase function "translate"): only ids are sent.
+  setServerTranslator(async (ref, to) => {
+    const { data, error } = await sb().functions.invoke('translate', { body: { kind: ref.kind, id: ref.id, to } });
+    if (error || !data?.ok) return null;
+    if (ref.kind === 'post') {
+      const p = sideData.posts.get(ref.id);
+      if (!p) return null;
+      return [[p.title ?? '', data.title ?? ''], [p.description ?? '', data.description ?? ''], [p.issue ?? '', data.issue ?? '']] as [string, string][];
+    }
+    const m = state.db.chats.flatMap((c) => c.messages).find((x) => x.id === ref.id);
+    return m ? [[m.text, data.body ?? '']] as [string, string][] : null;
+  });
   const local = { ...repo };
   const localM = { ...marketRepo };
   const R = repo as any;
@@ -339,12 +352,12 @@ export function installServerActions() {
     return id;
   };
   // The buyer's window after "Sold" (server answers decide; the seller's price never changes by itself).
-  const pcall = async (p: PromiseLike<Res>): Promise<'ok' | 'already' | 'not_allowed' | 'offline' | 'other'> => {
+  const pcall = async (p: PromiseLike<Res>): Promise<'ok' | 'already' | 'not_allowed' | 'offline' | 'other' | 'pending'> => {
     try {
       const { data, error } = await p;
       if (error) throw error;
       await loadPurchases();
-      return data === 'ok' ? 'ok' : data === 'already' ? 'already' : 'not_allowed';
+      return data === 'ok' ? 'ok' : data === 'already' ? 'already' : data === 'pending' ? 'pending' : 'not_allowed';
     } catch (e) {
       return problemOf(e) === 'offline' ? 'offline' : 'other';
     }
@@ -553,6 +566,16 @@ export function installServerPhone() {
     if (error) return errorKind(error) === 'offline' ? 'offline' : 'invalid';
     return data === 'used' ? 'used' : data === 'ok' ? 'ok' : 'invalid';
   };
+  phoneApi.remove = async () => {
+    try {
+      const { data, error } = await sb().rpc('remove_my_phone');
+      if (error) throw error;
+      if (data === 'ok') await loadAll();
+      return data === 'ok' ? 'ok' : data === 'required' ? 'required' : 'other';
+    } catch (e) {
+      return errorKind(e) === 'offline' ? 'offline' : 'other';
+    }
+  };
   phoneApi.set = async (_userId, e164, password) => {
     if (!e164) return 'invalid';
     const call = async () => {
@@ -583,6 +606,7 @@ export async function deleteAccount(): Promise<{ ok: boolean; kind?: string }> {
   try {
     const id = me();
     await unregisterPush();
+    await Promise.race([sb().functions.invoke('apple-auth', { body: { action: 'revoke' } }).catch(() => null), new Promise((r) => setTimeout(r, 6000))]);
     await deleteMyFiles(id);
     const { error } = await sb().rpc('delete_my_account');
     if (error) throw error;

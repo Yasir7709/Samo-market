@@ -87,6 +87,158 @@ Help and Terms show your new terms exactly, in both languages (numbered headings
 13. **Messages:** empty messages (no text and no photo) are refused; alerts show prices like "SAR 300".
 Each point has its own checks in `supabase/tests/security_check.sql` (223 checks in total) and in the app tests (245); the old faulty rules for points 1 and 7 were put back on purpose in a test copy and the checks caught them.
 
+### Fixes after checking (26 December 2026)
+Nothing was run on your real Supabase in this round.
+
+**Your steps, in order**
+1. **SQL:** Supabase → SQL Editor → New query → paste all of `supabase/setup.sql` → Run.
+   - It is safe on your current database: it deletes nothing, the TestFlight version you have keeps working, and it is safe to run again.
+   - Then run `supabase/tests/security_check.sql`. "ALL 455 SECURITY CHECKS PASSED" means it is good.
+2. **Functions:** paste the new `send-push`, `translate` and `apple-auth` files again (Edge Functions → each function → Code → Deploy).
+3. **"Verify JWT" OFF for all three functions:** Edge Functions → each function → Details → "Verify JWT with legacy secret" / "Enforce JWT verification" → OFF → Save.
+   - That switch can refuse valid users in projects with the new signing keys.
+   - send-push still accepts only the database's own random secret.
+   - translate and apple-auth check the login themselves: no login, a wrong login or an expired login gets 401, and nothing is read or sent.
+4. **Emails:** Authentication → Emails → **Security**. Turn on **Password changed** and **Email address changed**, then paste `supabase/emails/password-changed.html` and `email-changed.html` with the subjects from `supabase/emails/SUBJECTS.md`.
+
+**1. Offensive words**
+- Words and contact details are now checked only in these cases:
+  - a new post;
+  - when the title, description or "What is wrong with it?" really changes;
+  - a profile name only when the name really changes (also in "finish your profile").
+- Changing the status, hold, price or hidden always works, even when Admin later adds a word an old post already has.
+- `run_post_checks()` handles each post on its own. A post that fails is skipped and written to the database log; the others still run.
+- When Admin adds a word, **Admin → Offensive words** lists the visible posts (on sale or on hold) that already have it. Each one has **Hide**; it is hidden with the reason "Not allowed" and the seller gets a short message.
+- The app's post editor follows the same rule: editing only the price of an older post never shows the "offensive" message.
+
+**2. send-push reuses Apple's token**
+- One Apple token is made and used for about 45 minutes. It is kept in memory and in the new private table `apns_provider_token`; only the function (service_role) can read it, users never can.
+- If two runs start together, both end up using the one token that was saved first. A restart of the function uses the saved token.
+- 403 ExpiredProviderToken: a new token is made, then one more try.
+- 429 or 5xx: a short wait, then one more try with the same token.
+- The function log shows only `apns status=… reason=…`. It never shows the key, the token, the phone token or the message.
+
+**3. TestFlight upload**
+- The upload step has `set -o pipefail`. It also stops if altool's output contains an upload error (ERROR ITMS-, *** Error, UPLOAD FAILED, Failed to upload, Validation failed).
+- "Uploaded" is printed only after a real success.
+- macos-14 was removed from the list of Macs, because it has no Xcode 26.
+
+**4. Emails**
+- Two new emails without a code, in the same design: "Password changed" and "Email address changed" (old and new address).
+- Both end with: "If this was not you, reset your password in the app and write to us." / "إذا لم تكن أنت، فأعد تعيين كلمة المرور في التطبيق وراسلنا."
+- They always show Arabic and English.
+- In dark mode, the whole email page is now dark, not only the card.
+- Pictures are in `shots/emails` (password-changed and email-changed, light and dark).
+
+**Tests added**
+- `security_check.sql` W2: Admin adds a word that an active post and a held post already have. Then these all still work:
+  - hiding and showing the post;
+  - removing it;
+  - selling it;
+  - holding it, cancelling the hold and holding it again;
+  - letting the hold end;
+  - `run_post_checks`.
+  A changed title with the word, or a new post with it, is still refused. The same is tested for names. Admin sees both posts in the list; a normal user cannot use that list.
+- N2: Apple's token is shared, read back, replaced exactly once after "expired", renewed after 45 minutes, and users can't read it.
+- `db-test.mjs`:
+  - One post made to fail on purpose (only in the local test copy) does not stop `run_post_checks`.
+  - Upgrade test: an old post from your current version gets a new word, and its price change and remove still work.
+- `node scripts/functions-test.js` (29 checks) runs the three functions with stand-ins for Supabase and Apple:
+  - token sharing, restart, the 45-minute limit, expired, 429, 500 and 503;
+  - safe logs;
+  - translate and apple-auth refuse no login, a non-token, a wrong signature, an expired login, the public key alone and "Basic" (all 401 before anything is read).
+- `node scripts/workflow-test.js` (8 checks) runs the real upload step with a stand-in altool: a failure, or an error in the output with exit 0, fails the step; only a real success says "Uploaded".
+
+**Not tested here**
+- The real Apple push service, and the 20-minute token rule with your key.
+- Supabase's real login check with your project's signing keys (tested with a stand-in that checks the signature and the expiry).
+- A real TestFlight upload.
+- The two security emails sent by Supabase. Their template words `{{ .Email }}` and `{{ .OldEmail }}` follow Supabase's documentation; check them once after turning the emails on.
+
+### New logo, the name under the icon, password rules (26 December 2026)
+**Logo:** your 4 files are used exactly as given, with no redrawing or recolouring.
+- `assets/brand/app-icon.png` is the iPhone and App Store icon (1024 × 1024, no transparency). Apple rounds the corners.
+- `assets/brand/adaptive-background.png` is the Android icon. It is the full background layer, with an empty transparent foreground (`adaptive-foreground-empty.png`). The old one-colour Android icon is removed.
+- `assets/brand/logo.png` (plus small copies `logo-256.png` and `logo-128.png`) is the logo inside the app: Home, welcome and sign-in, sign-up, the code pages, Admin and the loading screen. It is also the splash screen: logo.png in the middle on white (light) or #121410 (dark).
+- `web/site/logo.png` is your logo-email.png. Every email and the website use it. The website's tab icon `web/site/favicon.png` is made from app-icon.png.
+- The Android notification icon `assets/brand/notification.png` is a white house on transparent (Android needs a one-colour icon).
+- The old logo (`src/ui/logo.json`) and the script that made the old icons (`scripts/make-assets.js`) are deleted. The App Store screenshots were made again with the new logo.
+- Pictures:
+  - `shots/brand`: icons, splash light and dark.
+  - `shots/r19`: Home, sign-in, sign-up, new password, change password.
+  - `shots/emails`.
+
+**Name under the icon:** `app-name.json` stays "Village Market" with a normal space. Change the name only there (for example to "Village Souq").
+- On the iPhone, `app.config.js` turns the space into U+2007 (figure space) by itself. This was checked in the final Info.plist and in en.lproj/InfoPlist.strings after prebuild.
+- Android keeps the normal space.
+- Arabic stays "سوق القرية".
+- The full name inside the app and the App Store name do not change.
+
+**Password rules:** they apply to a new account, a new password after "Forgot password?", and **Me → Settings → Change password**.
+- At least 8 characters, one capital letter, one small letter and one number 0-9. If Arabic digits are typed, a note asks for 0-9.
+- Two fields, "Password" and "Confirm password", with a live list that ticks each rule. "Passwords do not match." shows under the second field when they differ.
+- Every password field has an eye button and allows paste. The iPhone can suggest a strong password that follows these rules.
+- Logging in has one field and never checks the rules, so older passwords still work.
+- Server answers:
+  - "same_password" shows "This is your current password. Choose a different one." under the first field. Before, the app showed a general error.
+  - A weak password shows the same list.
+  - An expired code or login says so and offers "Send a new code".
+- Leaving without saving keeps the old password.
+
+**In Supabase (your step):** Authentication → Providers → Email → Password requirements: minimum length 8, and "Lowercase, uppercase letters and digits".
+
+**Not tested here:**
+- The real icon and name on an iPhone home screen, and on an Android launcher.
+- The splash on a device.
+- The iPhone's strong-password suggestion and autofill.
+- The real server's password answers. They were tested against Supabase's documented error codes, not your project.
+
+### App Store version (26 December 2026)
+Nothing was run on your real Supabase in this round. Everything below is ready; do the steps in this order.
+
+**Your steps, in order**
+1. **SQL** — Supabase → SQL Editor → New query → paste all of `supabase/setup.sql` → Run. Safe on your current database: it deletes nothing, the TestFlight version you have keeps working, and it is safe to run again. It changes `phone_required` to false **one time only** (a marker remembers it; if you set it back to true later, running the file again keeps your choice). It also adds: the offensive-words list, visitor browsing functions, saved translations, Apple sign-in tokens, the push trigger (pg_net + a random secret in `app_secrets`), the Admin decision for "I didn't buy this", the space-used numbers, and **only the rights the server functions need** for `service_role` (written one by one, because "Automatically expose new tables" is off). Then run `supabase/tests/security_check.sql`: "ALL 430 SECURITY CHECKS PASSED" = good.
+2. **Functions** — Supabase → Edge Functions → Deploy a new function → "Via editor". For each, paste the ONE file and use exactly this name:
+   - `send-push` ← `supabase/functions/send-push/index.ts`. Switch **"Verify JWT"/"Enforce JWT verification" = OFF** (the database calls it with its own random secret; other calls are refused).
+   - `translate` ← `supabase/functions/translate/index.ts`. Switch **"Verify JWT" = OFF** (the function checks the login itself; see "Fixes after checking").
+   - `apple-auth` ← `supabase/functions/apple-auth/index.ts`. Switch **"Verify JWT" = OFF** (the function checks the login itself).
+3. **Secrets** — Edge Functions → Secrets → add: `APNS_KEY` (full text of the APNs .p8 file), `APNS_KEY_ID`, `APPLE_TEAM_ID`, `TRANSLATOR_KEY`, `TRANSLATOR_REGION`, and (recommended) `SIWA_KEY` + `SIWA_KEY_ID` (a key with "Sign in with Apple"; if missing, the APNs key is used, which works only if that key also has Sign in with Apple ticked). Never put any of these in the app or GitHub.
+4. **Sign in with Apple** — developer.apple.com → Identifiers → `com.villagemarketplace.app` → tick **Push Notifications** and **Sign in with Apple** → Save. Keys → + → tick "Apple Push Notifications service (APNs)" and "Sign in with Apple" (choose the app id) → download the .p8 once (that is APNS_KEY / SIWA_KEY; the Key ID is shown). Supabase → Authentication → Sign In / Providers → **Apple** → Enable → "Client IDs": `com.villagemarketplace.app` → Save (no Services ID or secret needed for the iPhone's own window). Turn on automatic identity linking if your project shows the option (same verified email → one account, never a second).
+   **Google (later, hidden now)** — Google Cloud Console → APIs & Services → OAuth consent screen (External, app name, support email) → Credentials → Create OAuth client ID → **Web application** → Authorized redirect URI `https://hogpituryxkzjykkrkya.supabase.co/auth/v1/callback` → copy the Client ID and Secret → Supabase → Providers → Google → paste, Enable. Authentication → URL Configuration → Redirect URLs: `villagemarket://auth`. Then set `google: true` in `SIGN_IN_WITH` (`src/config/server.ts`) and build again. Facebook stays OFF.
+5. **Website** — on GitHub: Settings → Pages → "Deploy from a branch" → choose your branch and the folder that contains `web/site` (if Pages only offers `/` or `/docs`, copy the files of `app/web/site` into a `docs` folder at the top of the repository). The address becomes `https://yasir7709.github.io/village-marketplace/` with `logo.png`, `privacy.html`, `terms.html`, `support.html`, `delete-account.html`. Put the Privacy and Support addresses in App Store Connect (App Privacy / Support URL).
+6. **Email** —
+   - Gmail: turn on 2-Step Verification for villagemarket.help@gmail.com → Google Account → Security → **App passwords** → make one for "Supabase" (16 letters).
+   - Supabase → Authentication → Emails → **SMTP Settings** → Enable custom SMTP: Sender email `villagemarket.help@gmail.com`, Sender name `Village Marketplace | سوق القرية`, Host `smtp.gmail.com`, Port `465`, Username `villagemarket.help@gmail.com`, Password = the app password (only here, never in the app, GitHub or setup.sql).
+   - Authentication → Rate Limits → "Emails per hour": 30 (Gmail allows about 500 a day).
+   - Authentication → Providers → Email: **Email OTP length = 6**, **Email OTP expiration = 600** seconds (10 minutes); turn **"Secure email change" OFF** (one code to the new email).
+   - Authentication → Emails → Templates: for each template paste the file from `supabase/emails` into "Message body" and set the subject from `supabase/emails/SUBJECTS.md` (Confirm sign up, Reset password, Change email address, Magic link, Invite user, Reauthentication). They use `{{ .Token }}` (the code), not links.
+   - **Turn "Confirm email" ON only after** the SMTP test email arrives and the templates are pasted (Authentication → Providers → Email → Confirm email). Existing accounts still log in as before.
+7. **Push switch** — after steps 1–4: SQL Editor → `update public.settings set value = 'true' where key = 'push_enabled';` (to stop: `'false'`). The app side is already ON (`PUSH_ENABLED = true`). Then run the **TestFlight** workflow (Actions → TestFlight → Run workflow).
+
+**What changed (by part)**
+0. setup.sql only; one paste-ready file per function; service_role gets only: select on app_secrets, settings, notification_prefs, chats, blocks, notifications, posts, messages; select+delete on push_tokens; select+insert+update on post_translations, message_translations, translate_usage; select+insert+update+delete on apple_tokens.
+1. **Push on iPhone**, straight to Apple (APNs, production for TestFlight and the App Store) from `send-push`. New alerts are sent by the database through pg_net with a random secret; a failed push never stops the alert or the message (tested). The same rules as before: each phone's language, no phone numbers, emails, links or sold prices, nothing from blocked people, Settings > Notifications. The app saves the APNs token (`getDevicePushTokenAsync`), removes it at log out and when Apple rejects it; tapping a notification opens the right chat, post or window also from closed, never twice; no phone banner while the app is open (the app's own banner is used, none for the open chat); the red number on the app icon = unread alerts. A friendly page "Get told when someone messages you." after the first post or message (existing users see it once in Chats); Settings > Notifications shows On/Off with "Open iPhone Settings". Android push prepared, OFF. **Signing:** the TestFlight workflow archives without signing, signs the app ad hoc WITH the entitlements file, exports for the App Store, checks with `codesign` that `aps-environment = production` and Sign in with Apple are there (stops with a clear message if not) and only then uploads. `withNoPaidEntitlements` keeps both only when `KEEP_PAID_ENTITLEMENTS=1` (TestFlight); the SideStore build stays without them (checked with prebuild both ways).
+2. **Sign in with Apple** with the iPhone's own window (`expo-apple-authentication` + `signInWithIdToken` with a nonce; no web page, no Services ID) and Apple's own button, the same size as the others; Google opens in a secure in-app window (`expo-web-browser`), hidden until you set it up; Facebook OFF. After the first sign-in only what is missing is asked (never a name or email Apple/Google gave; private relay emails are fine). Deleting the account also cancels the Apple sign-in through `apple-auth` (the account is deleted even if Apple does not answer).
+3. **Phone optional**: "Phone number (optional)" + "Used only for safety and support. Other users never see it." at sign-up, after Apple/Google and in the profile (add, change, remove). Same checks when a number is entered. The server rules (`can_act`, sign-up, `complete_profile`, `my_profile_missing`) and the app follow `phone_required` (read before login with `public_settings()`).
+4. **6-digit email codes** (confirm account, forgot password, change email) on a page with 6 boxes: paste and iPhone autofill, "Send again" after 60 seconds, wrong/expired messages, `verifyOtp`. Forgot password always says "If this email has an account, we sent a code" and explains Apple/Google log-in. A sign-up waiting for its code can be continued later from the sign-in page. Email templates: `supabase/emails` (pictures in `shots/emails`).
+5. **What Apple checks**: browse without an account (Home, search, filters, a post, seller first name and rating) through safe functions only; "Log in to continue" for posting, messages, offers, Buy, saving, reporting and profiles, then back to the same post. Offensive words (Arabic and English, other spellings caught, normal words pass) refused in posts, names, ratings and first messages, on the phone and on the server; later messages hidden behind "Show message"; Admin edits the list (Dashboard → Offensive words). Report and Block on every post, profile and chat; Admin gets an alert at once and sees reports older than 12 hours first. Stores, "Soon" and demo are gone from the App Store version (code kept). Delete account is a row in Me with what is deleted. Privacy manifest updated.
+6. Privacy page = your text with headings; Terms got the two sentences, a new date and version 2 (everyone accepts again); links on the sign-up page and in Me; `web/site` website (no trackers).
+7. **Motion**: pages slide in from the right (English) or left (Arabic) with the old page moving behind, Back reverses it, swipe from the edge to go back (follows the finger, cancels if let go early), 300 ms soft slow-down, no flash; tabs fade quickly; bottom windows and "Are you sure?" slide/fade and can be dragged down; the new-post page slides up; light vibration for sending, holding and "Sold!"; a fast double tap never opens a page twice; Reduce Motion is followed.
+8. **Translation without downloads**: device translation, the Download button, its status and the Home card are removed (`expo-translate-text` uninstalled). The `translate` function (Azure) gets only ids; posts are translated once for everyone, chat messages only for the two people; limit 300 calls / 40,000 letters per person per day; visitors see saved translations; contact details are not sent. Auto translate is OFF until the person agrees once ("To translate, the text of posts and chats is sent to Microsoft."). Any failure shows the original. (Also fixed: a failed first try could block every later try.)
+9. **Buyer's window**: moves above the keyboard and scrolls; while typing it becomes compact so the comment, the price field and Send always fit (pictures with a keyboard: `shots/r18`). "Wrong price?" and "I didn't buy this" are two equal buttons (44 high, border, soft background, icon). The page behind says "You bought this" / "Sold". **Loophole closed**: if the seller already rated the buyer, "I didn't buy this" waits for Admin (Dashboard → "I didn't buy this" to review → "Remove the buyer and ratings" or "Keep"); both are told.
+10. **Colours**: white pages, #F4F5F1 cards and fields, olive as the only accent, and a full dark theme; Me > Settings > **Appearance**: Light / Dark / System (default), saved on the phone, changes at once, System follows the phone. All page colours come from the theme (no fixed colours left in pages, also Admin and the locked store pages); splash, status bar, keyboard, windows and the area behind pages follow it.
+11. **Saving**: photos at most 1280 px (~250 KB) + a 400 px copy for lists, kept on the phone; no server calls while the app is in the background; Admin Dashboard shows database size and photo storage (warning at 70%); the build workflow makes only the Android .apk after a push (it replaces the .apk in "latest", the .ipa stays) and the SideStore .ipa only with "Run workflow".
+12. **Checks**: 430 database security checks (visitors get only safe fields of visible posts, no token or private translation can be read by others, strangers cannot call the functions, a failed push never stops a message, phone optional, offensive words, the Admin decision), the upgrade test (current setup + data, new setup twice, nothing lost) and the one-time phone change; 335 app tests; TypeScript; expo-doctor 17/17; prebuild iOS and Android (TestFlight and SideStore); secret search clean. App Store screenshots: `store-screenshots/` (6 Arabic + 6 English, 1320 × 2868).
+
+**Privacy text — please check these sentences against reality** (I did not change your text):
+- "Supabase stores the data in Germany": true only if your project's region is Frankfurt (eu-central-1). Check Supabase → Project Settings → General.
+- "You can … get a copy": the app has no "download my data" button; a copy is possible by writing to us. Either keep it (answer such emails) or ask me to add an export.
+- "Apple and Google handle sign-in": Google sign-in is hidden until you set it up (fine as a statement of who handles it).
+- "We will tell you in the app before important changes": the Terms are asked again in the app when they change; a change of the Privacy Policy alone does not show anything yet.
+
+**Not tested here (needs your server, real iPhones or GitHub's Macs)**: push delivery and badge, Sign in with Apple, Google sign-in, real email codes, the translate function with your Azure key, the TestFlight signing/upload steps, and the motion and swipe on a real iPhone. The web preview cannot open a real keyboard: the keyboard pictures use a stand-in of the same size.
+**What Apple may still question**: the app needs your developer name on the App Store page (privacy section 1); the review team needs a working test account (give one in App Review notes); Sign in with Apple must work on their device (the App ID needs the capability, step 4).
+
 ### New features, bug fixes and TestFlight (26 December 2026)
 **Your real Supabase was not touched** in this round (no accounts, no data, nothing run). When you are ready, run the new `supabase/setup.sql` yourself (SQL Editor → New query → paste → Run), then `supabase/tests/security_check.sql` ("ALL 377 SECURITY CHECKS PASSED" = good). It deletes nothing and the app version you have now keeps working: new columns use `add column if not exists` (`chats.kind`, `sales.buyer_prompt`, `buyer_seen_at`, `buyer_denied_at`, `denied_buyer_id`), new things use `create … if not exists` (table `sale_claims`, setting `direct_chats_per_day` = 10). Tested here on a copy of your current setup with accounts, posts, chats, offers, a hold and a sale: run twice, every row kept, all checks pass.
 
@@ -252,7 +404,7 @@ Checks a–h (automatic, all pass): a) User 1 pays for Ahmed's time → User 2 c
 **Not finished / to test on a real phone:** the GitHub build run, real-phone tests (translation, keyboard bar, photo drag, map dragging, location permission, PDF picking), a real payment company and server, real document checks with government systems.
 
 #### Name under the app icon
-The icon shows **Village Market** (English phones) and **سوق القرية** (Arabic phones). Change it in one place: `app-name.json` (e.g. to "Village"); `app.config.js` and `plugins/withShortName.js` apply it on iPhone and Android. The full name inside the app stays **Village Marketplace**; the bundle id, package, app data and the VillageMarketplace.ipa / .apk names do not change.
+The icon shows **Village Market** (English phones; on the iPhone the space is U+2007 so the whole name shows) and **سوق القرية** (Arabic phones). Change it in one place: `app-name.json` (e.g. to "Village"); `app.config.js` and `plugins/withShortName.js` apply it on iPhone and Android. The full name inside the app stays **Village Marketplace**; the bundle id, package, app data and the VillageMarketplace.ipa / .apk names do not change.
 
 #### Web and desktop preview
 `npm run build` then `npm run desktop` (or serve `dist/`). Wide windows show User 1, User 2 and the Barber owner side by side sharing the same data; add `?single` for one phone, `?single&w=1024&as=u_barber&mode=store&tablet=1` for the tablet layout.
@@ -283,8 +435,10 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - `npx tsc --noEmit`: passes.
 - `npx expo-doctor`: 17/17 project checks pass (its online package-directory lookup could not reach its server from this computer).
 - `npx expo prebuild --clean --no-install` (iOS and Android): passes; bundle id and package com.villagemarketplace.app; the link address villagemarket:// is added; no Face ID or other new permission text; iOS entitlements still empty; Android text files hold only the app name.
-- Database: `node scripts/db-test.mjs <folder with @electric-sql/pglite>` (install it in any empty folder with `npm install @electric-sql/pglite`): setup runs twice without losing data, every rule checked, **377/377 security checks**, an upgrade test on a database with data, contact rules match, server spelling rules = app spelling rules.
+- Database: `node scripts/db-test.mjs <folder with @electric-sql/pglite>` (install it in any empty folder with `npm install @electric-sql/pglite`): setup runs twice without losing data, every rule checked, **455/455 security checks**, an upgrade test on a database with data, contact rules match, server spelling rules = app spelling rules.
 - Secret search: `node scripts/secret-scan.js`: no secret keys in the files or the git history.
-- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/i18n.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 312/312.
+- Server functions: `node scripts/functions-test.js`: 29/29 (send-push token reuse, retries and safe logs; translate and apple-auth refuse a missing, wrong or expired login).
+- TestFlight upload step: `node scripts/workflow-test.js`: 8/8 (a failed upload fails the step).
+- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/i18n.ts src/privacy.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 357/357.
 - `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).
 - Web preview: `npm run build`. The three-phone preview and links with a demo account (`?as=u_user1`) or `?data=demo` use demo data; `?single&as=none` shows the real login.

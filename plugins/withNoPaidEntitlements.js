@@ -19,12 +19,20 @@ const PAID_KEYS = [
   'com.apple.developer.icloud-container-environment',
 ];
 
+// The TestFlight / App Store build sets KEEP_PAID_ENTITLEMENTS=1: push (production) and Sign in with Apple are kept.
+// The SideStore build (free account) does not: everything that needs a paid account is removed.
+const KEEP = process.env.KEEP_PAID_ENTITLEMENTS === '1';
 module.exports = function withNoPaidEntitlements(config) {
   config = withEntitlementsPlist(config, (c) => {
     for (const k of PAID_KEYS) delete c.modResults[k];
+    if (KEEP) {
+      c.modResults['aps-environment'] = 'production';
+      c.modResults['com.apple.developer.applesignin'] = ['Default'];
+    }
     return c;
   });
   config = withInfoPlist(config, (c) => {
+    if (KEEP) return c;
     const modes = c.modResults.UIBackgroundModes;
     if (Array.isArray(modes)) {
       const left = modes.filter((m) => m !== 'remote-notification');

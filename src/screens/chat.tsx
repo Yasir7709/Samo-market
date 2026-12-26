@@ -1,3 +1,4 @@
+import { tapFeel } from '../core/haptics';
 import { clockNow } from '../core/clock';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
@@ -13,6 +14,7 @@ import { blockedWith, canMessage, chatApi, chatStateOf, hiddenForMe, sellerSuspe
 import { hasPhone } from '../data/contact';
 import { firstName, unsentQuick, withoutRepeatedAccept } from '../data/market';
 import { maybeAskPush } from '../core/push';
+import { hasOffensive } from '../data/offensive';
 import { useBlockFlow } from './mprivacy';
 import { ago, clockOf, countdown, timeLabel } from '../i18n';
 import { C, F, PAD } from '../theme';
@@ -57,7 +59,7 @@ export function myChats(db: DB, me: string) {
 /** A small box in place of the item photo (paused, gone, or still loading): never an empty box. */
 function NoPic({ icon, loading }: { icon?: 'pause' | 'gone'; loading?: boolean }) {
   return (
-    <View style={{ width: 60, height: 60, borderRadius: 10, backgroundColor: loading ? '#EFEBE3' : C.tab, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: 60, height: 60, borderRadius: 10, backgroundColor: loading ? C.skeleton : C.tab, alignItems: 'center', justifyContent: 'center' }}>
       {icon === 'pause' ? (
         <View style={{ flexDirection: 'row', gap: 5 }}><View style={{ width: 6, height: 20, borderRadius: 2, backgroundColor: C.sub }} /><View style={{ width: 6, height: 20, borderRadius: 2, backgroundColor: C.sub }} /></View>
       ) : icon === 'gone' ? <Icon name="info" size={24} color={C.sub} /> : null}
@@ -105,10 +107,10 @@ function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
         {direct ? <T size={13} color={C.sub}>{L.t('dDirect')}</T>
           : closed || gone ? <T size={13} color={C.sub}>{L.t('shGone')}</T>
           : paused ? <T size={13} color={C.sub}>{L.t('lNotNow')}</T>
-          : loading ? <View style={{ height: 12, width: '60%', borderRadius: 6, backgroundColor: '#EFEBE3', marginVertical: 4 }} />
+          : loading ? <View style={{ height: 12, width: '60%', borderRadius: 6, backgroundColor: C.skeleton, marginVertical: 4 }} />
           : <T size={13} color={C.sub} auto>{title}</T>}
         {hold ? (
-          <View style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: C.primary, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2, marginTop: 3 }}>
+          <View style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: C.btn, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2, marginTop: 3 }}>
             <T size={12} w="b" color={C.white}>{iSell ? L.t('hHoldFor', { n: firstName(other?.name) || L.t('bUser'), t: left }) : L.t('hYouHold', { t: left })}</T>
           </View>
         ) : null}
@@ -124,7 +126,7 @@ function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
             {ago(last.at, L.lang)}
           </T>
         ) : null}
-        {unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: C.primary }} /> : null}
+        {unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: C.btn }} /> : null}
       </View>
     </Pressable>
   );
@@ -137,6 +139,7 @@ export function Chats(_: ScreenProps) {
   const me = app.session.userId!;
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 15000); // the time left on holds stays right
+  useEffect(() => { const h = setTimeout(() => maybeAskPush(() => app.push('pushAsk')), 1200); return () => clearTimeout(h); }, []);
   // Held items first (the seller sees them at once), then the newest.
   const lastAt = (c: Chat) => Math.max(c.messages[c.messages.length - 1]?.at ?? 0, chatHold(db, c)?.startedAt ?? 0);
   const list = myChats(db, me).sort((a, b) => (chatHold(db, b) ? 1 : 0) - (chatHold(db, a) ? 1 : 0) || lastAt(b) - lastAt(a));
@@ -166,6 +169,16 @@ function Bubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string
   const shown = mine ? m.text : tr.text.trim() ? tr.text : m.text;
   const shownArabic = isArabic(shown);
   const pics = m.photos ?? (m.photo ? [m.photo] : []);
+  // A message that may be offensive is hidden behind "Show message" (for the person who received it).
+  const [reveal, setReveal] = useState(false);
+  if (m.flagged && !mine && !reveal) {
+    return (
+      <View style={{ alignSelf: side, maxWidth: '80%', backgroundColor: C.card, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: C.border }}>
+        <T size={14} color={C.sub}>{L.t('wHidden')}</T>
+        <Pressable onPress={() => setReveal(true)} hitSlop={8} accessibilityRole="button"><T size={14} w="b" color={C.primary}>{L.t('wShow')}</T></Pressable>
+      </View>
+    );
+  }
   return (
     <View style={{ alignSelf: side, maxWidth: '80%' }}>
       <View style={{ backgroundColor: mine ? C.primary : C.card, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8 }}>
@@ -183,11 +196,11 @@ function Bubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string
             {shown}
           </T>
         ) : null}
-        <T size={12} color={mine ? '#D7DCC6' : C.sub} align={L.rtl ? 'left' : 'right'}>
+        <T size={12} color={mine ? C.onDarkSub : C.sub} align={L.rtl ? 'left' : 'right'}>
           {timeLabel(clockOf(m.at), L.lang)}
         </T>
       </View>
-      {!mine ? <TrLink link={tr.link} onPress={tr.toggle} align={side === 'flex-end' ? 'right' : 'left'} /> : null}
+      {!mine ? <TrLink link={tr.link} onPress={tr.toggle} needsConsent={(tr as any).needsConsent} align={side === 'flex-end' ? 'right' : 'left'} /> : null}
       {m.state === 'sending' ? <T size={12} color={C.sub} align={L.rtl ? 'left' : 'right'}>{L.t('sSending')}</T> : null}
       {m.state === 'failed' ? (
         <Pressable onPress={() => (repo as any).retryMessage?.(chatId, m.id)} hitSlop={8} style={{ flexDirection: L.row, alignItems: 'center', gap: 6, alignSelf: side, marginTop: 2 }}>
@@ -308,10 +321,12 @@ export function ChatThread({ params }: ScreenProps) {
     if (Date.now() - sendLock.current < 600) return;
     sendLock.current = Date.now();
     const first = !c.messages.some((m) => m.from === me);
+    if (first && hasOffensive(s)) { app.toast(L.t('wOffensive')); return; }
     repo.sendMessage(c.id, me, s, attach);
+    tapFeel();
     setText('');
     setAttach([]);
-    if (first) maybeAskPush(app.confirm, L);
+    if (first) maybeAskPush(() => app.push('pushAsk'));
   };
   const onHold = !direct && it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
   const iSell = c.sellerId === me;
@@ -402,11 +417,11 @@ export function ChatThread({ params }: ScreenProps) {
           <Pressable accessibilityLabel={L.t('photo')} onPress={() => dismissThen(() => setPhotoOpen(true))} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border }}>
             <Icon name="camera" size={22} color={C.primary} />
           </Pressable>
-          <TextInput
+          <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'}
             value={text}
             onChangeText={setText}
             placeholder={attach.length ? L.t('captionPh') : L.t('typeMessage')}
-            placeholderTextColor="#8C8C7A"
+            placeholderTextColor={C.placeholder}
             multiline
             style={{
               flex: 1, minWidth: 0, minHeight: 48, maxHeight: 120, backgroundColor: C.card, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12,
@@ -425,7 +440,7 @@ export function ChatThread({ params }: ScreenProps) {
       <Sheet visible={offerOpen} onClose={() => setOfferOpen(false)}>
         <T size={20} w="b">{L.t('mMakeOffer')}</T>
         {it ? <T size={14} color={C.sub}>{`${itemTitle} · ${L.m(it.price)}`}</T> : null}
-        <TextInput value={offer} onChangeText={(t) => setOffer(t.replace(/[^\d.٠-٩]/g, ''))} keyboardType="decimal-pad" placeholder={L.t('mYourPrice')} placeholderTextColor="#8C8C7A" style={{ marginTop: 12, height: 56, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 14, fontFamily: F.bold, fontSize: 22, color: C.ink, textAlign: 'left' }} />
+        <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'} value={offer} onChangeText={(t) => setOffer(t.replace(/[^\d.٠-٩]/g, ''))} keyboardType="decimal-pad" placeholder={L.t('mYourPrice')} placeholderTextColor={C.placeholder} style={{ marginTop: 12, height: 56, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 14, fontFamily: F.bold, fontSize: 22, color: C.ink, textAlign: 'left' }} />
         <Btn style={{ marginTop: 14 }} title={L.t('mSendOffer')} disabled={!(Number(offer) > 0) || !offerOpen} onPress={() => {
           // One tap sends one offer (the sheet closes at once).
           if (!offerOpen || Date.now() - sendLock.current < 600) return;
@@ -485,7 +500,7 @@ function OfferBubble({ m, mine, chatId, open, fromName, onName }: { m: Message; 
     marketRepo.answerOffer(chatId, m.id, app.session.userId!, a, price);
   };
   return (
-    <View style={{ alignSelf: side, width: '80%', backgroundColor: o.status === 'accepted' ? C.selBg : C.notice, borderRadius: 14, padding: 12, borderWidth: 1.5, borderColor: o.status === 'accepted' ? C.primary : '#E5D9A8' }}>
+    <View style={{ alignSelf: side, width: '80%', backgroundColor: o.status === 'accepted' ? C.selBg : C.notice, borderRadius: 14, padding: 12, borderWidth: 1.5, borderColor: o.status === 'accepted' ? C.primary : C.noticeLine }}>
       {fromName ? (
         <Pressable disabled={!onName} onPress={onName} hitSlop={6} accessibilityRole={onName ? 'button' : undefined}>
           <T size={13} w="s" color={onName ? C.primary : C.sub}>{fromName}</T>
@@ -498,7 +513,7 @@ function OfferBubble({ m, mine, chatId, open, fromName, onName }: { m: Message; 
           <Btn small v="outline" title={L.t('mDecline')} onPress={() => answer('declined')} />
           {asking ? (
             <View style={{ gap: 8 }}>
-              <TextInput value={counter} onChangeText={(t) => setCounter(t.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" placeholder={L.t('mYourPrice')} placeholderTextColor="#8C8C7A" style={{ height: 44, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 10, fontFamily: F.regular, fontSize: 16, color: C.ink }} />
+              <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'} value={counter} onChangeText={(t) => setCounter(t.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" placeholder={L.t('mYourPrice')} placeholderTextColor={C.placeholder} style={{ height: 44, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 10, fontFamily: F.regular, fontSize: 16, color: C.ink }} />
               <Btn small title={L.t('mSend')} disabled={!(Number(counter) > 0)} onPress={() => { answer('countered', Number(counter)); setAsking(false); }} />
             </View>
           ) : <Btn small v="ghost" title={L.t('mOtherPrice')} onPress={() => setAsking(true)} />}

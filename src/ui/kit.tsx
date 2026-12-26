@@ -1,3 +1,5 @@
+import RA, { FadeIn as RFadeIn, FadeOut as RFadeOut, runOnJS, SlideInDown as RSlideInDown, SlideOutDown as RSlideOutDown, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, Animated, Image, Platform, Pressable, RefreshControl, ScrollView, StyleProp, Text, TextInput, TextInputProps,
@@ -11,7 +13,6 @@ import { Art } from '../art/Art';
 import { useApp, useL } from '../core/ctx';
 import { BTN_H, C, F, PAD, R } from '../theme';
 import { Icon, IconName } from './Icon';
-import logo from './logo.json';
 
 // ---------- text ----------
 type W = 'r' | 'm' | 's' | 'b';
@@ -75,35 +76,12 @@ export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
   return <View style={[{ height: 1, backgroundColor: C.border }, style]} />;
 }
 
-// ---------- seal / logo ----------
-/** The Village Marketplace mark (shop awning + olive leaf), drawn from src/ui/logo.json. */
-export function Mark({ size = 30, tile = true }: { size?: number; tile?: boolean }) {
-  const col = logo.colors as Record<string, string>;
-  const leaf = (sh: any) => {
-    const [bx, by] = sh.base, [tx, ty] = sh.tip;
-    const dx = tx - bx, dy = ty - by, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
-    const l: string[] = [], r: string[] = [];
-    for (let i = 0; i <= 16; i++) {
-      const t = i / 16, w = (sh.width / 2) * Math.sin(Math.PI * t) * (t < 0.5 ? 1 : 1 - (t - 0.5) * 0.35);
-      l.push(`${bx + dx * t + nx * w},${by + dy * t + ny * w}`);
-      r.unshift(`${bx + dx * t - nx * w},${by + dy * t - ny * w}`);
-    }
-    return l.concat(r).join(' ');
-  };
-  return (
-    <View style={{ width: size, height: size, borderRadius: size * 0.22, backgroundColor: tile ? '#EDF0E2' : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-      <Svg width={size * 0.86} height={size * 0.86} viewBox="0 -6 100 100">
-        {logo.shapes.map((sh: any, i: number) => {
-          const fill = col[sh.c] === col.bg && tile ? '#EDF0E2' : col[sh.c];
-          if (sh.t === 'rect') return <Rect key={i} x={sh.x} y={sh.y} width={sh.w} height={sh.h} rx={sh.r} fill={fill} />;
-          if (sh.t === 'circle') return <Circle key={i} cx={sh.cx} cy={sh.cy} r={sh.r} fill={fill} />;
-          if (sh.t === 'line') return <Path key={i} d={sh.pts.map((p: number[], j: number) => (j ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ')} stroke={fill} strokeWidth={sh.w} strokeLinecap="round" fill="none" />;
-          if (sh.t === 'leaf') return <Polygon key={i} points={leaf(sh)} fill={fill} />;
-          return null;
-        })}
-      </Svg>
-    </View>
-  );
+// ---------- logo ----------
+const LOGO_128 = require('../../assets/brand/logo-128.png');
+const LOGO_256 = require('../../assets/brand/logo-256.png');
+/** The Village Marketplace logo (assets/brand/logo.png, used as it is; small copies load fast). */
+export function Mark({ size = 30 }: { size?: number; tile?: boolean }) {
+  return <Image source={size > 64 ? LOGO_256 : LOGO_128} style={{ width: size, height: size }} resizeMode="contain" accessibilityIgnoresInvertColors accessibilityLabel="Village Marketplace" />;
 }
 
 export function Logo({ size = 30 }: { size?: number }) {
@@ -167,7 +145,7 @@ function PhotoPic({ uri, box, style, contain }: { uri: string; box: ViewStyle; s
     <View style={[box, style]}>
       <Image
         key={tries}
-        source={{ uri }}
+        source={{ uri, cache: 'force-cache' }} // kept on the phone: not downloaded again
         style={{ width: '100%', height: '100%', opacity: state === 'ok' ? 1 : 0 }}
         resizeMode={contain ? 'contain' : 'cover'}
         onLoad={() => setState('ok')}
@@ -176,7 +154,7 @@ function PhotoPic({ uri, box, style, contain }: { uri: string; box: ViewStyle; s
           else setState('error');
         }}
       />
-      {state === 'loading' ? <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#E6E0D4', opacity: pulse }} /> : null}
+      {state === 'loading' ? <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.skeleton, opacity: pulse }} /> : null}
       {state === 'error' ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="image" size={26} color={C.dim} />
@@ -407,12 +385,12 @@ export function Field({
             {prefix}
           </T>
         ) : null}
-        <TextInput
+        <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'}
           ref={inputRef}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor="#A39B8F"
+          placeholderTextColor={C.placeholder}
           keyboardType={keyboardType}
           multiline={multiline}
           autoFocus={autoFocus}
@@ -636,13 +614,13 @@ export function Notice({ title, text, style, children }: { title?: string; text?
 export function MoneyCard({ label, amount, rows }: { label: string; amount: string; rows: { k: string; v: string }[] }) {
   return (
     <View style={{ backgroundColor: C.money, borderRadius: R.card, padding: 20 }}>
-      <T size={14} color="#D8D2C8">
+      <T size={14} color={C.onDarkSub}>
         {label}
       </T>
       <T size={34} w="b" color={C.white} lh={46}>
         {amount}
       </T>
-      <View style={{ height: 1, backgroundColor: '#4A5338', marginVertical: 14 }} />
+      <View style={{ height: 1, backgroundColor: C.onDarkSub, marginVertical: 14 }} />
       {rows.map((r) => (
         <KV key={r.k} k={r.k} v={r.v} color={C.white} />
       ))}
@@ -749,17 +727,39 @@ function SheetView({ visible, onClose, children, dim = true }: { visible: boolea
   if (!visible) return null;
   return (
     <View ref={kb.ref} onLayout={kb.onLayout} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 50, paddingBottom: kb.pad }} {...closeOnTap}>
-      <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: dim ? C.overlay : 'transparent' }} />
-      <View style={{ backgroundColor: C.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: PAD, paddingTop: 26, paddingBottom: kb.shown ? 12 : Math.max(insets.bottom, 16) + 8, maxHeight: 640 }}>
+      <RA.View entering={noMotion() ? undefined : RFadeIn.duration(180)} exiting={noMotion() ? undefined : RFadeOut.duration(160)} style={{ flex: 1, backgroundColor: dim ? C.overlay : 'transparent' }}><Pressable onPress={onClose} style={{ flex: 1 }} /></RA.View>
+      <SheetPanel onClose={onClose} bottom={kb.shown ? 12 : Math.max(insets.bottom, 16) + 8}>
         <ScrollView bounces={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}>
           {children}
         </ScrollView>
-      </View>
+      </SheetPanel>
     </View>
   );
 }
 
 (Sheet as any).isSheet = true;
+
+const noMotion = () => Platform.OS === 'web' && typeof window !== 'undefined' && /single/.test(window.location?.search ?? '');
+/** The panel of a bottom window: slides up, and the handle at the top can be dragged down to close it. */
+function SheetPanel({ onClose, bottom, children }: { onClose?: () => void; bottom: number; children: React.ReactNode }) {
+  const y = useSharedValue(0);
+  const close = () => onClose?.();
+  const drag = Gesture.Pan()
+    .onUpdate((e) => { y.value = Math.max(0, e.translationY); })
+    .onEnd((e) => {
+      if (e.translationY > 110 || e.velocityY > 900) runOnJS(close)();
+      else y.value = withTiming(0, { duration: 180 });
+    });
+  const st = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
+  return (
+    <RA.View entering={noMotion() ? undefined : RSlideInDown.duration(260)} exiting={noMotion() ? undefined : RSlideOutDown.duration(200)} style={[{ backgroundColor: C.sheet, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: PAD, paddingBottom: bottom, maxHeight: 640 }, st]}>
+      <GestureDetector gesture={drag}>
+        <View style={{ height: 26, alignItems: 'center', justifyContent: 'center' }}><View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: C.border }} /></View>
+      </GestureDetector>
+      {children}
+    </RA.View>
+  );
+}
 
 export function useInterval(fn: () => void, ms: number) {
   const ref = useRef(fn);

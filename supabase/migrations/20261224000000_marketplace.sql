@@ -437,6 +437,9 @@ begin
   if public.has_contact(new.raw_user_meta_data ->> 'first_name') then
     raise exception 'name_contact' using hint = 'For your privacy, contact is through the app chat only.';
   end if;
+  if public.has_offensive(new.raw_user_meta_data ->> 'first_name') then
+    raise exception 'name_offensive' using hint = 'Offensive words are not allowed.';
+  end if;
   if public.identity_blocked('email', new.email) or public.identity_blocked('phone', public.normalize_phone(raw)) then
     raise exception 'account_blocked' using hint = 'This account cannot be created. Contact us.';
   end if;
@@ -546,10 +549,18 @@ end $$;
 -- Posts: search text, price drops, "leaving soon" date, and limits on very fast posting.
 create or replace function public.posts_before() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare c record;
+declare c record; t_new boolean; d_new boolean; i_new boolean;
 begin
-  if public.has_contact(new.title) or public.has_contact(new.description) or public.has_contact(new.issue) then
+  -- Contact details and offensive words are checked only for a new post, or for the text that really changed.
+  -- Changing the status, hold, price or hidden always works, even when Admin later adds a word an old post has.
+  t_new := tg_op = 'INSERT' or btrim(coalesce(new.title, '')) is distinct from btrim(coalesce(old.title, ''));
+  d_new := tg_op = 'INSERT' or btrim(coalesce(new.description, '')) is distinct from btrim(coalesce(old.description, ''));
+  i_new := tg_op = 'INSERT' or btrim(coalesce(new.issue, '')) is distinct from btrim(coalesce(old.issue, ''));
+  if (t_new and public.has_contact(new.title)) or (d_new and public.has_contact(new.description)) or (i_new and public.has_contact(new.issue)) then
     raise exception 'contact_info' using hint = 'For your privacy, contact is through the app chat only.';
+  end if;
+  if (t_new and public.has_offensive(new.title)) or (d_new and public.has_offensive(new.description)) or (i_new and public.has_offensive(new.issue)) then
+    raise exception 'offensive' using hint = 'Offensive words are not allowed.';
   end if;
   if tg_op = 'INSERT' then
     if (select count(*) from public.posts p where p.seller_id = new.seller_id and p.created_at > now() - interval '1 hour') >= 15 then
@@ -571,7 +582,10 @@ end $$;
 create or replace function public.profiles_before() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  -- Only a name that really changes is checked (an unchanged older name never blocks other changes).
+  if btrim(coalesce(new.first_name, '')) is not distinct from btrim(coalesce(old.first_name, '')) then return new; end if;
   if public.has_contact(new.first_name) then raise exception 'contact_info' using hint = 'For your privacy, contact is through the app chat only.'; end if;
+  if public.has_offensive(new.first_name) then raise exception 'offensive' using hint = 'Offensive words are not allowed.'; end if;
   return new;
 end $$;
 drop trigger if exists profiles_before on public.profiles;
@@ -646,6 +660,13 @@ language plpgsql security definer set search_path = '' as $$
 begin
   if (select count(*) from public.messages m where m.sender_id = new.sender_id and m.created_at > now() - interval '1 minute') >= 20 then
     raise exception 'too_fast' using hint = 'Too many messages in one minute';
+  end if;
+  -- Offensive words: refused in the first message of a chat; later ones are kept but hidden behind "Show message".
+  if public.has_offensive(new.body) then
+    if not exists (select 1 from public.messages m where m.chat_id = new.chat_id and m.sender_id = new.sender_id) then
+      raise exception 'offensive' using hint = 'Offensive words are not allowed.';
+    end if;
+    new.flagged := true;
   end if;
   new.created_at := now();
   return new;
@@ -1223,6 +1244,7 @@ declare s record; me uuid := auth.uid(); other uuid; rid uuid;
 begin
   if p_stars is null or p_stars < 1 or p_stars > 5 then return 'bad_stars'; end if;
   if public.has_contact(p_body) then return 'contact_info'; end if;
+  if public.has_offensive(p_body) then return 'offensive'; end if;
   select * into s from public.sales where id = p_sale;
   if not found or s.buyer_id is null or me is null or (me is distinct from s.seller_id and me is distinct from s.buyer_id) then return 'not_allowed'; end if;
   other := case when me = s.seller_id then s.buyer_id else s.seller_id end;
@@ -1261,21 +1283,36 @@ begin
   select (value #>> '{}')::bigint into last from public.settings where key = 'last_checks' for update;
   if coalesce(last, 0) > extract(epoch from now())::bigint - 300 then return; end if;
   update public.settings set value = to_jsonb(extract(epoch from now())::bigint), updated_at = now() where key = 'last_checks';
+  -- Each post on its own: one post that fails is skipped (and logged) and never stops the others.
   for p in select * from public.posts where status = 'hold' and hold_until <= now() for update skip locked loop
-    hb := public.hold_buyer_of(p.id);
-    perform public.end_hold(p.id, 'expired');
-    update public.posts set status = 'active', hold_until = null, hold_started = null where id = p.id;
-    perform public.notify_user(hb, format('Your hold on %s ended.', p.title), format('انتهى حجزك على %s.', p.title), jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p.id)));
-    perform public.notify_user(p.seller_id, format('The hold on %s ended. It is back on sale.', p.title), format('انتهى الحجز على %s. عاد للبيع.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    begin
+      hb := public.hold_buyer_of(p.id);
+      perform public.end_hold(p.id, 'expired');
+      update public.posts set status = 'active', hold_until = null, hold_started = null where id = p.id;
+      perform public.notify_user(hb, format('Your hold on %s ended.', p.title), format('انتهى حجزك على %s.', p.title), jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p.id)));
+      perform public.notify_user(p.seller_id, format('The hold on %s ended. It is back on sale.', p.title), format('انتهى الحجز على %s. عاد للبيع.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    exception when others then
+      raise warning 'run_post_checks: hold of post % skipped (%)', p.id, sqlerrm;
+    end;
   end loop;
   for p in select * from public.posts where status = 'active' and not hidden and asked_at is null
       and coalesce(confirmed_at, created_at) <= now() - make_interval(days => ask) for update skip locked loop
-    update public.posts set asked_at = now() where id = p.id;
-    perform public.notify_user(p.seller_id, format('Is %s still available? Tap to answer: Yes, Sold or Remove.', p.title),
-      format('هل %s ما زال متوفرًا؟ اضغط للرد: نعم أو بيع أو إزالة.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    begin
+      update public.posts set asked_at = now() where id = p.id;
+      perform public.notify_user(p.seller_id, format('Is %s still available? Tap to answer: Yes, Sold or Remove.', p.title),
+        format('هل %s ما زال متوفرًا؟ اضغط للرد: نعم أو بيع أو إزالة.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    exception when others then
+      raise warning 'run_post_checks: question for post % skipped (%)', p.id, sqlerrm;
+    end;
   end loop;
-  update public.posts set hidden = true, hidden_by = 'stale'
-  where status = 'active' and not hidden and asked_at is not null and asked_at <= now() - make_interval(days => hide - ask);
+  for p in select id from public.posts where status = 'active' and not hidden and asked_at is not null
+      and asked_at <= now() - make_interval(days => hide - ask) for update skip locked loop
+    begin
+      update public.posts set hidden = true, hidden_by = 'stale' where id = p.id;
+    exception when others then
+      raise warning 'run_post_checks: hiding post % skipped (%)', p.id, sqlerrm;
+    end;
+  end loop;
 end $$;
 
 -- Delete my account: the account, posts, photo list, saved data, ratings given and private data.
@@ -2025,6 +2062,471 @@ begin
   foreach f in array array['open_direct_chat(uuid, uuid)', 'my_purchases()', 'purchase_seen(uuid)', 'claim_sale_price(uuid, numeric)', 'answer_sale_claim(uuid, boolean)', 'deny_purchase(uuid)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
+
+-- =====================================================================================
+-- APP STORE VERSION (26 December 2026)
+-- =====================================================================================
+
+-- ---------------------------------------------------------------- phone number is optional (one time only)
+-- The first time this file runs after this update, phone_required becomes false. If you change it later and run
+-- the file again, your choice stays (the marker below remembers that it was done).
+insert into public.settings (key, value) values ('phone_optional_done', 'false') on conflict (key) do nothing;
+do $$ begin
+  if (select value #>> '{}' from public.settings where key = 'phone_optional_done') = 'false' then
+    update public.settings set value = 'false'::jsonb where key = 'phone_required';
+    update public.settings set value = 'true'::jsonb where key = 'phone_optional_done';
+  end if;
+end $$;
+
+-- What the app needs to know before login (no table access for visitors).
+create or replace function public.public_settings() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'phone_required', coalesce((select (value #>> '{}')::boolean from public.settings where key = 'phone_required'), false),
+    'hold_minutes', coalesce((select (value #>> '{}')::int from public.settings where key = 'hold_minutes'), 120));
+$$;
+
+-- Remove my phone number (allowed while the phone is optional).
+create or replace function public.remove_my_phone() returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then return 'not_allowed'; end if;
+  if coalesce((select (value #>> '{}')::boolean from public.settings where key = 'phone_required'), false) then return 'required'; end if;
+  delete from public.private_phones where user_id = auth.uid();
+  return 'ok';
+end $$;
+
+-- Finish the profile: first name and terms always; phone only if one is given (or while the phone is required).
+create or replace function public.complete_profile(p_first_name text, p_area text, p_phone text, p_terms text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); nm text := left(btrim(coalesce(p_first_name, '')), 40); r text;
+  req boolean := coalesce((select (value #>> '{}')::boolean from public.settings where key = 'phone_required'), false);
+begin
+  if me is null then return 'not_allowed'; end if;
+  if nm = '' then return 'name_missing'; end if;
+  -- The name is checked only when it really changes.
+  if nm is distinct from (select btrim(coalesce(first_name, '')) from public.profiles where id = me) then
+    if public.has_contact(nm) then return 'name_contact'; end if;
+    if public.has_offensive(nm) then return 'name_offensive'; end if;
+  end if;
+  if coalesce(p_terms, '') = '' then return 'terms_missing'; end if;
+  if coalesce(btrim(p_phone), '') <> '' then
+    r := public.set_my_phone(p_phone);
+    if r = 'reauth' and exists (select 1 from public.private_phones where user_id = me) then r := 'ok'; end if;
+    if r <> 'ok' then return case when r = 'invalid' then 'phone_invalid' when r = 'used' then 'phone_used' else r end; end if;
+  elsif req and not exists (select 1 from public.private_phones where user_id = me) then
+    return 'phone_missing';
+  end if;
+  update public.profiles set first_name = nm, area = coalesce((select a.id from public.areas a where a.id = p_area), area) where id = me;
+  update public.private_profiles set terms_version = left(p_terms, 20), terms_accepted_at = now() where user_id = me;
+  return 'ok';
+end $$;
+
+create or replace function public.my_profile_missing() returns text[]
+language sql stable security definer set search_path = '' as $$
+  select array_remove(array[
+    case when not exists (select 1 from public.profiles pr where pr.id = auth.uid() and btrim(pr.first_name) <> '') then 'first_name' end,
+    case when coalesce((select (s.value #>> '{}')::boolean from public.settings s where s.key = 'phone_required'), false)
+      and not exists (select 1 from public.private_phones ph where ph.user_id = auth.uid()) then 'phone' end,
+    case when not exists (select 1 from public.private_profiles pp where pp.user_id = auth.uid() and pp.terms_version is not null) then 'terms' end,
+    case when not exists (select 1 from auth.users u where u.id = auth.uid() and coalesce(btrim(u.email), '') <> '') then 'email' end
+  ], null);
+$$;
+
+-- ---------------------------------------------------------------- offensive words (Arabic and English; Admin can edit)
+create table if not exists public.blocked_words (
+  word text primary key check (char_length(btrim(word)) between 2 and 60),
+  added_at timestamptz not null default now()
+);
+alter table public.blocked_words enable row level security;
+drop policy if exists blocked_words_read on public.blocked_words;
+create policy blocked_words_read on public.blocked_words for select to authenticated using (true);
+drop policy if exists blocked_words_admin_add on public.blocked_words;
+create policy blocked_words_admin_add on public.blocked_words for insert to authenticated with check (public.is_admin());
+drop policy if exists blocked_words_admin_remove on public.blocked_words;
+create policy blocked_words_admin_remove on public.blocked_words for delete to authenticated using (public.is_admin());
+revoke all on public.blocked_words from anon, authenticated;
+grant select on public.blocked_words to authenticated;
+grant insert (word), delete on public.blocked_words to authenticated;
+-- A starting list of clearly offensive words only (normal words are not on it). Added once; your edits stay.
+insert into public.blocked_words (word) values
+  ('fuck'), ('fucking'), ('motherfucker'), ('shit'), ('bitch'), ('cunt'), ('dick'), ('pussy'), ('whore'), ('slut'), ('bastard'),
+  ('nigger'), ('nigga'), ('faggot'), ('retard'), ('porn'), ('rape'), ('rapist'), ('kill you'), ('i will kill'),
+  ('شرموط'), ('شرموطه'), ('عاهره'), ('قحبه'), ('منيوك'), ('منيك'), ('متناك'), ('نيك'), ('زب'), ('كس امك'), ('كسمك'), ('طيز'),
+  ('خول'), ('لوطي'), ('سكس'), ('يلعن ابوك'), ('يلعن امك'), ('ابن الكلب'), ('ابن القحبه'), ('بقتلك'), ('اقتلك'), ('راح اقتلك')
+on conflict (word) do nothing;
+
+-- Normal form for the word check: the search spelling rules, look-alike digits (0 1 3 4 @ $) and letters repeated 3+ times.
+create or replace function public.offense_norm(t text) returns text
+language plpgsql immutable set search_path = '' as $$
+begin
+  return ' ' || btrim(regexp_replace(regexp_replace(translate(lower(public.norm_text(coalesce(t, ''))), '0134@$', 'oieaas'), '(.)\1{2,}', '\1', 'g'), '\s+', ' ', 'g')) || ' ';
+end $$;
+
+-- Clearly offensive, sexual, hateful or threatening words? (whole words; Arabic with ال / و / ب / لل in front; English plural -s)
+create or replace function public.has_offensive(t text) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare n text; w record; x text;
+begin
+  if t is null or btrim(t) = '' then return false; end if;
+  n := regexp_replace(public.offense_norm(t), '[^[:alnum:] ]', ' ', 'g');
+  n := ' ' || btrim(regexp_replace(n, '\s+', ' ', 'g')) || ' ';
+  for w in select word from public.blocked_words loop
+    x := btrim(public.offense_norm(w.word));
+    if x = '' then continue; end if;
+    if position(' ' || x || ' ' in n) > 0 or position(' ' || x || 's ' in n) > 0
+       or position(' ال' || x || ' ' in n) > 0 or position(' و' || x || ' ' in n) > 0 or position(' وال' || x || ' ' in n) > 0
+       or position(' بال' || x || ' ' in n) > 0 or position(' لل' || x || ' ' in n) > 0 or position(' ب' || x || ' ' in n) > 0 then
+      return true;
+    end if;
+  end loop;
+  return false;
+end $$;
+
+-- Later chat messages with such words are kept but hidden behind "Show message" (the first message is refused).
+alter table public.messages add column if not exists flagged boolean not null default false;
+
+-- ---------------------------------------------------------------- saved translations (server function "translate")
+create table if not exists public.post_translations (
+  post_id uuid not null references public.posts(id) on delete cascade,
+  lang text not null check (lang in ('ar', 'en')),
+  title text not null default '', description text not null default '', issue text not null default '',
+  created_at timestamptz not null default now(),
+  primary key (post_id, lang)
+);
+create table if not exists public.message_translations (
+  message_id uuid not null references public.messages(id) on delete cascade,
+  lang text not null check (lang in ('ar', 'en')),
+  body text not null default '',
+  created_at timestamptz not null default now(),
+  primary key (message_id, lang)
+);
+create table if not exists public.translate_usage (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  day date not null default current_date,
+  chars int not null default 0,
+  calls int not null default 0,
+  primary key (user_id, day)
+);
+alter table public.post_translations enable row level security;
+alter table public.message_translations enable row level security;
+alter table public.translate_usage enable row level security;
+-- The same visibility as the post / message itself.
+drop policy if exists post_tr_read on public.post_translations;
+create policy post_tr_read on public.post_translations for select to authenticated using (exists (select 1 from public.posts p where p.id = post_translations.post_id));
+drop policy if exists msg_tr_read on public.message_translations;
+create policy msg_tr_read on public.message_translations for select to authenticated using (exists (select 1 from public.messages m where m.id = message_translations.message_id and public.is_chat_member(m.chat_id)));
+revoke all on public.post_translations, public.message_translations, public.translate_usage from anon, authenticated;
+grant select on public.post_translations, public.message_translations to authenticated;
+-- Editing a post: its saved translations are made again later.
+create or replace function public.posts_translations_reset() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.title is distinct from old.title or new.description is distinct from old.description or new.issue is distinct from old.issue then
+    delete from public.post_translations where post_id = new.id;
+  end if;
+  return new;
+end $$;
+drop trigger if exists posts_translations_reset on public.posts;
+create trigger posts_translations_reset after update of title, description, issue on public.posts for each row execute function public.posts_translations_reset();
+
+-- ---------------------------------------------------------------- browse without an account (safe fields only)
+-- Visitors (not logged in) have no access to any table; these functions give only what a buyer may see of
+-- visible posts: never hidden, removed or suspended users' posts, never a phone, email or sold price.
+create or replace function public.public_post_rows(p_ids uuid[] default null, p_groups jsonb default '[]', p_cat text default null,
+  p_min numeric default null, p_max numeric default null, p_cond text default null, p_area text default null,
+  p_sort text default 'new', p_limit int default 20, p_offset int default 0)
+returns table (id uuid, seller_id uuid, title text, description text, price numeric, prev_price numeric, condition text, issue text,
+  category text, area text, leaving_soon boolean, leave_by timestamptz, status text, hold_until timestamptz, created_at timestamptz,
+  seller_name text, seller_rating_sum int, seller_rating_count int, seller_sold_count int, seller_since timestamptz, photos jsonb, translations jsonb)
+language sql stable security definer set search_path = '' as $$
+  select p.id, p.seller_id, p.title, p.description, p.price, p.prev_price, p.condition, p.issue, p.category, p.area, p.leaving_soon, p.leave_by,
+    case when p.status = 'hold' and p.hold_until <= now() then 'active' else p.status end, case when p.status = 'hold' then p.hold_until end, p.created_at,
+    pr.first_name, pr.rating_sum, pr.rating_count, pr.sold_count, pr.created_at,
+    coalesce((select jsonb_agg(jsonb_build_object('path', f.path, 'thumb', f.thumb_path) order by f.sort) from public.post_photos f where f.post_id = p.id), '[]'::jsonb),
+    coalesce((select jsonb_object_agg(t.lang, jsonb_build_object('title', t.title, 'description', t.description, 'issue', t.issue)) from public.post_translations t where t.post_id = p.id), '{}'::jsonb)
+  from public.posts p join public.profiles pr on pr.id = p.seller_id
+  where not p.hidden and not public.is_suspended(p.seller_id)
+    and (case when p_ids is not null then p.id = any(p_ids) and p.status in ('active', 'hold', 'sold') else p.status in ('active', 'hold') end)
+    and (p_cat is null or p.category = p_cat)
+    and (p_min is null or p.price >= p_min) and (p_max is null or p.price <= p_max)
+    and (p_cond is null or p.condition = p_cond) and (p_area is null or p.area = p_area)
+    and public.groups_match(coalesce(p_groups, '[]'::jsonb), p.search_text)
+  order by case when p_sort = 'low' then p.price end asc nulls last, case when p_sort = 'high' then p.price end desc nulls last, p.created_at desc, p.id
+  limit least(greatest(coalesce(p_limit, 20), 1), 50) offset greatest(coalesce(p_offset, 0), 0)
+$$;
+-- A seller's public profile for visitors: first name, member since, rating, items sold. Nothing else.
+create or replace function public.public_profile(p_user uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('id', pr.id, 'first_name', pr.first_name, 'created_at', pr.created_at, 'rating_sum', pr.rating_sum, 'rating_count', pr.rating_count, 'sold_count', pr.sold_count)
+  from public.profiles pr where pr.id = p_user and not public.is_suspended(pr.id);
+$$;
+-- Categories and areas for visitors.
+create or replace function public.public_catalog() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'categories', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'name_en', c.name_en, 'name_ar', c.name_ar, 'emoji', c.emoji, 'hidden', c.hidden, 'sort', c.sort) order by c.sort) from public.categories c), '[]'::jsonb));
+$$;
+
+-- ---------------------------------------------------------------- Sign in with Apple: the token needed to cancel it when the account is deleted
+create table if not exists public.apple_tokens (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  refresh_token text not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.apple_tokens enable row level security;
+revoke all on public.apple_tokens from anon, authenticated;
+
+-- ---------------------------------------------------------------- push notifications to iPhones (Apple APNs), sent by the server function "send-push"
+alter table public.push_tokens add column if not exists kind text not null default 'expo';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'push_tokens_kind_check') then
+    alter table public.push_tokens add constraint push_tokens_kind_check check (kind in ('expo', 'apns', 'fcm'));
+  end if;
+end $$;
+-- Save this phone's token (APNs on iPhone). A token moves to the account that registers it last.
+create or replace function public.register_device_token(p_token text, p_platform text, p_lang text, p_kind text) returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or p_token is null or char_length(p_token) not between 10 and 300 or p_platform not in ('ios', 'android', 'web') or p_kind not in ('expo', 'apns', 'fcm') then return 'not_allowed'; end if;
+  insert into public.push_tokens (token, user_id, platform, lang, kind) values (p_token, auth.uid(), p_platform, case when p_lang = 'en' then 'en' else 'ar' end, p_kind)
+  on conflict (token) do update set user_id = excluded.user_id, platform = excluded.platform, lang = excluded.lang, kind = excluded.kind, updated_at = now();
+  return 'ok';
+end $$;
+-- Unread alerts = the red number on the app icon.
+create or replace function public.my_unread_count() returns int
+language sql stable security definer set search_path = '' as $$
+  select count(*)::int from public.notifications where user_id = auth.uid() and read_at is null;
+$$;
+
+-- The address of the function and a random secret (kept here; only the database and the function know it).
+insert into public.app_secrets (key, value) values ('push_url', 'https://hogpituryxkzjykkrkya.supabase.co/functions/v1/send-push') on conflict (key) do nothing;
+insert into public.app_secrets (key, value) values ('push_secret', encode(sha256(convert_to(gen_random_uuid()::text || clock_timestamp()::text || gen_random_uuid()::text, 'UTF8')), 'hex')) on conflict (key) do nothing;
+-- pg_net sends the call in the background after the alert is saved (if it is missing, nothing breaks).
+do $$ begin
+  create extension if not exists pg_net;
+exception when others then raise notice 'pg_net is not available here; push calls are skipped';
+end $$;
+
+-- Each new alert goes to send-push (only while push_enabled is on). A failed call never stops the alert or the message.
+create or replace function public.notifications_push() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare u text; s text;
+begin
+  if not coalesce((select (value #>> '{}')::boolean from public.settings where key = 'push_enabled'), false) then return null; end if;
+  select value into u from public.app_secrets where key = 'push_url';
+  select value into s from public.app_secrets where key = 'push_secret';
+  if u is null or s is null then return null; end if;
+  begin
+    execute 'select net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 5000)'
+      using u, jsonb_build_object('record', jsonb_build_object('id', new.id, 'user_id', new.user_id, 'text_en', new.text_en, 'text_ar', new.text_ar, 'link', new.link)),
+        jsonb_build_object('content-type', 'application/json', 'x-push-secret', s);
+  exception when others then
+    -- push is extra: the alert is already saved
+    null;
+  end;
+  return null;
+end $$;
+drop trigger if exists notifications_push on public.notifications;
+create trigger notifications_push after insert on public.notifications for each row execute function public.notifications_push();
+
+-- ---------------------------------------------------------------- "I didn't buy this" after the seller already rated: Admin decides
+alter table public.sales add column if not exists deny_requested_at timestamptz;
+alter table public.sales add column if not exists deny_requested_by uuid references auth.users(id) on delete set null;
+
+create or replace function public.remove_buyer_from_sale(p_sale uuid, p_buyer uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare r record;
+begin
+  for r in select to_id, stars from public.ratings where sale_id = p_sale loop
+    update public.profiles set rating_sum = greatest(0, rating_sum - r.stars), rating_count = greatest(0, rating_count - 1) where id = r.to_id;
+  end loop;
+  delete from public.ratings where sale_id = p_sale;
+  delete from public.sale_claims where sale_id = p_sale;
+  update public.sales set buyer_id = null, buyer_kind = 'other', denied_buyer_id = p_buyer, buyer_denied_at = now(), buyer_prompt = false,
+    deny_requested_at = null, deny_requested_by = null where id = p_sale;
+end $$;
+
+-- If the seller has not rated the buyer yet: as before. If the seller already rated: the ratings stay until Admin decides.
+create or replace function public.deny_purchase(p_sale uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s record; me uuid := auth.uid(); r record; nm text; t text;
+begin
+  select * into s from public.sales where id = p_sale for update;
+  if not found or me is null or s.buyer_id is distinct from me then return 'not_allowed'; end if;
+  select first_name into nm from public.profiles where id = me;
+  select title into t from public.posts where id = s.post_id;
+  if exists (select 1 from public.ratings where sale_id = p_sale and from_id = s.seller_id) then
+    if s.deny_requested_at is not null then return 'pending'; end if;
+    update public.sales set deny_requested_at = now(), deny_requested_by = me where id = p_sale;
+    for r in select a.user_id from public.admins a loop
+      perform public.notify_user(r.user_id, 'A buyer says they did not buy an item. The seller already rated: please decide.', 'مشترٍ يقول إنه لم يشترِ غرضًا وقد قيّمه البائع. يرجى اتخاذ قرار.',
+        jsonb_build_object('screen', 'adminDeny', 'params', jsonb_build_object('saleId', p_sale)));
+    end loop;
+    perform public.notify_user(me, 'We will review it. The ratings stay until then.', 'سنراجع الأمر، وتبقى التقييمات حتى ذلك الحين.');
+    return 'pending';
+  end if;
+  perform public.remove_buyer_from_sale(p_sale, me);
+  perform public.notify_user(s.seller_id,
+    format('%s says they did not buy %s. Your sale stays, as "Someone else".', coalesce(nm, ''), coalesce(t, '')),
+    format('يقول %s إنه لم يشترِ %s. يبقى بيعك باسم "شخص آخر".', coalesce(nm, ''), coalesce(t, '')),
+    jsonb_build_object('screen', 'myPosts'));
+  for r in select a.user_id from public.admins a loop
+    perform public.notify_user(r.user_id, 'A buyer says they did not buy an item.', 'مشترٍ يقول إنه لم يشترِ غرضًا.',
+      jsonb_build_object('screen', 'adminUser', 'params', jsonb_build_object('userId', s.seller_id)));
+  end loop;
+  return 'ok';
+end $$;
+
+-- Admin: "Remove the buyer and ratings" or "Keep". Both people are told.
+create or replace function public.admin_decide_deny(p_sale uuid, p_remove boolean) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s record; t text;
+begin
+  if not public.is_admin() then return 'not_allowed'; end if;
+  select * into s from public.sales where id = p_sale for update;
+  if not found or s.deny_requested_at is null then return 'not_found'; end if;
+  select title into t from public.posts where id = s.post_id;
+  if p_remove then
+    perform public.remove_buyer_from_sale(p_sale, s.deny_requested_by);
+    perform public.notify_user(s.deny_requested_by, format('You were taken off the sale of %s and its ratings were removed.', coalesce(t, '')), format('أُزلت من بيع %s وحُذفت تقييماته.', coalesce(t, '')));
+    perform public.notify_user(s.seller_id, format('The buyer was taken off the sale of %s; the ratings were removed. Your sale stays, as "Someone else".', coalesce(t, '')), format('أُزيل المشتري من بيع %s وحُذفت التقييمات. يبقى بيعك باسم "شخص آخر".', coalesce(t, '')));
+  else
+    update public.sales set deny_requested_at = null, deny_requested_by = null where id = p_sale;
+    perform public.notify_user(s.buyer_id, format('We reviewed the sale of %s: it stays as it is.', coalesce(t, '')), format('راجعنا بيع %s: يبقى كما هو.', coalesce(t, '')));
+    perform public.notify_user(s.seller_id, format('We reviewed the sale of %s: it stays as it is.', coalesce(t, '')), format('راجعنا بيع %s: يبقى كما هو.', coalesce(t, '')));
+  end if;
+  perform public.admin_log(case when p_remove then 'deny_remove' else 'deny_keep' end, p_sale, coalesce(t, ''));
+  return 'ok';
+end $$;
+-- Admin: sales waiting for a decision.
+create or replace function public.admin_deny_requests() returns table (sale_id uuid, post_title text, seller_id uuid, buyer_id uuid, requested_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select s.id, coalesce(p.title, ''), s.seller_id, s.deny_requested_by, s.deny_requested_at
+  from public.sales s left join public.posts p on p.id = s.post_id
+  where public.is_admin() and s.deny_requested_at is not null order by s.deny_requested_at;
+$$;
+
+-- ---------------------------------------------------------------- Admin dashboard: space used (free plan: 500 MB database, 1 GB files)
+create or replace function public.admin_usage() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare dbs bigint := 0; files bigint := 0;
+begin
+  if not public.is_admin() then raise exception 'not_allowed'; end if;
+  dbs := pg_database_size(current_database());
+  begin
+    execute 'select coalesce(sum((metadata ->> ''size'')::bigint), 0) from storage.objects' into files;
+  exception when others then files := 0;
+  end;
+  return jsonb_build_object('db_bytes', dbs, 'db_limit', 524288000, 'files_bytes', files, 'files_limit', 1073741824);
+end $$;
+
+-- ---------------------------------------------------------------- the server functions' rights (service_role), only what they need
+-- ("Automatically expose new tables" is off in your project, so these are given here, one by one.)
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    -- send-push: the secret, the switch, the phones, the choices in Settings > Notifications, blocks (never from a blocked person), the unread count
+    grant usage on schema public to service_role;
+    grant select on public.app_secrets, public.settings, public.notification_prefs, public.chats, public.blocks, public.notifications to service_role;
+    grant select, delete on public.push_tokens to service_role;
+    -- translate: what the person may read is checked with their own login; the function saves the result and counts use
+    grant select on public.posts, public.messages to service_role;
+    grant select, insert, update on public.post_translations, public.message_translations, public.translate_usage to service_role;
+    -- apple-auth: the Sign in with Apple token, to cancel it when the account is deleted
+    grant select, insert, update, delete on public.apple_tokens to service_role;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------- one word: which visible posts already have it (Admin)
+-- The same whole-word rules as has_offensive, for one word.
+create or replace function public.has_word(t text, p_word text) returns boolean
+language plpgsql stable set search_path = '' as $$
+declare n text; x text;
+begin
+  if t is null or btrim(t) = '' then return false; end if;
+  x := btrim(public.offense_norm(p_word));
+  if x = '' then return false; end if;
+  n := regexp_replace(public.offense_norm(t), '[^[:alnum:] ]', ' ', 'g');
+  n := ' ' || btrim(regexp_replace(n, '\s+', ' ', 'g')) || ' ';
+  return position(' ' || x || ' ' in n) > 0 or position(' ' || x || 's ' in n) > 0
+    or position(' ال' || x || ' ' in n) > 0 or position(' و' || x || ' ' in n) > 0 or position(' وال' || x || ' ' in n) > 0
+    or position(' بال' || x || ' ' in n) > 0 or position(' لل' || x || ' ' in n) > 0 or position(' ب' || x || ' ' in n) > 0;
+end $$;
+-- When Admin adds a word: the posts people can see now (on sale or on hold, not hidden) that already have it, so Admin
+-- can hide them. Old posts with the word are never blocked from other changes (posts_before checks only changed text).
+create or replace function public.admin_posts_with_word(p_word text)
+returns table (id uuid, title text, status text, seller_id uuid, created_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then raise exception 'not_allowed'; end if;
+  return query
+    select p.id, p.title, p.status, p.seller_id, p.created_at from public.posts p
+    where not p.hidden and p.status in ('active', 'hold')
+      and (public.has_word(p.title, p_word) or public.has_word(p.description, p_word) or public.has_word(p.issue, p_word))
+    order by p.created_at desc limit 200;
+end $$;
+
+-- ---------------------------------------------------------------- Apple's push token (send-push), shared by every run
+-- Apple allows a new token only every 20 minutes, so send-push keeps one for about 45 minutes, here and in memory.
+-- Only the server function (service_role) can read or write it; users never can.
+create table if not exists public.apns_provider_token (
+  id int primary key default 1 check (id = 1),
+  kid text not null,
+  token text not null,
+  issued_at timestamptz not null default now()
+);
+alter table public.apns_provider_token enable row level security;
+revoke all on public.apns_provider_token from public, anon, authenticated;
+-- The saved token and its age in seconds, if it is younger than 45 minutes and made with the same key (else nothing).
+create or replace function public.current_apns_token(p_kid text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('token', token, 'age', floor(extract(epoch from now() - issued_at))::int)
+  from public.apns_provider_token where id = 1 and kid = p_kid and issued_at > now() - interval '45 minutes'
+$$;
+-- Save a new token, unless another run saved a fresh one first: then that one is returned, so runs that start
+-- together all use the same token. p_stale = the token Apple called expired (it is replaced even if young).
+create or replace function public.save_apns_token(p_token text, p_kid text, p_stale text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare r jsonb;
+begin
+  insert into public.apns_provider_token as a (id, kid, token, issued_at) values (1, p_kid, p_token, now())
+  on conflict (id) do update set kid = excluded.kid, token = excluded.token, issued_at = now()
+    where a.issued_at <= now() - interval '45 minutes' or a.kid <> excluded.kid or (p_stale is not null and a.token = p_stale)
+  returning jsonb_build_object('token', a.token, 'age', 0) into r;
+  if r is null then
+    select jsonb_build_object('token', a.token, 'age', floor(extract(epoch from now() - a.issued_at))::int) into r from public.apns_provider_token a where a.id = 1;
+  end if;
+  return r;
+end $$;
+do $$ begin
+  revoke all on function public.current_apns_token(text) from public, anon, authenticated;
+  revoke all on function public.save_apns_token(text, text, text) from public, anon, authenticated;
+  revoke all on function public.has_word(text, text) from public, anon;
+  grant execute on function public.has_word(text, text) to authenticated;
+  revoke all on function public.admin_posts_with_word(text) from public, anon, authenticated;
+  grant execute on function public.admin_posts_with_word(text) to authenticated;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant select on public.apns_provider_token to service_role;
+    grant execute on function public.current_apns_token(text), public.save_apns_token(text, text, text) to service_role;
+  end if;
+end $$;
+
+-- Rights for the new functions.
+do $$
+declare f text;
+begin
+  foreach f in array array['public_settings()', 'public_post_rows(uuid[], jsonb, text, numeric, numeric, text, text, text, integer, integer)', 'public_profile(uuid)', 'public_catalog()'] loop
+    execute format('revoke all on function public.%s from public', f);
+    execute format('grant execute on function public.%s to anon, authenticated', f);
+  end loop;
+  foreach f in array array['remove_my_phone()', 'register_device_token(text, text, text, text)', 'my_unread_count()', 'admin_decide_deny(uuid, boolean)', 'admin_deny_requests()', 'admin_usage()', 'has_offensive(text)'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+  foreach f in array array['remove_buyer_from_sale(uuid, uuid)', 'notifications_push()', 'posts_translations_reset()', 'offense_norm(text)'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
   end loop;
 end $$;
 

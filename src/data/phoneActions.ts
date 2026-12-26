@@ -12,6 +12,11 @@ export type PhoneSet = 'ok' | 'invalid' | 'used' | 'reauth' | 'wrong_password' |
 const usedBy = (e164: string) => state.db.users.find((u) => !u.deleted && u.phone && normalizeRaw(u.phone) === e164);
 
 export const phoneApi = {
+  /** Remove my phone number (allowed while it is optional). */
+  remove: async (userId: string): Promise<'ok' | 'required' | 'offline' | 'other'> => {
+    update((d) => { const u = d.users.find((x) => x.id === userId); if (u) Object.assign(u, { phone: '', phoneVerified: false }); });
+    return 'ok';
+  },
   /** Before sign-up: is this number valid and free? (never says whose number it is) */
   check: async (e164: string | null): Promise<PhoneCheck> => {
     const n = normalizeRaw(e164);

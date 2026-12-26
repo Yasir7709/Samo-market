@@ -80,7 +80,7 @@ export function Booking({ params }: ScreenProps) {
         ))}
       </ChipRow>
       {first ? (
-        <Pressable onPress={pickNext} accessibilityRole="button" style={{ marginTop: 14, minHeight: 54, borderRadius: 14, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}>
+        <Pressable onPress={pickNext} accessibilityRole="button" style={{ marginTop: 14, minHeight: 54, borderRadius: 14, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}>
           <T size={16} w="b" color={C.white} center>{L.t('nextAvailable', { t: whenText(first.day, first.time, L) })}</T>
         </Pressable>
       ) : <T color={C.sub} style={{ marginTop: 14 }}>{L.t('noFreeSoon')}</T>}
@@ -100,7 +100,7 @@ export function Booking({ params }: ScreenProps) {
           const st = service ? dayStatus(s.id, service.id, d, staffId) : 'off';
           const off = st !== 'open';
           return (
-            <Pressable key={d} onPress={() => { setDay(d); setTime(null); }} accessibilityState={{ selected: day === d, disabled: off }} style={{ width: 74, minHeight: 64, borderRadius: 12, borderWidth: day === d ? 2 : 1, borderColor: day === d ? C.primary : C.border, backgroundColor: off ? '#ECE8E0' : day === d ? C.selBg : C.card, alignItems: 'center', justifyContent: 'center', paddingVertical: 6 }}>
+            <Pressable key={d} onPress={() => { setDay(d); setTime(null); }} accessibilityState={{ selected: day === d, disabled: off }} style={{ width: 74, minHeight: 64, borderRadius: 12, borderWidth: day === d ? 2 : 1, borderColor: day === d ? C.primary : C.border, backgroundColor: off ? C.tab : day === d ? C.selBg : C.card, alignItems: 'center', justifyContent: 'center', paddingVertical: 6 }}>
               <T size={13} w="s" color={off ? C.dim : C.ink} center>{dayKeyLabel(d, L.lang)}</T>
               <T size={17} w="b" color={off ? C.dim : C.ink} center>{Number(d.slice(8))}</T>
               {off ? <T size={11} color={C.dim} center lh={14}>{st === 'full' ? L.t('dayFull') : L.t('dayOff')}</T> : null}
@@ -120,7 +120,7 @@ export function Booking({ params }: ScreenProps) {
                 accessibilityLabel={x.free ? timeLabel(x.time, L.lang) : `${timeLabel(x.time, L.lang)}, ${L.t('bookedA11y')}`}
                 accessibilityState={{ disabled: !x.free, selected: time === x.time }}
                 onPress={() => setTime(x.time)}
-                style={{ width: '31.5%', minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: time === x.time ? 2 : 1, borderColor: time === x.time ? C.primary : x.free ? C.border : '#E2DDD3', backgroundColor: !x.free ? '#ECE8E0' : time === x.time ? C.selBg : C.card }}
+                style={{ width: '31.5%', minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: time === x.time ? 2 : 1, borderColor: time === x.time ? C.primary : x.free ? C.border : C.border, backgroundColor: !x.free ? C.tab : time === x.time ? C.selBg : C.card }}
               >
                 <T size={15} w={time === x.time ? 'b' : 's'} color={x.free ? C.ink : C.dim} center style={!x.free ? { textDecorationLine: 'line-through' } : undefined}>
                   {timeLabel(x.time, L.lang)}

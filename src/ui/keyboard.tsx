@@ -11,6 +11,9 @@ import { C, F } from '../theme';
 
 type KS = { shown: boolean; top: number; height: number };
 let ks: KS = { shown: false, top: 0, height: 0 };
+// Web preview only: ?kb=330 pictures a keyboard of that height (to check that windows and forms move above it).
+const previewKb = Platform.OS === 'web' && typeof window !== 'undefined' ? Number(new URLSearchParams(window.location.search).get('kb')) || 0 : 0;
+if (previewKb) ks = { shown: true, top: window.innerHeight - previewKb, height: previewKb };
 const subs = new Set<() => void>();
 let started = false;
 function start() {
@@ -70,8 +73,9 @@ export function DoneBar({ label, rtl }: { label: string; rtl: boolean }) {
   const { ref, pad, onLayout, shown } = useKbInset();
   return (
     <View ref={ref} onLayout={onLayout} pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 120 }}>
+      {previewKb ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: previewKb, backgroundColor: C.dark ? C.tab : C.dim }} /> : null}
       {shown && pad ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, bottom: pad - DONE_H, height: DONE_H, backgroundColor: '#ECE7DD', borderTopWidth: 1, borderTopColor: C.border, flexDirection: rtl ? 'row' : 'row-reverse', alignItems: 'center', paddingHorizontal: 12 }}>
+        <View style={{ position: 'absolute', left: 0, right: 0, bottom: pad - DONE_H, height: DONE_H, backgroundColor: C.tab, borderTopWidth: 1, borderTopColor: C.border, flexDirection: rtl ? 'row' : 'row-reverse', alignItems: 'center', paddingHorizontal: 12 }}>
           <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => Keyboard.dismiss()} hitSlop={10} style={{ paddingHorizontal: 14, height: DONE_H, justifyContent: 'center' }}>
             <Text style={{ fontFamily: F.bold, fontSize: 16, color: C.primary }}>{label}</Text>
           </Pressable>

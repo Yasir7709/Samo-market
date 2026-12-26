@@ -1,3 +1,4 @@
+import { PRIVACY } from '../privacy';
 /**
  * Blocking (confirm, then offer to report), Blocked users, Terms (exact text, numbered headings, right-to-left Arabic,
  * tappable email), the "terms updated" page, Help and Privacy.
@@ -120,10 +121,16 @@ export function TermsUpdate(_: ScreenProps) {
 
 export function PrivacyPage(_: ScreenProps) {
   const L = useL();
+  const doc = PRIVACY[L.lang];
   return (
-    <Screen header={<Header title={L.t('tPrivacy')} />}>
-      <T size={15} lh={25}>{L.t('pPrivacyText')}</T>
-      <View style={{ marginTop: 16 }}><WithEmail text={`${L.t('cContactUs')}: ${HELP_EMAIL}`} /></View>
+    <Screen header={<Header title={doc.title} />}>
+      <T size={13} color={C.sub}>{doc.updated}</T>
+      {doc.sections.map((x) => (
+        <View key={x.h} style={{ marginTop: 16 }}>
+          <T size={17} w="b">{x.h}</T>
+          {x.p.includes(HELP_EMAIL) ? <View style={{ marginTop: 4 }}><WithEmail text={x.p} /></View> : <T size={15} lh={25} style={{ marginTop: 4 }}>{x.p}</T>}
+        </View>
+      ))}
     </Screen>
   );
 }

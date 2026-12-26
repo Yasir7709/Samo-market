@@ -5,6 +5,8 @@
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { MIN_PASSWORD } from '../config/server';
+import { NewPasswordFields, PasswordInput } from '../ui/PasswordField';
+import { passwordOk } from '../data/password';
 import { useApp, useL } from '../core/ctx';
 import { forgotPassword, resendConfirm, setNewPassword, signIn, signUp, type AuthResult } from '../data/server/auth';
 import { useNet } from '../data/server/sync';
@@ -18,6 +20,7 @@ import { PhoneField, phoneMessage } from '../ui/PhoneField';
 import { DEFAULT_COUNTRY, normalizePhone } from '../data/phone';
 import { phoneApi } from '../data/phoneActions';
 import { hasContactInfo } from '../data/contact';
+import { phoneRequired } from '../data/appSettings';
 import type { ScreenProps } from './registry';
 
 const STRIP = ['art:sofa', 'art:bike', 'art:lamp'];
@@ -44,7 +47,7 @@ function useErrText() {
 function ErrorBox({ text }: { text: string }) {
   if (!text) return null;
   return (
-    <View style={{ backgroundColor: '#F3E3DA', borderRadius: 10, padding: 12, marginTop: 14 }}>
+    <View style={{ backgroundColor: C.errBg, borderRadius: 10, padding: 12, marginTop: 14 }}>
       <T size={14} w="s" color={C.brown}>{text}</T>
     </View>
   );
@@ -73,7 +76,8 @@ export function ServerWelcome({ top }: ScreenProps & { top?: React.ReactNode }) 
     const r = await signIn(email, pw);
     setBusy(false);
     setErr(r);
-    if (!r.ok && r.kind === 'unconfirmed') app.push('checkEmail', { email: email.trim() });
+    // Email not confirmed yet: a new code is sent and the code page opens.
+    if (!r.ok && r.kind === 'unconfirmed') { resendConfirm(email).catch(() => null); app.push('verifyCode', { email: email.trim(), type: 'signup' }); }
   };
   return (
     <Screen
@@ -102,7 +106,8 @@ export function ServerWelcome({ top }: ScreenProps & { top?: React.ReactNode }) 
         {net.confirmed ? <Notice style={{ marginTop: 14 }} text={L.t('sEmailConfirmed')} /> : null}
         <Gap h={top ? 4 : 22} />
         <Field label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
-        <Field style={{ marginTop: 14 }} label={L.t('sPassword')} value={pw} onChangeText={setPw} secure autoComplete="password" textContentType="password" dir="ltr" maxLength={72} onSubmitEditing={go} />
+        {/* Log in: one field, no rules (older passwords still work); the eye shows or hides it. */}
+        <View style={{ marginTop: 14 }}><PasswordInput label={L.t('pwPassword')} value={pw} onChange={setPw} onSubmit={go} /></View>
         <ErrorBox text={errText(err)} />
         <View style={{ flexDirection: L.row, justifyContent: 'space-between', flexWrap: 'wrap', marginTop: 6 }}>
           <LinkBtn title={L.t('sForgot')} color={C.primary} onPress={() => app.push('forgotPassword', { email })} />
@@ -123,6 +128,8 @@ export function ServerSignup({ top }: ScreenProps & { top?: React.ReactNode }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [pwErr, setPwErr] = useState(false);
   const [area, setArea] = useState<AreaId>(app.session.area);
   const [lang, setLang] = useState<Lang>(app.session.lang);
   const [agree, setAgree] = useState(false);
@@ -136,30 +143,34 @@ export function ServerSignup({ top }: ScreenProps & { top?: React.ReactNode }) {
     if (nameContact) return;
     // Phone: required, valid and free (checked here and again on the server).
     const p = normalizePhone(phone, cc);
-    if (!p.e164) { setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid'); return; }
+    const typed = !!phone.trim();
+    if (!p.e164 && (typed || phoneRequired())) { setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid'); return; }
     setBusy(true);
-    const chk = await phoneApi.check(p.e164);
-    if (chk === 'used' || chk === 'invalid') { setBusy(false); setPhoneErr(chk); return; }
+    if (p.e164) {
+      const chk = await phoneApi.check(p.e164);
+      if (chk === 'used' || chk === 'invalid') { setBusy(false); setPhoneErr(chk); return; }
+    }
     setPhoneErr(null);
-    const r = await signUp({ email, password: pw, firstName: name, area, lang, phone: p.e164 });
+    const r = await signUp({ email, password: pw, firstName: name, area, lang, phone: p.e164 ?? null });
+    // The server refused a weak password: the same list is shown (not a general error).
+    if (!r.ok && (r.kind === 'weak' || r.kind === 'short')) setPwErr(true);
     if (!r.ok && (r.kind === 'phone_used' || r.kind === 'phone_invalid' || r.kind === 'phone_missing')) setPhoneErr(r.kind === 'phone_used' ? 'used' : r.kind === 'phone_missing' ? 'missing' : 'invalid');
     setBusy(false);
     setErr(r);
     if (r.ok) {
       app.setSession({ lang, area });
-      if (r.needsConfirm) app.replace('checkEmail', { email: email.trim() });
+      if (r.needsConfirm) app.replace('verifyCode', { email: email.trim(), type: 'signup' });
       // Otherwise the app opens by itself (logged in).
     }
   };
   return (
-    <Screen header={<Header title={top ? L.t('siEmail') : L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || !phone.trim() || pw.length < MIN_PASSWORD} onPress={go} />}>
+    <Screen header={<Header title={top ? L.t('siEmail') : L.t('sSignUp')} />} footer={<Btn title={L.t('sSignUp')} busy={busy} disabled={!agree || !name.trim() || !email.trim() || (phoneRequired() && !phone.trim()) || !passwordOk(pw) || pw !== pw2} onPress={go} />}>
       {top}
       <Field label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} autoComplete="given-name" textContentType="givenName" />
       <T size={13} w={nameContact ? 's' : 'r'} color={nameContact ? C.brown : C.sub} style={{ marginTop: 6 }}>{nameContact ? L.t('pNoContact') : L.t('sFirstNameHint')}</T>
       <Field style={{ marginTop: 16 }} label={L.t('sEmail')} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" dir="ltr" maxLength={120} />
       <View style={{ marginTop: 16 }}><PhoneField value={phone} country={cc} onChange={(t, c) => { setPhone(t); setCc(c); setPhoneErr(null); }} error={phoneMessage(L, phoneErr)} /></View>
-      <Field style={{ marginTop: 16 }} label={L.t('sPassword')} value={pw} onChangeText={setPw} secure autoComplete="new-password" textContentType="newPassword" dir="ltr" maxLength={72} />
-      <T size={13} color={pw && pw.length < MIN_PASSWORD ? C.brown : C.sub} style={{ marginTop: 6 }}>{L.t('sPasswordHint')}</T>
+      <View style={{ marginTop: 16 }}><NewPasswordFields value={pw} onChange={(v) => { setPw(v); setPwErr(false); }} confirm={pw2} onConfirm={setPw2} showAll={pwErr} serverError={pwErr ? L.t('pwWeak') : undefined} /></View>
       <T size={15} w="s" style={{ marginTop: 18, marginBottom: 8 }}>{L.t('myArea')}</T>
       <View style={{ gap: 10 }}>
         {AREAS.map((a) => <Choice key={a.id} title={L.tr(a.name)} selected={a.id === area} onPress={() => setArea(a.id)} />)}
@@ -175,7 +186,7 @@ export function ServerSignup({ top }: ScreenProps & { top?: React.ReactNode }) {
       <View style={{ marginTop: 18 }}>
         <AgreeBox on={agree} onChange={setAgree} />
       </View>
-      <ErrorBox text={err && !err.ok && err.kind.startsWith('phone') ? '' : errText(err)} />
+      <ErrorBox text={err && !err.ok && (err.kind.startsWith('phone') || err.kind === 'weak' || err.kind === 'short') ? '' : errText(err)} />
       {!top ? <LinkBtn title={L.t('sHaveAccount')} color={C.primary} onPress={app.pop} /> : null}
     </Screen>
   );

@@ -13,6 +13,8 @@ import type { AreaId, Chat, Condition, DB, HideReason, Item, Message, Notice, Pu
 import { errorKind, sb } from './client';
 import { problemCode } from '../errors';
 import { publicUrl } from './photos';
+import { noteSource, rememberTranslation } from '../../core/translate';
+import { setWordList } from '../offensive';
 
 // ---------------------------------------------------------------- status (loading, error, offline)
 export type ErrKind = ReturnType<typeof errorKind>;
@@ -136,6 +138,10 @@ function acceptedOffer(postId: string): Item['offer'] {
   return best ? { buyerId: best.buyerId, price: best.price } : undefined;
 }
 export function toItem(p: any, d: DB = state.db): Item {
+  // Which post a text belongs to (the translate function gets only the id, never free text).
+  noteSource(p.title, { kind: 'post', id: p.id });
+  noteSource(p.description, { kind: 'post', id: p.id });
+  noteSource(p.issue, { kind: 'post', id: p.id });
   const photos = side.photos.get(p.id) ?? [];
   const until = ms(p.hold_until);
   const holding = p.status === 'hold' && until > Date.now();
@@ -153,11 +159,12 @@ export function toItem(p: any, d: DB = state.db): Item {
   };
 }
 function toMessage(m: any): Message {
+  noteSource(m.body, { kind: 'message', id: m.id });
   const o = m.offer_id ? side.offers.get(m.offer_id) : undefined;
   const photos: string[] = (m.photos ?? []).map((x: string) => 'chat:' + x);
   return {
     id: m.id, from: m.sender_id ?? 'deleted', text: m.body ?? '', at: ms(m.created_at), photo: photos[0], photos: photos.length > 1 ? photos : undefined,
-    offer: o ? { amount: o.amount, status: o.status } : undefined, offerId: m.offer_id ?? undefined,
+    offer: o ? { amount: o.amount, status: o.status } : undefined, offerId: m.offer_id ?? undefined, flagged: !!m.flagged,
   };
 }
 function toChat(c: any, messages: Message[]): Chat {
@@ -256,8 +263,31 @@ export async function fetchPosts(ids: string[], into?: DB): Promise<Item[]> {
   for (const part of chunks(want)) found.push(...(await rows(sb().from('posts').select('*').in('id', part))));
   return withPostRows(found, into);
 }
+/** Saved translations of posts (made once on the server, for everyone who may read the post). */
+async function fetchPostTranslations(rowsIn: any[]) {
+  const ids = rowsIn.map((p) => p.id);
+  for (const part of chunks(ids)) {
+    const list = await rows(sb().from('post_translations').select('*').in('post_id', part)).catch(() => [] as any[]);
+    list.forEach((t) => {
+      const p = rowsIn.find((x) => x.id === t.post_id);
+      if (!p) return;
+      rememberTranslation(p.title, t.title, t.lang);
+      rememberTranslation(p.description, t.description, t.lang);
+      rememberTranslation(p.issue, t.issue, t.lang);
+    });
+  }
+}
+/** Saved translations of chat messages (only for the two people in the chat; the database rules decide). */
+async function fetchMessageTranslations(msgs: any[]) {
+  const withText = msgs.filter((m) => m.body);
+  for (const part of chunks(withText.map((m) => m.id))) {
+    const list = await rows(sb().from('message_translations').select('*').in('message_id', part)).catch(() => [] as any[]);
+    list.forEach((t) => { const m = withText.find((x) => x.id === t.message_id); if (m) rememberTranslation(m.body, t.body, t.lang); });
+  }
+}
 export async function withPostRows(found: any[], into?: DB): Promise<Item[]> {
   found.forEach((p) => side.posts.set(p.id, p));
+  if (status.me) await fetchPostTranslations(found);
   await fetchPhotos(found.map((p) => p.id).filter((id) => !side.photos.has(id)));
   const d = into ?? state.db;
   const sellers = uniq(found.map((p) => p.seller_id)).filter((id) => !d.users.some((u) => u.id === id));
@@ -317,6 +347,7 @@ export function loadAll(): Promise<void> {
         msgs.push(...(await rows(c.from('messages').select('*').in('chat_id', part).order('created_at').limit(3000))));
         offers.push(...(await rows(c.from('offers').select('*').in('chat_id', part))));
       }
+      await fetchMessageTranslations(msgs);
       side.saved = new Set(saved.map((x) => x.post_id));
       side.holds = new Map(holds.map((h) => [h.post_id, { buyerId: h.buyer_id, until: ms(h.until) }]));
       side.offers = new Map(offers.map((o) => [o.id, { amount: Number(o.amount), status: o.status, postId: o.post_id, chatId: o.chat_id, from: o.from_id, at: ms(o.answered_at ?? o.created_at) }]));
@@ -358,6 +389,7 @@ export function loadAll(): Promise<void> {
       blocks.forEach((b) => { if (!d.users.some((u) => u.id === b.id)) d.users.push({ id: b.id, name: b.first_name ?? '', phone: '', area: 'rsi', blocked: [], createdAt: 0 }); });
       await loadTickets(d);
       await loadPurchases(d).catch(() => {});
+      rows(c.from('blocked_words').select('word')).then((w) => setWordList(w.map((x) => x.word))).catch(() => {});
 
       // Posts: mine, saved, in my chats, bought.
       const postIds = uniq([...saved.map((x) => x.post_id), ...chatsRows.map((x) => x.post_id), ...salesRows.map((x) => x.post_id)]).filter((id) => !myPosts.some((p) => p.id === id));
@@ -439,10 +471,51 @@ export async function adminReadChat(chatId: string): Promise<Chat | null> {
   return { id: chatId, itemId: r0.post_id ?? '', buyerId: r0.buyer_id ?? 'deleted', sellerId: r0.seller_id ?? 'deleted', messages, readBy: {} };
 }
 
-/** Make sure a post (and its seller) is in the copy, e.g. when opened from an alert. */
+/** Make sure a post (and its seller) is in the copy, e.g. when opened from an alert or a link (visitors too). */
 export async function ensurePost(id: string) {
   if (!id || state.db.items.some((x) => x.id === id)) return;
-  try { await fetchPosts([id]); } catch (e) { reportError(e); }
+  try {
+    if (!status.me) { await visitorPosts({ p_ids: [id] }); return; }
+    await fetchPosts([id]);
+  } catch (e) { reportError(e); }
+}
+
+// ---------------------------------------------------------------- visitors (not logged in): safe fields of visible posts only
+/** Rows from public_post_rows(): photos, the seller's first name and rating, saved translations. */
+export function withVisitorRows(list: any[]): Item[] {
+  const items: Item[] = [];
+  apply((d) => {
+    for (const r of list) {
+      side.photos.set(r.id, ((r.photos ?? []) as any[]).map((x) => ({ path: x.path, thumb: x.thumb ?? null })));
+      side.posts.set(r.id, { ...r, hidden: false, hidden_by: null, hold_started: null });
+      Object.entries((r.translations ?? {}) as Record<string, any>).forEach(([lang, t]) => {
+        rememberTranslation(r.title, t.title, lang as any);
+        rememberTranslation(r.description, t.description, lang as any);
+        rememberTranslation(r.issue, t.issue, lang as any);
+      });
+      const u = toUser({ id: r.seller_id, first_name: r.seller_name, created_at: r.seller_since, rating_sum: r.seller_rating_sum, rating_count: r.seller_rating_count, sold_count: r.seller_sold_count, area: r.area, lang: 'ar' });
+      putUsers(d, [u]);
+      const it = toItem(side.posts.get(r.id), d);
+      putItems(d, [it]);
+      items.push(it);
+    }
+  });
+  return items;
+}
+export async function visitorPosts(args: Record<string, any>): Promise<any[]> {
+  const { data, error } = await sb().rpc('public_post_rows', args);
+  if (error) throw error;
+  const list = (data ?? []) as any[];
+  withVisitorRows(list);
+  return list;
+}
+/** Categories for visitors. */
+export async function loadVisitor() {
+  try {
+    const { data } = await sb().rpc('public_catalog');
+    const cats = ((data as any)?.categories ?? []) as any[];
+    if (cats.length) apply((d) => { d.catList = cats.map((x) => ({ id: x.id, name: { en: x.name_en, ar: x.name_ar }, emoji: x.emoji, hidden: x.hidden })); });
+  } catch { /* the built-in categories are used */ }
 }
 export async function ensureUser(id: string) {
   if (!id || id === 'deleted') return;
@@ -651,5 +724,6 @@ export function signedOut() {
   state.db.drafts = {};
   emit();
   setNet({ me: null, admin: false, phase: 'signedOut', error: undefined });
+  loadVisitor();
 }
 export const sideData = side;

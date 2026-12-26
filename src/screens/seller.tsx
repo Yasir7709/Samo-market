@@ -212,7 +212,7 @@ export function MyPost({ params }: ScreenProps) {
   );
 }
 
-const AV_BG = ['#F6EBCB', '#E3ECF0', '#EDF0E2', '#E5EFE6', '#EDE3F0'];
+const AV_BG = [C.notice, C.card, C.selBg, C.card, C.card];
 
 export function WhoBought({ params }: ScreenProps) {
   const app = useApp();
@@ -330,7 +330,7 @@ export function Sold({ params }: ScreenProps) {
   ) : <Btn title={L.t('done')} onPress={app.pop} />;
   return (
     <Screen header={<Header />} footer={footer}>
-      <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', alignSelf: L.rtl ? 'flex-end' : 'flex-start' }}>
+      <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center', alignSelf: L.rtl ? 'flex-end' : 'flex-start' }}>
         <Icon name="check" size={38} color={C.white} stroke={2.6} />
       </View>
       <T size={28} w="b" style={{ marginTop: 18 }}>{L.t('niceSale')}</T>

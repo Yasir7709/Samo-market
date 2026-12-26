@@ -27,22 +27,26 @@ export const AUTH_REDIRECT = `${APP_SCHEME}://auth`;
 export const SHARE_BASE_URL = '';
 
 /**
- * Sign in with Apple, Google or Facebook: each has its own ON/OFF switch, ALL OFF NOW. A button is hidden while it is OFF
- * (demo mode shows all of them). Turn one on only after it is set up in Supabase (Authentication > Sign In / Providers),
- * see README "Sign in with Apple, Google and Facebook". They use the web sign-in page, so no Apple entitlement is added.
+ * Sign in with Apple, Google or Facebook: each has its own ON/OFF switch. Apple: ON (the iPhone's own window, shown on iPhone).
+ * Google: OFF until you set it up (then it opens inside the app in a secure sign-in window). Facebook: OFF.
+ * A button is hidden while it is OFF (demo mode shows all of them). Steps: README "Sign in with Apple and Google".
  */
-export const SIGN_IN_WITH = { apple: false, google: false, facebook: false };
+export const SIGN_IN_WITH = { apple: true, google: false, facebook: false };
 /** Older name: true when any of them is on. */
 export const SOCIAL_LOGIN_ENABLED = SIGN_IN_WITH.apple || SIGN_IN_WITH.google || SIGN_IN_WITH.facebook;
 
-/** Push notifications need the paid Apple account; alerts work inside the app until then. */
-export const PUSH_ENABLED = false;
+/** Push notifications on iPhone: ON (sent by the Supabase function send-push directly to Apple). The server switch is
+ *  settings.push_enabled (see README). The app works fully without the permission. */
+export const PUSH_ENABLED = true;
+/** Android push: prepared, OFF until the app is on Google Play. */
+export const ANDROID_PUSH_ENABLED = false;
 
 /**
- * Phone number at sign-up: REQUIRED (ON). Accounts without a phone must add one before using the app.
- * The same rule is on the server (settings: phone_required). Numbers are private: only the owner and Admin see them.
+ * Phone number: OPTIONAL now. The app follows the server setting phone_required (read before login with
+ * public_settings()), so it can be changed later without a new build. This is only the value used before the first answer.
+ * Numbers are private: only the owner and Admin see them.
  */
-export const PHONE_REQUIRED = true;
+export const PHONE_REQUIRED = false;
 /** SMS codes are not sent now; numbers are saved as "not verified". Prepared for later (see README). */
 export const SMS_VERIFICATION_ENABLED = false;
 

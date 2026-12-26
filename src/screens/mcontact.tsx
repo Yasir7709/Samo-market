@@ -151,7 +151,7 @@ export function NewTicket(_: ScreenProps) {
       <View style={{ backgroundColor: C.selBg, borderRadius: 10, padding: 12, marginTop: 16 }}>
         <T size={13} color={C.ink}>{L.t('cWeAdd')}</T>
       </View>
-      {err ? <View style={{ backgroundColor: '#F3E3DA', borderRadius: 10, padding: 12, marginTop: 12 }}><T size={14} w="s" color={C.brown}>{err}</T></View> : null}
+      {err ? <View style={{ backgroundColor: C.errBg, borderRadius: 10, padding: 12, marginTop: 12 }}><T size={14} w="s" color={C.brown}>{err}</T></View> : null}
       <PhotoSheet visible={photoOpen} onClose={() => setPhotoOpen(false)} onPicked={(ps) => setPhotos((old) => [...old, ...ps].slice(0, MAX_TICKET_PHOTOS))} max={Math.max(1, MAX_TICKET_PHOTOS - photos.length)} />
     </Screen>
   );
@@ -250,7 +250,7 @@ function TicketView({ ticketId, admin }: { ticketId: string; admin?: boolean }) 
         <Btn style={{ marginTop: 12 }} title={L.t('cSend')} busy={busy} disabled={!text.trim() && !photos.length} onPress={send} />
       </View>
       {admin ? (
-        <View style={{ marginTop: 22, backgroundColor: '#FFF4D6', borderRadius: 12, padding: 14, borderWidth: 1, borderColor: '#E5D9A8' }}>
+        <View style={{ marginTop: 22, backgroundColor: C.notice, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.noticeLine }}>
           <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6 }}><Icon name="shield" size={18} color={C.brown} /><T size={15} w="b" color={C.brown}>{L.t('aPrivateNote')}</T></View>
           {notes.map((n) => <T key={n.id} size={14} style={{ marginTop: 6 }}>{`• ${n.body}`}</T>)}
           <Field style={{ marginTop: 8 }} value={note} onChangeText={setNote} multiline maxLength={2000} />

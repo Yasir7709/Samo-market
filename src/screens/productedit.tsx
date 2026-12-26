@@ -24,11 +24,11 @@ const KINDS: OptKind[] = ['size', 'choice', 'extra', 'remove'];
 /** Small text box for option rows. */
 function Mini({ value, onChange, placeholder, rtl, num, flex = 1 }: { value: string; onChange: (s: string) => void; placeholder: string; rtl?: boolean; num?: boolean; flex?: number }) {
   return (
-    <TextInput
+    <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'}
       value={value}
       onChangeText={onChange}
       placeholder={placeholder}
-      placeholderTextColor="#A39B8F"
+      placeholderTextColor={C.placeholder}
       keyboardType={num ? 'decimal-pad' : 'default'}
       style={{ flex, minWidth: 0, height: 44, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 10, fontFamily: F.regular, fontSize: 15, color: C.ink, textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }}
     />

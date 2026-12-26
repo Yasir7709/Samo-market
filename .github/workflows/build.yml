@@ -32,7 +32,8 @@ env:
 
 jobs:
   ios:
-    name: iOS (unsigned .ipa)
+    name: iOS (unsigned .ipa for SideStore, only with "Run workflow")
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ inputs.mac || 'macos-15-intel' }}
     timeout-minutes: 150
     steps:
@@ -171,8 +172,9 @@ jobs:
   release:
     name: Publish release "latest"
     needs: [ios, android]
-    # Publish when iOS worked, even if only Android failed.
-    if: ${{ always() && needs.ios.result == 'success' }}
+    # After a push only the Android file is built: it replaces the .apk in "latest" and the .ipa stays.
+    # With "Run workflow" both are built and "latest" is replaced.
+    if: ${{ always() && (needs.ios.result == 'success' || needs.android.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -187,9 +189,17 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           ls -lh out
+          if [ ! -f out/VillageMarketplace.ipa ]; then
+            if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
+              gh release upload latest out/VillageMarketplace.apk --repo "$REPO" --clobber
+              echo "Updated VillageMarketplace.apk in the latest release (the .ipa stays)."
+              exit 0
+            fi
+          fi
           gh release delete latest --repo "$REPO" --cleanup-tag --yes || true
           git ls-remote --tags "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" | grep -q "refs/tags/latest$" && \
             gh api -X DELETE "repos/${REPO}/git/refs/tags/latest" || true
-          NOTES="Demo build from ${GITHUB_SHA::7}. Install VillageMarketplace.ipa with SideStore. VillageMarketplace.apk is for Android."
+          NOTES="Build from ${GITHUB_SHA::7}. VillageMarketplace.ipa is for SideStore (no push or Sign in with Apple). VillageMarketplace.apk is for Android."
           if [ ! -f out/VillageMarketplace.apk ]; then NOTES="$NOTES (Android build failed this time; only the iPhone file is included.)"; fi
+          if [ ! -f out/VillageMarketplace.ipa ]; then NOTES="Build from ${GITHUB_SHA::7}. VillageMarketplace.apk is for Android. (Press Run workflow to also build the SideStore .ipa.)"; fi
           gh release create latest out/* --repo "$REPO" --target "$GITHUB_SHA" --title "Village Marketplace (latest)" --notes "$NOTES" --latest

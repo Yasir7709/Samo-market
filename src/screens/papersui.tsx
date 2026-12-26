@@ -62,7 +62,7 @@ export function PaperForm({ st }: { st: Store }) {
         const issues = paperIssues(n, p);
         const save = (patch: Partial<Paper>) => repo.savePaper(st.id, n.kind, n.who, patch);
         return (
-          <Card key={n.kind + (n.who ?? '')} style={{ borderWidth: 1.5, borderColor: issues.length ? '#E3C9BB' : C.border }}>
+          <Card key={n.kind + (n.who ?? '')} style={{ borderWidth: 1.5, borderColor: issues.length ? C.errLine : C.border }}>
             <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8 }}>
               <View style={{ flex: 1 }}><T size={16} w="b">{needName(n, st, L)}</T></View>
               {p?.review === 'ok' ? <Pill text={L.t('paperOk')} /> : p?.review === 'change' ? <Pill text={L.t('paperChange')} tone="brown" /> : null}
@@ -118,7 +118,7 @@ export function PaperReview({ st }: { st: Store }) {
         const p = paperFor(st, n);
         const issues = paperIssues(n, p);
         return (
-          <Card key={n.kind + (n.who ?? '')} style={{ borderWidth: 1.5, borderColor: p?.review === 'ok' ? C.primary : issues.length || p?.review === 'change' ? '#E3C9BB' : C.border }}>
+          <Card key={n.kind + (n.who ?? '')} style={{ borderWidth: 1.5, borderColor: p?.review === 'ok' ? C.primary : issues.length || p?.review === 'change' ? C.errLine : C.border }}>
             <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8 }}>
               <View style={{ flex: 1 }}><T size={16} w="b">{needName(n, st, L)}</T></View>
               {p?.review === 'ok' ? <Pill text={L.t('paperOk')} /> : p?.review === 'change' ? <Pill text={L.t('paperChange')} tone="brown" /> : <Pill text={L.t('tabWaiting')} tone="notice" />}

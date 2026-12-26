@@ -4,14 +4,14 @@
  */
 import type { Lang } from './data/types';
 
-export const TERMS_VERSION = '2026-12-24';
+export const TERMS_VERSION = '2026-12-26';
 
 export type TermsDoc = { title: string; updated: string; intro: string; sections: { h: string; items: string[] }[] };
 
 export const TERMS: Record<Lang, TermsDoc> = {
   ar: {
     title: 'شروط الاستخدام',
-    updated: 'آخر تحديث: 24 ديسمبر 2026',
+    updated: 'آخر تحديث: 26 ديسمبر 2026 (الإصدار 2)',
     intro: 'مرحبًا بك في سوق القرية. باستخدامك للتطبيق فإنك توافق على هذه الشروط.',
     sections: [
       { h: '1. عن التطبيق', items: [
@@ -30,6 +30,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
         'صف حالة السلعة بصدق، واستخدم صورك الخاصة، وتعامل باحترام.',
         'يُمنع الاحتيال والتحرش والإساءة وانتحال الشخصية والرسائل المزعجة والإعلانات المضللة.',
         'يُمنع ممارسة نشاط تجاري دون التراخيص النظامية اللازمة.',
+        'لا نتسامح مع المحتوى المسيء أو الجنسي أو التحريضي أو التهديدي ولا مع المستخدمين المسيئين.',
       ] },
       { h: '4. السلامة', items: [
         'التقِ بالطرف الآخر في مكان عام وآمن.',
@@ -51,6 +52,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
         'يجوز لنا إخفاء أو حذف أي إعلان، أو تنبيه الحساب أو إيقافه، عند مخالفة هذه الشروط أو وجود خطر على المستخدمين.',
         'نوضح لك السبب متى أمكن، ويمكنك طلب مراجعة القرار.',
         'نتعاون مع الجهات المختصة في المملكة عند وجود طلب نظامي.',
+        'نسعى إلى مراجعة البلاغات خلال 24 ساعة.',
       ] },
       { h: '7. حدود المسؤولية', items: [
         'يُقدَّم التطبيق كما هو، وقد يتوقف أو تحدث فيه أخطاء تقنية.',
@@ -67,7 +69,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
   },
   en: {
     title: 'Terms of Use',
-    updated: 'Last updated: 24 December 2026',
+    updated: 'Last updated: 26 December 2026 (version 2)',
     intro: 'Welcome to Village Marketplace. By using the app, you agree to these terms.',
     sections: [
       { h: '1. About the app', items: [
@@ -86,6 +88,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
         'Describe the item honestly, use your own photos and treat others with respect.',
         'Fraud, harassment, abuse, impersonation, spam and misleading posts are not allowed.',
         'Running a business without the required licences is not allowed.',
+        'We do not tolerate offensive, sexual, hateful or threatening content or abusive users.',
       ] },
       { h: '4. Safety', items: [
         'Meet in a safe public place.',
@@ -107,6 +110,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
         'We may hide or remove a post, or warn or suspend an account, if these terms are broken or users are at risk.',
         'We explain the reason when possible, and you can ask us to review the decision.',
         'We cooperate with the competent authorities in Saudi Arabia when there is a lawful request.',
+        'We aim to review reports within 24 hours.',
       ] },
       { h: '7. Limits of responsibility', items: [
         'The app is provided as it is. It may stop or have technical errors.',

@@ -54,6 +54,16 @@ try { await db.exec(setup); pass('setup runs a second time'); } catch (e) { fail
 const kept = await db.query(`select (select count(*) from public.profiles where first_name = 'Keep')::int as p, (select name_en from public.categories where id = 'books') as c`);
 if (kept.rows[0].p === 1 && kept.rows[0].c === 'Edited by Admin') pass('running again kept profiles and Admin edits'); else fail('running again changed data');
 
+// Phone optional: the first run sets phone_required to false ONE time; a later choice stays when the file runs again.
+{
+  const p1 = (await db.query(`select value #>> '{}' v from public.settings where key = 'phone_required'`)).rows[0].v;
+  await db.exec(`update public.settings set value = 'true' where key = 'phone_required'`);
+  await db.exec(setup);
+  const p2 = (await db.query(`select value #>> '{}' v from public.settings where key = 'phone_required'`)).rows[0].v;
+  await db.exec(`update public.settings set value = 'false' where key = 'phone_required'`);
+  if (p1 === 'false' && p2 === 'true') pass('phone number optional: phone_required became false once; changing it back to true and running the file again keeps your choice');
+  else fail('phone_required one-time change wrong: ' + p1 + ' / ' + p2);
+}
 // Every table has the rules switched on.
 const noRls = await db.query(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity`);
 if (!noRls.rows.length) pass('row level security is on for every table'); else fail('no RLS on: ' + noRls.rows.map((r) => r.relname).join(', '));
@@ -63,8 +73,8 @@ if (!noPath.rows.length) pass('every server function has a fixed search_path'); 
 // Logged-out visitors (anon) have no table rights at all.
 const anonGrants = await db.query(`select table_name, privilege_type from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public'`);
 if (!anonGrants.rows.length) pass('logged-out visitors have no access to any table'); else fail('anon grants: ' + JSON.stringify(anonGrants.rows));
-const anonExec = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') and p.proname <> 'check_signup_phone'`);
-if (!anonExec.rows.length) pass('logged-out visitors can call no server function (only the sign-up check: is this phone number valid and free)'); else fail('anon can call: ' + anonExec.rows.map((r) => r.proname).join(', '));
+const anonExec = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') and p.proname not in ('check_signup_phone', 'public_settings', 'public_post_rows', 'public_profile', 'public_catalog')`);
+if (!anonExec.rows.length) pass('logged-out visitors can call no server function except the sign-up phone check and the safe browsing functions (public_settings, public_post_rows, public_profile, public_catalog)'); else fail('anon can call: ' + anonExec.rows.map((r) => r.proname).join(', '));
 const phoneCopy = await db.query(`select (select count(*) from public.private_phones where phone = '+966599999999')::int as n, (select count(*) from auth.users where raw_user_meta_data ? 'phone')::int as m`);
 if (phoneCopy.rows[0].n === 1 && phoneCopy.rows[0].m === 0) pass('the phone from sign-up is kept only in private_phones (not in the login account\'s extra data)'); else fail('phone copy: ' + JSON.stringify(phoneCopy.rows[0]));
 const internal = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
@@ -94,6 +104,39 @@ try {
 }
 const left = await db.query(`select count(*)::int as n from auth.users where email like 'test-%@example.invalid'`);
 if (left.rows[0].n === 0) pass('the security check left nothing behind'); else fail('security check left test users');
+
+// run_post_checks: one post that fails (a stand-in error, only in this local copy) never stops the others.
+try {
+  await db.exec(`do $$
+  declare s uuid := '41111111-1111-4111-8111-111111111111'; b uuid := '42222222-2222-4222-8222-222222222222';
+    q1 uuid := '51111111-1111-4111-8111-111111111111'; q2 uuid := '52222222-2222-4222-8222-222222222222'; r text;
+  begin
+    insert into auth.users (id, email, raw_user_meta_data) values
+      (s, 'rpc-seller@example.invalid', '{"first_name":"Nora","area":"rsi","terms_version":"2026-12-24"}'),
+      (b, 'rpc-buyer@example.invalid', '{"first_name":"Omar","area":"rsi","terms_version":"2026-12-24"}');
+    perform set_config('request.jwt.claims', json_build_object('sub', s, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.publish_post(q1, 'Broken one', '', 10, 'good', null, 'other', 'rsi', false, '[]');
+    perform public.publish_post(q2, 'Good one', '', 10, 'good', null, 'other', 'rsi', false, '[]');
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', b, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    r := public.place_hold(q1); r := public.place_hold(q2);
+    reset role;
+  end $$;
+  update public.posts set hold_until = now() - interval '1 minute' where id in ('51111111-1111-4111-8111-111111111111', '52222222-2222-4222-8222-222222222222');
+  update public.settings set value = '0' where key = 'last_checks';
+  create function public.test_break() returns trigger language plpgsql set search_path = '' as $f$ begin
+    if new.id = '51111111-1111-4111-8111-111111111111' then raise exception 'stand-in failure'; end if; return new; end $f$;
+  create trigger test_break before update on public.posts for each row execute function public.test_break();`);
+  await db.exec(`do $$ begin
+    perform set_config('request.jwt.claims', json_build_object('sub', '42222222-2222-4222-8222-222222222222', 'role', 'authenticated')::text, true);
+    set local role authenticated; perform public.run_post_checks(); reset role; end $$;`);
+  const st = (await db.query(`select string_agg(status, ',' order by title) s from public.posts where id in ('51111111-1111-4111-8111-111111111111', '52222222-2222-4222-8222-222222222222')`)).rows[0].s;
+  if (st === 'hold,active') pass('run_post_checks: one post that fails is skipped and the other hold still ends'); else fail('run_post_checks with one bad post: ' + st);
+} catch (e) { fail('run_post_checks with one bad post failed: ' + e.message); }
+await db.exec(`drop trigger if exists test_break on public.posts; drop function if exists public.test_break();
+  delete from auth.users where email like 'rpc-%@example.invalid';`);
 
 // Upgrade test: the setup.sql that is live now (tests/upgrade_from.sql) with real-looking accounts, posts, chats,
 // offers, holds and sales, then the new setup.sql twice. Nothing may be lost, the new columns must exist,
@@ -149,10 +192,23 @@ if (left.rows[0].n === 0) pass('the security check left nothing behind'); else f
   if (cols.rows[0].n === 2 && tabs.rows[0].n === 2) pass('upgrade: the new chat columns were added to the existing chats table, and the push tables exist'); else fail('upgrade: new columns or tables missing');
   const kinds = await up.query(`select (select count(*) from public.chats where kind = 'post')::int p, (select count(*) from public.chats)::int a, (select count(*) from public.sales where buyer_prompt)::int bp, (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'sale_claims')::int sc, (select value #>> '{}' from public.settings where key = 'direct_chats_per_day') dl`);
   const kk = kinds.rows[0];
-  if (kk.p === kk.a && kk.bp === 0 && kk.sc === 1 && kk.dl === '10') pass('upgrade: existing chats stay "post" chats (old closed chats never become direct), sales made before do not open the buyer window, sale_claims exists, direct_chats_per_day = 10');
+  if (kk.p === kk.a && kk.sc === 1 && kk.dl === '10') pass('upgrade: existing chats stay "post" chats (old closed chats never become direct), sale_claims exists, direct_chats_per_day = 10');
   else fail('upgrade: new chat type / sale columns wrong: ' + JSON.stringify(kk));
   const sett = await up.query(`select count(*)::int n from public.settings where key in ('profile_required', 'push_enabled')`);
   if (sett.rows[0].n === 2) pass('upgrade: the new settings were added (profile_required on, push_enabled off)'); else fail('upgrade: new settings missing');
+  // An old post (from before the upgrade) gets a word Admin adds now: changing its price and removing it still work.
+  try {
+    await up.exec(`insert into public.blocked_words (word) values ('lamp');
+    do $$ declare r text; begin
+      perform set_config('request.jwt.claims', json_build_object('sub', '21111111-1111-4111-8111-111111111111', 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.posts set price = 35 where id = '33333333-3333-4333-8333-333333333333';
+      r := public.remove_post('33333333-3333-4333-8333-333333333333');
+      if r <> 'ok' then raise exception 'remove: %', r; end if;
+      reset role; end $$;
+    delete from public.blocked_words where word = 'lamp';`);
+    pass('upgrade: Admin added a word an old post has; changing its price and removing it still work');
+  } catch (e) { fail('upgrade: an old post with a new word could not be changed: ' + e.message); }
   try { await up.exec(check); fail('security check on the upgraded database did not finish'); } catch (e) {
     if (/ALL \d+ SECURITY CHECKS PASSED/.test(e.message)) pass('upgrade: the security check also passes on the upgraded database'); else fail('security check on the upgraded database: ' + e.message);
   }

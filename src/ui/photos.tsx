@@ -122,7 +122,7 @@ function Tile({ pic, i, all, size, at, onRemove, onDrop }: { pic: string; i: num
       </Pressable>
       <View style={{ height: LABEL_H, justifyContent: 'center' }}>
         {i === 0 ? (
-          <View style={{ alignSelf: 'center', backgroundColor: C.primary, borderRadius: 8, paddingHorizontal: 8, marginTop: 3 }}>
+          <View style={{ alignSelf: 'center', backgroundColor: C.btn, borderRadius: 8, paddingHorizontal: 8, marginTop: 3 }}>
             <T size={12} w="b" color={C.white} center lh={18}>{L.t('mainPhoto')}</T>
           </View>
         ) : null}

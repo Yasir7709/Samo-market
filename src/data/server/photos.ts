@@ -1,6 +1,6 @@
 /**
  * Photos for the server:
- * - before upload each photo is made smaller (longest side about 1600 px) and a small copy (480 px) is made for lists;
+ * - before upload each photo is made smaller (longest side 1280 px, about 250 KB) and a small copy (400 px) is made for lists;
  *   both are saved again as new JPEG files, which drops the photo's hidden data (including where it was taken).
  * - post photos go to the "post-photos" bucket, chat photos to the private "chat-photos" bucket (temporary links).
  * - each person uploads only into their own folder: "<user id>/...".
@@ -30,9 +30,18 @@ export async function preparePhoto(pic: string): Promise<{ full: string; thumb: 
   const { w, h } = await size(uri);
   const long = Math.max(w, h);
   const resize = (max: number) => (long > max ? [w >= h ? { resize: { width: max } } : { resize: { height: max } }] : []);
-  const full = await manipulateAsync(uri, resize(1600), { compress: 0.8, format: SaveFormat.JPEG });
-  const thumb = await manipulateAsync(uri, resize(480), { compress: 0.7, format: SaveFormat.JPEG });
+  // Free plan (1 GB of files, 5 GB traffic a month): at most 1280 px and about 250 KB; lists use a 400 px copy.
+  let full = await manipulateAsync(uri, resize(1280), { compress: 0.72, format: SaveFormat.JPEG });
+  for (const q of [0.6, 0.5, 0.42]) {
+    const bytes = await fileSize(full.uri);
+    if (!bytes || bytes <= 260 * 1024) break;
+    full = await manipulateAsync(uri, resize(1280), { compress: q, format: SaveFormat.JPEG });
+  }
+  const thumb = await manipulateAsync(uri, resize(400), { compress: 0.62, format: SaveFormat.JPEG });
   return { full: full.uri, thumb: thumb.uri };
+}
+async function fileSize(u: string): Promise<number> {
+  try { const r = await fetch(u); const b = await r.blob(); return b.size; } catch { return 0; }
 }
 
 async function uploadFile(bucket: string, path: string, uri: string) {

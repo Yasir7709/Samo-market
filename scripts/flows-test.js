@@ -231,11 +231,11 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   ok(!!x1 && x2 === null, 'two bookings never overlap for one barber');
 
   // ---------- i) translate an Arabic post to English and back ----------
-  const en = await translateText('لابتوب للبيع ماك ١٦ جيجا', 'ar', 'en');
-  ok(en === 'Mac laptop for sale, 16 GB', `Arabic → English: "${en}"`);
+  const en = await translateText('لابتوب للبيع ١٦ جيجا', 'ar', 'en');
+  ok(en === 'Laptop for sale, 16 GB', `Arabic → English: "${en}"`);
   const back = await translateText(en, 'en', 'ar');
-  ok(back === 'لابتوب للبيع ماك ١٦ جيجا', 'English → Arabic gives the original back');
-  ok(!!repo.cachedTranslation('ar>en|لابتوب للبيع ماك ١٦ جيجا'), 'translation saved so it is not repeated');
+  ok(back === 'لابتوب للبيع ١٦ جيجا', 'English → Arabic gives the original back');
+  ok(!!repo.cachedTranslation('ar>en|لابتوب للبيع ١٦ جيجا'), 'translation saved so it is not repeated');
   ok((await translateText('كلمات غير معروفة تمامًا هنا', 'ar', 'en')) === null, 'unknown text: no translation → the original is shown (never empty)');
 
   // ---------- (3rd update) SAR 6 under one item: two sales, not a double fee ----------
@@ -507,7 +507,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
   {
     const mk = require(path.join(dir, 'data', 'market.js'));
     const feat = require(path.join(dir, 'config', 'features.js'));
-    ok(feat.STORES_ENABLED === false && feat.SHOW_STORES_SOON === true && !feat.storesOn(db().settings), 'stores are locked by STORES_ENABLED = false (Stores tab shows "Soon")');
+    ok(feat.STORES_ENABLED === false && feat.SHOW_STORES_SOON === false && !feat.storesOn(db().settings), 'App Store version: stores are locked and hidden (no Stores tab, no "Soon"); the store code stays');
     repo.setSettings({ demoStoresOpen: true });
     ok(feat.storesOn(db().settings), 'the Admin demo switch opens stores for testing');
     repo.setSettings({ demoStoresOpen: false });
@@ -631,7 +631,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(okNew === 'ok' && usedNew === 'used' && badNew === 'invalid' && db().users.length === nPh, 'sign-up check: a free number is ok, a number already used (any way of writing it) is refused, a wrong one is refused');
     ok(await pa.phoneApi.set('u_user2', ph.normalizePhone('0500000001', 'SA').e164) === 'used' && await pa.phoneApi.set('u_user2', null) === 'invalid', 'changing to a number another account uses (or a wrong one) is refused');
     ok(await pa.phoneApi.set('u_user2', ph.normalizePhone('0599990002', 'SA').e164) === 'ok' && db().users.find((u) => u.id === 'u_user2').phone === '+966599990002' && db().users.find((u) => u.id === 'u_user2').phoneVerified === false, 'changing my phone saves it in one format, marked "not verified"');
-    ok(/phPassword/.test(src('screens/sprofile.tsx')) && /addPhone/.test(src('core/Shell.tsx')) && /PHONE_REQUIRED/.test(src('core/Shell.tsx')) && require(path.join(dir, 'config', 'features.js')) && /export const PHONE_REQUIRED = true/.test(src('config/server.ts')), 'changing the phone asks for the password; an account without a phone must add one (PHONE_REQUIRED = true)');
+    ok(/phPassword/.test(src('screens/sprofile.tsx')) && /addPhone/.test(src('core/Shell.tsx')) && /phoneRequired\(\)/.test(src('core/Shell.tsx')) && require(path.join(dir, 'config', 'features.js')) && /export const PHONE_REQUIRED = false/.test(src('config/server.ts')), 'phone optional now (the app follows the server setting phone_required, also before login); changing a saved phone asks for the password');
     // contact details in posts are refused (phone, Arabic digits, email, link); prices, sizes, years and models are fine
     const bad = ct.CONTACT_SAMPLES.filter(([t, want]) => ct.hasContactInfo(t) !== want);
     ok(!bad.length, `phone numbers (also ٠٥…), emails and links are found; prices, sizes, years and model numbers pass (${bad.map((b) => b[0]).join(' | ') || 'all 20 samples right'})`);
@@ -732,7 +732,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
 
     // 7. Terms
     const terms = require(path.join(dir, 'terms.js'));
-    ok(terms.TERMS.en.sections.length === 8 && terms.TERMS.ar.sections.length === 8 && terms.TERMS.ar.title === 'شروط الاستخدام' && terms.TERMS.en.updated === 'Last updated: 24 December 2026' && terms.TERMS.ar.sections[7].items[3].endsWith('villagemarket.help@gmail.com'), 'Terms replaced with the new text in both languages (8 numbered sections, email at the end)');
+    ok(terms.TERMS.en.sections.length === 8 && terms.TERMS.ar.sections.length === 8 && terms.TERMS.ar.title === 'شروط الاستخدام' && terms.TERMS.en.updated === 'Last updated: 26 December 2026 (version 2)' && terms.TERMS_VERSION === '2026-12-26' && terms.TERMS.en.sections[2].items.includes('We do not tolerate offensive, sexual, hateful or threatening content or abusive users.') && terms.TERMS.ar.sections[5].items.includes('نسعى إلى مراجعة البلاغات خلال 24 ساعة.') && terms.TERMS.ar.sections[7].items[3].endsWith('villagemarket.help@gmail.com'), 'Terms in both languages (8 sections), with the two new sentences in sections 3 and 6, a new date and version (everyone accepts again)');
     const allTerms = JSON.stringify(terms.TERMS) + JSON.stringify(mk.NOT_ALLOWED);
     ok(!/[Ff]ake brand|مقلدة/.test(allTerms) && require(path.join(dir, 'i18n.js')).t('rBanned', 'en') === 'Illegal item', '"Fake brands" removed everywhere; "Illegal item" stays as a report reason');
     const nu = repo.createUser('newperson@example.com', 'rsi', 'Nora', terms.TERMS_VERSION, '+966599990003');
@@ -854,7 +854,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(/chatApi\.ready\(params\.chatId\)/.test(src('screens/chat.tsx')) && /cGettingReady/.test(src('screens/chat.tsx')) && /serverCan === false/.test(src('screens/chat.tsx')) && /chatApi\.ready = async/.test(src('data/server/actions.ts')), '6) first tap on Message: waits until the server made the chat (short loading); "can\'t send" only when the server says so');
     // 7. sign-in page
     const cfg = src('config/server.ts');
-    ok(/SIGN_IN_WITH = \{ apple: false, google: false, facebook: false \}/.test(cfg) && /siApple/.test(src('screens/signin.tsx')) && /siGoogle/.test(src('screens/signin.tsx')) && /siFacebook/.test(src('screens/signin.tsx')) && /siEmail/.test(src('screens/signin.tsx')) && /demo \|\| SIGN_IN_WITH\[p\]/.test(src('screens/signin.tsx')), '7) sign-in page: Apple, Google and Facebook each have their own switch (all OFF, shown in demo), plus email');
+    ok(/SIGN_IN_WITH = \{ apple: true, google: false, facebook: false \}/.test(cfg) && /siApple/.test(src('screens/signin.tsx')) && /siGoogle/.test(src('screens/signin.tsx')) && /siFacebook/.test(src('screens/signin.tsx')) && /siEmail/.test(src('screens/signin.tsx')) && /demo \|\| \(p === 'apple'/.test(src('screens/signin.tsx')) && /signInWithIdToken/.test(src('data/server/auth.ts')) && /openAuthSessionAsync/.test(src('data/server/auth.ts')), '7) sign-in page: Apple ON (the iPhone\'s own window, signInWithIdToken with a nonce), Google OFF until set up (in-app secure window), Facebook OFF, plus email');
     ok(/EmailAuth/.test(src('screens/sauth.tsx')) && /CompleteProfile/.test(src('screens/signin.tsx')) && /completeProfile/.test(src('core/Shell.tsx')), '7) "Continue with email" opens Log in / Create account; after Apple, Google or Facebook the short "Finish your profile" page');
     // 8. profiles
     const prof = src('screens/mme.tsx').split('export function SellerProfile')[1].split('export function SavedSearches')[0];
@@ -869,7 +869,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     pv.alertsApi.setPrefs('u_user3', { offers: false });
     ok(pv.prefsOf(db(), 'u_user3').offers === false && pv.prefsOf(db(), 'u_user3').messages === true, '10) Settings > Notifications switches are saved');
     ok(pv.noticeKind({ text: { en: 'Offer: SAR 5 for Lamp' }, link: { screen: 'chat' } }) === 'offers' && pv.noticeKind({ text: { en: 'Amal: hi' }, link: { screen: 'chat' } }) === 'messages' && pv.noticeKind({ text: { en: 'We answered your ticket #1001' } }) === 'tickets' && pv.noticeKind({ text: { en: 'New post for your saved search "bike": Kids bike, SAR 120' } }) === 'savedSearches', '10) each alert belongs to one switch (Messages, Offers and holds, Saved searches, Tickets)');
-    ok(/export const PUSH_ENABLED = false/.test(cfg) && /pushOn\(\)/.test(src('core/push.ts')) && /unregisterPush\(\)/.test(src('data/server/auth.ts')) && /nAskReason/.test(src('core/push.ts')), '10) push prepared and OFF: asked only after the first message or post, token removed at log out');
+    ok(/export const PUSH_ENABLED = true/.test(cfg) && /ANDROID_PUSH_ENABLED = false/.test(cfg) && /getDevicePushTokenAsync/.test(src('core/push.ts')) && /unregisterPush\(\)/.test(src('data/server/auth.ts')) && /pushTitle/.test(src('screens/alertsui.tsx')) && /getLastNotificationResponseAsync/.test(src('core/push.ts')) && /setBadgeCountAsync/.test(src('core/push.ts')), '1) push ON for iPhone (APNs token; friendly page after the first post or message; tap opens the page also from closed; red number), Android OFF; token removed at log out');
   }
 
 
@@ -941,16 +941,19 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(await pu.purchaseApi.claim(sale, 'u_user2', 1) === 'not_allowed', '4) nobody else can change the price');
     ok(await pu.purchaseApi.answer(sale, 'u_user1', true) === 'ok' && db().sales.find((x) => x.id === sale).price === 80 && mk.totalSold(db(), 'u_user1').total === totalBefore - 20, '4) "Update": the seller\'s price and total change (only then)');
     const sale2 = repo.recordSale('i_bike', 'u_user3', 300);
-    repo.addReview('user', 'u_user3', 'u_user1', sale2, 5, 'Good');
     repo.addReview('user', 'u_user1', 'u_user3', sale2, 4, 'Fine');
     const ratingBefore = R.rating(db(), 'user', 'u_user1').n;
-    ok(await pu.purchaseApi.deny(sale2, 'u_user3') === 'ok', '4) "I didn\'t buy this" (after a confirmation)');
+    ok(await pu.purchaseApi.deny(sale2, 'u_user3') === 'ok', '4) "I didn\'t buy this" (the seller had not rated yet: done at once)');
     const s2 = db().sales.find((x) => x.id === sale2);
     ok(s2 && s2.buyerId === null && s2.deniedBuyerId === 'u_user3' && !db().reviews.some((r) => r.ref === sale2) && R.rating(db(), 'user', 'u_user1').n === ratingBefore - 1 && !pu.purchasesOf(db(), 'u_user3').some((x) => x.saleId === sale2), '4) the buyer is taken off the sale (it stays as "Someone else"), its ratings are removed and both totals follow');
     ok(db().notices.some((n) => n.userId === 'u_user1' && /did not buy/.test(n.text.en)) && db().notices.some((n) => db().users.find((u) => u.id === n.userId)?.admin && /did not buy/.test(n.text.en)), '4) the seller is told, and Admin can see it');
+    // 9) LOOPHOLE closed: after the seller rated the buyer, "I didn't buy this" waits for Admin (the ratings stay).
+    const sale4 = repo.recordSale('i_lamp', 'u_user2', 50);
+    repo.addReview('user', 'u_user2', 'u_user1', sale4, 1, 'Late');
+    ok(await pu.purchaseApi.deny(sale4, 'u_user2') === 'pending' && db().reviews.some((r) => r.ref === sale4) && db().sales.find((x) => x.id === sale4).buyerId === 'u_user2' && db().notices.some((n) => n.link?.screen === 'adminDeny'), '9) after the seller rated, "I didn\'t buy this" waits for Admin ("Remove the buyer and ratings" or "Keep"); the ratings stay');
     const sale3 = repo.recordSale('i_sofa', null, 400);
-    ok(!pu.purchasesOf(db(), 'u_user2').some((x) => x.saleId === sale3) && pu.purchasesOf(db(), 'u_user3').filter((x) => x.prompt).length === 0, '4) no window for "Someone else"');
-    ok(pu.purchasesOf(db(), 'u_user2').every((x) => !x.prompt), '4) no window for sales made before this update');
+    ok(!pu.purchasesOf(db(), 'u_user2').some((x) => x.saleId === sale3) && !pu.purchasesOf(db(), 'u_user3').some((x) => x.saleId === sale3), '4) no window for "Someone else"');
+    ok(pu.purchasesOf(db(), 'u_user2').filter((x) => x.saleId !== sale4).every((x) => !x.prompt), '4) no window for sales made before this update');
     ok(/never while the person is typing|typing\(\)/.test(src('screens/buyersale.tsx')) && /bWrongPrice/.test(src('screens/buyersale.tsx')) && /bNotBought/.test(src('screens/buyersale.tsx')) && /saleWindow\.open\(link\.params\.saleId\)/.test(src('core/Shell.tsx')), '4) the window opens within seconds (never while typing), from the alert, one at a time');
     // 5. direction from the text itself
     ok(/textIsRtl/.test(src('ui/kit.tsx')) && /auto>/.test(src('screens/bits.tsx')) && / auto>/.test(cs) && /lNotNow/.test(cs) && /NoPic loading/.test(cs), '5) every preview, title and description follows its own direction; paused posts show "This post is not available right now"; a light placeholder while loading');
@@ -958,6 +961,139 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(er.problemOf({ message: 'new row for relation "posts" violates check constraint "posts_title_check"', code: '23514' }) === 'title' && er.problemOf(new TypeError('Network request failed')) === 'offline' && er.problemOf({ code: '42501', message: 'new row violates row-level security policy for table "posts"' }) === 'profile' && er.problemOf({ message: 'contact_info' }) === 'contact_info' && er.problemOf({ message: 'weird', code: 'XX000' }) === 'other' && /^E/.test(er.problemCode({ message: 'weird', code: 'XX000' })), '6) the title "d" is reported as "Write a title with at least 2 letters", not as a connection problem; unknown problems get a short code');
     const pm = src('screens/mpost.tsx');
     ok(/POST_LIMITS\.titleMin/.test(pm) && /POST_LIMITS\.descMax/.test(pm) && /POST_LIMITS\.priceMax/.test(pm) && /POST_LIMITS\.issueMax/.test(pm) && /scrollTo/.test(pm) && /postId\.current/.test(pm) && er.POST_LIMITS.titleMin === 2 && er.POST_LIMITS.titleMax === 80 && er.POST_LIMITS.descMax === 2000, '6) checked before sending with the same limits as setup.sql (photos upload only after), the message under the field with a scroll, never two posts');
+  }
+
+
+  // ---------- App Store version ----------
+  repo.reset();
+  {
+    const fsx = require('fs');
+    const src = (p) => fsx.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8');
+    const file = (p) => fsx.readFileSync(path.join(__dirname, '..', p), 'utf8');
+    const off = require(path.join(dir, 'data', 'offensive.js'));
+    const tr = require(path.join(dir, 'core', 'translate.js'));
+    const apps = require(path.join(dir, 'data', 'appSettings.js'));
+    const pr = require(path.join(dir, 'privacy.js'));
+    // 1. push
+    const tf = file('.github/workflows/testflight.yml');
+    ok(/KEEP_PAID_ENTITLEMENTS: '1'/.test(tf) && /codesign --force --sign - --entitlements "\$ENT"/.test(tf) && /Print :aps-environment/.test(tf) && /com\.apple\.developer\.applesignin:0/.test(tf) && tf.indexOf('Check push and Sign in with Apple are in the signed app') < tf.indexOf('Upload to App Store Connect (TestFlight)') && /destination<\/key><string>export/.test(tf), '1) TestFlight: the archive is signed ad hoc with the entitlements, exported, checked with codesign (push = production, Sign in with Apple) and only then uploaded');
+    const pl = file('plugins/withNoPaidEntitlements.js');
+    ok(/KEEP_PAID_ENTITLEMENTS === '1'/.test(pl) && /'aps-environment'\] = 'production'/.test(pl) && !/KEEP_PAID_ENTITLEMENTS/.test(file('.github/workflows/build.yml')), '1) withNoPaidEntitlements keeps push and Sign in with Apple only for TestFlight; the SideStore build stays without them');
+    ok(/notifications_push/.test(file('supabase/setup.sql')) && /x-push-secret/.test(file('supabase/functions/send-push/index.ts')) && /api\.push\.apple\.com/.test(file('supabase/functions/send-push/index.ts')) && /410/.test(file('supabase/functions/send-push/index.ts')), '1) setup.sql sends new alerts to send-push (pg_net + random secret); the function talks to Apple directly and removes tokens Apple rejects');
+    // 2. sign in
+    ok(/nonce: hashed/.test(src('data/server/auth.ts')) && /nonce: raw/.test(src('data/server/auth.ts')) && /AppleAuthenticationButton/.test(src('screens/signin.tsx')) && /apple-auth/.test(src('data/server/actions.ts')) && /action: 'revoke'/.test(src('data/server/actions.ts')), '2) Apple: native window with a nonce; Apple\'s own button; deleting the account cancels the Apple sign-in (and still deletes if Apple does not answer)');
+    ok(/hadName/.test(src('screens/signin.tsx')), '2) after the first Apple/Google sign-in only what is missing is asked (never a name or email they already gave)');
+    // 3. phone optional
+    ok(apps.phoneRequired() === false && /phOptLabel/.test(src('ui/PhoneField.tsx')) && /phRemove/.test(src('screens/sprofile.tsx')) && /public_settings/.test(src('data/server/auth.ts')), '3) phone optional ("Phone number (optional)"), add/change/remove in the profile; the app follows the server setting also before login');
+    const nu2 = repo.createUser('nophone@example.com', 'rsi', 'Lina', '2026-12-26', '');
+    ok(!!nu2 && db().users.find((u) => u.id === nu2).phone === '', '3) an account without a phone number can be made (and can do everything)');
+    // 4. email codes
+    const codes = src('screens/codes.tsx');
+    ok(/oneTimeCode/.test(codes) && /one-time-code/.test(codes) && /otpResendIn/.test(codes) && /otpExpired/.test(codes) && /verifyOtp/.test(src('data/server/auth.ts')) && /fpSent/.test(codes) && /fpSocial/.test(codes), '4) 6-digit codes: 6 boxes, paste and iPhone autofill, "Send again" after 60 s, wrong/expired messages; forgot password always says "If this email has an account…"');
+    const em = ['confirm-signup', 'reset-password', 'change-email', 'magic-link', 'invite-user', 'reauthentication'].map((k) => file('supabase/emails/' + k + '.html'));
+    ok(em.every((h) => h.includes('{{ .Token }}') && h.includes('logo.png') && h.includes('#5C6B3C') && h.includes('10') && h.includes('villagemarket.help@gmail.com') && h.includes('{{ if .Data.lang }}') && !/<svg/i.test(h) && !/href=/.test(h)), '4) one HTML file per Supabase email: logo PNG (name as text if pictures are blocked), large code, 10 minutes, ignore note, support email, Arabic or English by the saved language (both if unknown), no other links');
+    // 5. Apple checks
+    ok(off.hasOffensive('you are a b1tch') && off.hasOffensive('Fuuuck this') && off.hasOffensive('يا شرموط') && off.hasOffensive('والشرموطه') && !off.hasOffensive('Classic glass assistant desk, Essex') && !off.hasOffensive('مكسيكي كلب لعبة') && !off.hasOffensive('Scunthorpe bike'), '5) offensive words are found in other spellings (Arabic and English) but normal words pass');
+    ok(/needLogin\(app, back\)/.test(src('screens/item.tsx')) && /public_post_rows/.test(src('data/server/sync.ts')) && /loginReturn/.test(src('core/Shell.tsx')), '5) visitors browse Home, search and posts; "Log in to continue" only for actions; back to the same post after login');
+    ok(/wShow/.test(src('screens/chat.tsx')) && /m\.flagged/.test(src('screens/chat.tsx')), '5) later chat messages with offensive words are hidden behind "Show message"');
+    ok(/delExplain/.test(src('screens/mme.tsx')) && /old\(b\)/.test(src('screens/madmin.tsx')), '5) Delete account easy to find with what is deleted; Admin sees reports older than 12 hours first');
+    // 6. privacy and terms
+    ok(pr.PRIVACY.en.sections.length === 9 && pr.PRIVACY.ar.sections.length === 9 && pr.PRIVACY.en.updated === 'Last updated: 26 December 2026' && pr.PRIVACY.en.sections[4].p.startsWith('Supabase stores the data in Germany.') && pr.PRIVACY.ar.sections[6].p.includes('سدايا'), '6) the privacy page has the approved text with headings, in both languages');
+    ok(['index', 'privacy', 'terms', 'support', 'delete-account'].every((p) => fsx.existsSync(path.join(__dirname, '..', 'web', 'site', p + '.html'))) && fsx.existsSync(path.join(__dirname, '..', 'web', 'site', 'logo.png')) && !/google-analytics|gtag|plausible|facebook\.net/.test(file('web/site/index.html')), '6) small website for GitHub Pages (Home, Privacy, Terms, Support, Delete account, logo.png), no trackers');
+    // 7. motion
+    const st = src('core/stack.tsx');
+    ok(/MOTION_MS = 300/.test(st) && /Gesture\.Pan\(\)/.test(st) && /isReduceMotionEnabled/.test(st) && /0\.28/.test(st) && /lastPush/.test(src('core/Shell.tsx')) && /FadeIn\.duration\(140\)/.test(src('core/Shell.tsx')) && /RSlideInDown/.test(src('ui/kit.tsx')), '7) pages slide in (right in English, left in Arabic) with the old page behind, swipe back from the edge, Reduce Motion, tab fade, bottom windows slide and drag down, no double opening');
+    // 8. translation
+    const before = repo.cachedTranslation('ar>en|سرير كبير');
+    tr.setServerTranslator(async (ref, to) => [['سرير كبير', 'Big bed']]);
+    tr.noteSource('سرير كبير', { kind: 'post', id: 'p1' });
+    const noConsent = await tr.translateText('سرير كبير', 'ar', 'en');
+    await tr.trActions.setAuto(true, async () => true, { t: (k) => k });
+    tr.trActions.retry();
+    const withConsent = await tr.translateText('سرير كبير', 'ar', 'en', { force: true });
+    tr.setServerTranslator(null);
+    ok(!before && noConsent === null && withConsent === 'Big bed', '8) server translation only after the person agrees once ("To translate, the text of posts and chats is sent to Microsoft."); only ids are sent');
+    ok(!/expo-translate-text/.test(file('package.json')) && /functions\.invoke\('translate'/.test(src('data/server/actions.ts')) && !/downloadBtn/.test(src('screens/me.tsx')), '8) no device translation, no Download button or card; the server function "translate" is used');
+    // 9. buyer window
+    const bs = src('screens/buyersale.tsx');
+    ok(/useKbInset/.test(bs) && /ScrollView/.test(bs) && /function SoftBtn/.test(bs) && /minHeight: 44/.test(bs) && /bYouBought/.test(src('screens/item.tsx')), '9) the buyer\'s window moves above the keyboard and scrolls; "Wrong price?" and "I didn\'t buy this" are two equal buttons; the page behind says "You bought this" / "Sold"');
+    // 10. colours
+    const th = src('theme.ts');
+    ok(/bg: '#FFFFFF'/.test(th) && /card: '#F4F5F1'/.test(th) && /border: '#E6E8E0'/.test(th) && /ink: '#1F2319'/.test(th) && /sub: '#62665A'/.test(th) && /bg: '#121410'/.test(th) && /primary: '#A9BC7C'/.test(th) && /btn: '#66773F'/.test(th) && /setThemeMode/.test(src('screens/mme.tsx')) && /"userInterfaceStyle": "automatic"/.test(file('app.json')), '10) clean colours with olive only; Light, Dark and System (default) in Me > Settings > Appearance; the app follows the phone');
+    const fixed = ['screens', 'ui', 'core'].flatMap((d) => fsx.readdirSync(path.join(__dirname, '..', 'src', d)).filter((x) => /\.tsx$/.test(x) && !['BrandLogos.tsx', 'PhotoViewer.tsx', 'WebPreview.tsx', 'signin.tsx', 'stack.tsx', 'alertsui.tsx'].includes(x)).map((x) => [d + '/' + x, src(d + '/' + x)]))
+      .filter(([, t]) => /['"]#[0-9A-Fa-f]{6}['"]/.test(t)).map(([n]) => n);
+    ok(!fixed.length, '10) no fixed colours left in the pages (' + (fixed.join(', ') || 'none') + ')');
+    // 11. money
+    ok(/resize\(1280\)/.test(src('data/server/photos.ts')) && /resize\(400\)/.test(src('data/server/photos.ts')) && /force-cache/.test(src('ui/kit.tsx')) && /AppState\.currentState !== 'active'/.test(src('core/Shell.tsx')) && /UsageCard/.test(src('screens/madmin.tsx')) && /github\.event_name == 'workflow_dispatch'/.test(file('.github/workflows/build.yml')), '11) photos 1280 px (~250 KB) and a 400 px copy, kept on the phone; no server calls in the background; space used on the Dashboard; the SideStore .ipa only with Run workflow');
+  }
+
+
+  // ---------- new logo, the name under the icon, password rules ----------
+  {
+    const fsx = require('fs');
+    const root = path.join(__dirname, '..');
+    const file = (p) => fsx.readFileSync(path.join(root, p), 'utf8');
+    const same = (a, b) => fsx.readFileSync(path.join(root, a)).equals(fsx.readFileSync(path.join(root, b)));
+    const att = (n) => path.join('..', 'attachments', n);
+    const hasAtt = fsx.existsSync(path.join(root, att('picture-3.png')));
+    ok(!hasAtt || (same('assets/brand/app-icon.png', att('picture-3.png')) && same('assets/brand/adaptive-background.png', att('picture-4.png')) && same('assets/brand/logo.png', att('picture-1.png')) && same('web/site/logo.png', att('picture-2.png'))), '1) the four new logo files are used exactly as they were given (icon, Android background, in-app logo, email/website logo)');
+    const app = JSON.parse(file('app.json')).expo;
+    ok(app.icon === './assets/brand/app-icon.png' && app.android.adaptiveIcon.backgroundImage === './assets/brand/adaptive-background.png' && /empty/.test(app.android.adaptiveIcon.foregroundImage) && !app.android.adaptiveIcon.monochromeImage, '1) Android: the logo is the full background layer with an empty transparent foreground; the old one-colour icon is gone');
+    const sp = app.plugins.find((p) => Array.isArray(p) && p[0] === 'expo-splash-screen')[1];
+    ok(sp.image === './assets/brand/logo.png' && sp.backgroundColor === '#FFFFFF' && sp.dark.backgroundColor === '#121410', '1) the splash screen shows logo.png on white (light) and #121410 (dark)');
+    ok(!fsx.existsSync(path.join(root, 'src/ui/logo.json')) && !fsx.existsSync(path.join(root, 'scripts/make-assets.js')) && !fsx.existsSync(path.join(root, 'assets/brand/splash.png')) && !/logo\.json/.test(file('src/ui/kit.tsx')) && /logo-128\.png/.test(file('src/ui/kit.tsx')), '1) the old drawn logo and the script that made the old icons are removed; the app uses small copies of logo.png');
+    ok(/favicon\.png/.test(file('web/site/index.html')) && fsx.existsSync(path.join(root, 'web/site/favicon.png')), '1) the website uses logo.png and a small tab icon made from app-icon.png');
+    // 2. the name under the icon
+    const cfg = require(path.join(root, 'app.config.js'))({ config: JSON.parse(file('app.json')).expo });
+    const plug = cfg.plugins.find((p) => Array.isArray(p) && p[0] === './plugins/withShortName')[1];
+    const short = JSON.parse(file('app-name.json'));
+    ok(short.en === 'Village Market' && cfg.locales.en.ios.CFBundleDisplayName === 'Village\u2007Market' && plug.iosName === 'Village\u2007Market' && cfg.locales.en.android.app_name === 'Village Market' && cfg.locales.ar.ios.CFBundleDisplayName === 'سوق القرية', '2) iPhone name "Village Market" with U+2007 (kept under the icon); Android keeps the normal space; Arabic unchanged; change it only in app-name.json');
+    // 3. password rules
+    const pw = require(path.join(dir, 'data', 'password.js'));
+    ok(!pw.passwordOk('abc') && !pw.passwordOk('abcdefgh') && !pw.passwordOk('Abcdefgh') && !pw.passwordOk('abcdefg1') && !pw.passwordOk('ABCDEFG1') && pw.passwordOk('Village26') && !pw.passwordOk('Village٢٦'), '3) a new password needs 8+ characters, one capital, one small letter and one number 0-9 (weak ones are refused)');
+    ok(pw.checkPassword('Abc١٢٣٤٥').arabicDigits && !pw.checkPassword('Abc12345').arabicDigits, '3) Arabic numbers are not counted, and the person is told to use 0-9');
+    ok(pw.passwordProblem({ code: 'same_password', message: 'New password should be different from the old password.' }) === 'same_password' && pw.passwordProblem({ code: 'weak_password', message: 'Password should contain at least one character of each' }) === 'weak' && pw.passwordProblem({ message: 'Auth session missing!' }) === 'expired' && pw.passwordProblem({ message: 'something else' }) === null, '3) the server\'s "same_password" says "This is your current password…", a weak password shows the list, an expired code or login offers a new code');
+    const auth = file('src/data/server/auth.ts');
+    const signIn = auth.split('export async function signIn(')[1].split('export async function')[0];
+    ok(!/passwordOk|checkPassword/.test(signIn) && /passwordOk\(password\)/.test(auth) && /passwordOk\(p\.password\)/.test(auth), '3) logging in never checks the rules (older passwords still work); sign-up, new password and change password do');
+    const pf = file('src/ui/PasswordField.tsx');
+    ok(/pwLen/.test(pf) && /pwUpper/.test(pf) && /pwLower/.test(pf) && /pwDigit/.test(pf) && /pwMismatch/.test(pf) && /secureTextEntry=\{!show\}/.test(pf) && /passwordRules/.test(pf) && /newPassword/.test(pf), '3) two fields with a live list, "Passwords do not match.", an eye button, paste and the iPhone\'s strong-password suggestion');
+    ok(/NewPasswordFields/.test(file('src/screens/sauth.tsx')) && /pwSame/.test(file('src/screens/codes.tsx')) && /export function ChangePassword/.test(file('src/screens/codes.tsx')) && /changePassword/.test(file('src/screens/mme.tsx')) && /pwExpired/.test(file('src/screens/codes.tsx')), '3) sign-up, "Forgot password?" and Settings > Change password use the rules and show the real reasons');
+  }
+
+  // ---------- fixes after checking ----------
+  {
+    const fsx = require('fs');
+    const root = path.join(__dirname, '..');
+    const file = (p) => fsx.readFileSync(path.join(root, p), 'utf8');
+    // 1. Offensive words: only new or changed text is checked; Admin sees the visible posts that already have a new word.
+    const off = require(path.join(dir, 'data', 'offensive.js'));
+    const mk = (id, status, title, extra = {}) => ({ id, status, title: { en: title, orig: 'en' }, description: { en: '', orig: 'en' }, ...extra });
+    const items = [mk('a', 'active', 'Zorkword table'), mk('h', 'hold', 'Desk', { issue: 'a zorkword scratch' }), mk('s', 'sold', 'Zorkword chair'), mk('x', 'active', 'Zorkword lamp', { hidden: true }), mk('n', 'active', 'Plain shelf'), mk('p', 'active', 'Zorkwords pack')];
+    ok(off.postsWithWord(items, 'zorkword').map((i) => i.id).join(',') === 'a,h,p', '1) Admin adds a word: the visible posts on sale or on hold that already have it are listed (not sold, hidden or other posts)');
+    ok(off.hasWord('Kitchen scissors', 'kit') === false && off.hasWord('والزوركورد', 'زوركورد') && off.hasWord('ZORKWORD!', 'zorkword'), '1) the word search uses the same whole-word rules as the server');
+    const mp = file('src/screens/mpost.tsx');
+    ok(/isNew\(title, 'title'\) && hasOffensive\(title\)/.test(mp) && /isNew\(desc, 'desc'\) && hasContactInfo\(desc\)/.test(mp) && /!editing \|\|/.test(mp), '1) editing a post checks only the text that really changed, so changing the price of an older post always works');
+    const sql = file('supabase/setup.sql');
+    const pb = sql.split('create or replace function public.posts_before()')[1].split('end $$;')[0];
+    ok(/t_new := tg_op = 'INSERT' or/.test(pb) && /\(t_new and public\.has_offensive\(new\.title\)\)/.test(pb) && /\(i_new and public\.has_contact\(new\.issue\)\)/.test(pb), '1) posts_before checks words and contact details only for a new post or changed title, description or "What is wrong with it?"');
+    const rpc = sql.split('create or replace function public.run_post_checks()')[1].split('end $$;\n')[0];
+    ok((rpc.match(/exception when others then/g) ?? []).length === 3, '1) run_post_checks handles each post on its own (one bad post never stops the others)');
+    ok(/admin_posts_with_word/.test(file('src/screens/madmin2.tsx')) && /wFoundTitle/.test(file('src/screens/madmin2.tsx')), '1) Admin → Offensive words shows the visible posts that already have the new word, with Hide');
+    // 2. send-push reuses Apple's token
+    const spf = file('supabase/functions/send-push/index.ts');
+    ok(/KEEP_MS = 45 \* 60 \* 1000/.test(spf) && /current_apns_token/.test(spf) && /save_apns_token/.test(spf) && /ExpiredProviderToken/.test(spf) && /r\.status === 429 \|\| r\.status >= 500/.test(spf), '2) send-push keeps one Apple token for about 45 minutes (memory + private table), renews it after ExpiredProviderToken, retries once after 429/5xx');
+    // 3. TestFlight upload
+    const tf = file('.github/workflows/testflight.yml');
+    ok(/set -o pipefail\n\s+LOG="\$RUNNER_TEMP\/altool\.log"/.test(tf) && /ERROR ITMS-/.test(tf) && !/- macos-14/.test(tf), '3) the TestFlight upload fails when altool fails or reports an error, and macos-14 is gone');
+    // 4. Emails
+    const subj = file('supabase/emails/SUBJECTS.md');
+    const pc = file('supabase/emails/password-changed.html'), ec = file('supabase/emails/email-changed.html');
+    ok(!/Token/.test(pc) && !/Token/.test(ec) && /\{\{ \.OldEmail \}\}/.test(ec) && /If this was not you, reset your password in the app and write to us\./.test(pc) && /إذا لم تكن أنت، فأعد تعيين كلمة المرور في التطبيق وراسلنا\./.test(ec)
+      && /password-changed\.html \| تم تغيير كلمة مرور سوق القرية · Your Village Marketplace password was changed/.test(subj) && /email-changed\.html/.test(subj), '4) "Password changed" and "Email address changed" emails (no code, Arabic and English) with their subjects in SUBJECTS.md');
+    // 5. Function settings
+    const rd = file('README.md');
+    ok(!/Verify JWT \*\*ON\*\*/.test(rd) && /translate.*Verify JWT.*OFF/.test(rd) && /apple-auth.*Verify JWT.*OFF/.test(rd) && /loggedIn\(req\)/.test(file('supabase/functions/translate/index.ts')) && /loggedIn\(req\)/.test(file('supabase/functions/apple-auth/index.ts')), '5) README: "Verify JWT" OFF for all three functions; translate and apple-auth check the login themselves');
   }
 
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------

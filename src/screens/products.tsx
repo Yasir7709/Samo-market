@@ -47,11 +47,11 @@ export function StoreProducts(_: ScreenProps) {
       <Screen header={<Header title={L.t('tProducts')} sub={L.tr(s.name)} right={<Btn small title={L.t('addBig')} onPress={() => setAddOpen(true)} style={{ minWidth: 92, height: 44 }} />} />}>
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: R.field, paddingHorizontal: 14, height: 48, borderWidth: 1, borderColor: C.border }}>
           <Icon name="search" size={20} color={C.sub} />
-          <TextInput
+          <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'}
             value={q}
             onChangeText={setQ}
             placeholder={L.t('searchProducts')}
-            placeholderTextColor="#8C8C7A"
+            placeholderTextColor={C.placeholder}
             style={{ flex: 1, minWidth: 0, fontFamily: F.regular, fontSize: 16, color: C.ink, textAlign: L.rtl || /[؀-ۿ]/.test(q) ? 'right' : 'left', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null) }}
           />
           {q ? <Pressable onPress={() => setQ('')} hitSlop={10}><Icon name="x" size={18} color={C.sub} /></Pressable> : null}

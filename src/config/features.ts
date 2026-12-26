@@ -10,7 +10,7 @@
  * Set it to false to hide the Stores tab completely.
  */
 export const STORES_ENABLED = false;
-export const SHOW_STORES_SOON = true;
+export const SHOW_STORES_SOON = false; // App Store version: no stores, no "Soon" (the store code stays for later)
 
 /** Link used when sharing a post to WhatsApp. Empty for now; set to the real web address later, e.g. "https://village.example/p/". */
 /** Moved: the share link address is SHARE_BASE_URL in src/config/server.ts. */

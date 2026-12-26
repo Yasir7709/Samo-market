@@ -1,3 +1,4 @@
+import { tapFeel } from '../core/haptics';
 import { clockNow } from '../core/clock';
 import React, { useEffect, useState } from 'react';
 import { catOf, condOf, firstName, NOT_ALLOWED, similar } from '../data/market';
@@ -19,6 +20,8 @@ import { C, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Avatar, Btn, Choice, Divider, Gap, Header, IconBtn, LinkBtn, Notice, Pic, Screen, Sheet, Steps, T, useInterval } from '../ui/kit';
 import { TText, useTitle } from './bits';
+import { purchasesOf } from '../data/purchases';
+import { needLogin } from './logingate';
 import type { ScreenProps } from './registry';
 
 export function ItemSummary({ it, sub }: { it: Item; sub?: string }) {
@@ -83,7 +86,9 @@ export function ItemPage({ params }: ScreenProps) {
   const photos = it.photos.length ? it.photos : [''];
   const r = rating(db, 'user', it.sellerId);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => setPage(Math.round(e.nativeEvent.contentOffset.x / Math.max(1, w)));
-  const message = () => app.push('chat', { chatId: repo.openChat(it.id, me) });
+  // Visitors: "Log in to continue" for messages, Buy, saving, reporting and profiles (then back to this post).
+  const back = { name: 'item', params: { itemId: it.id } };
+  const message = () => { if (needLogin(app, back)) return; app.push('chat', { chatId: repo.openChat(it.id, me) }); };
 
   let footer: React.ReactNode;
   if (mine) footer = <Btn title={L.t('manage')} onPress={() => app.push('myPost', { itemId: it.id })} />;
@@ -97,7 +102,7 @@ export function ItemPage({ params }: ScreenProps) {
   else footer = (
     <View style={{ flexDirection: L.row, gap: 12 }}>
       <Btn flex v="outline" title={L.t('message')} onPress={message} />
-      <Btn flex title={L.t('buy')} disabled={heldForOther} onPress={() => app.push('pay', { itemId: it.id })} />
+      <Btn flex title={L.t('buy')} disabled={heldForOther} onPress={() => { if (!needLogin(app, back)) app.push('pay', { itemId: it.id }); }} />
     </View>
   );
 
@@ -113,7 +118,7 @@ export function ItemPage({ params }: ScreenProps) {
         </ScrollView>
         <IconBtn name="back" label={L.t('back')} onPress={app.pop} style={{ position: 'absolute', top: insets.top + 14, [L.start]: 16 } as any} />
         {!mine ? (
-          <IconBtn name={saved ? 'heartFill' : 'heart'} color={C.primary} onPress={() => app.toast(repo.toggleSave(it.id, me) ? L.t('saved') : L.t('unsaved'))} style={{ position: 'absolute', top: insets.top + 14, [L.end]: 16 } as any} />
+          <IconBtn name={saved ? 'heartFill' : 'heart'} color={C.primary} onPress={() => { if (!needLogin(app, back)) app.toast(repo.toggleSave(it.id, me) ? L.t('saved') : L.t('unsaved')); }} style={{ position: 'absolute', top: insets.top + 14, [L.end]: 16 } as any} />
         ) : null}
         <View style={{ position: 'absolute', bottom: 14, [L.end]: 14, backgroundColor: C.label, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 2 } as any}>
           <T size={13} w="b" color={C.white} center>
@@ -133,7 +138,7 @@ export function ItemPage({ params }: ScreenProps) {
             {areaName(it.area, L.lang)} · {L.tr(catOf(db, it.category).name)}
           </T>
         </View>
-        <View style={{ marginTop: 8, alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: condOf(it.condition).needsIssue ? '#F3E3DA' : C.selBg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
+        <View style={{ marginTop: 8, alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: condOf(it.condition).needsIssue ? C.errBg : C.selBg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
           <T size={14} w="b" color={condOf(it.condition).needsIssue ? C.brown : C.primary}>{`${L.tr(condOf(it.condition).name)} · ${L.tr(condOf(it.condition).sub)}`}</T>
         </View>
         {it.issue ? <T size={14} color={C.brown} style={{ marginTop: 6 }}>{`${L.t('mWhatWrong')} ${it.issue}`}</T> : null}
@@ -156,7 +161,7 @@ export function ItemPage({ params }: ScreenProps) {
           <TText t={it.description} size={16} lh={26} />
         </View>
         <Divider style={{ marginVertical: 18 }} />
-        <Pressable onPress={() => app.push('sellerProfile', { userId: it.sellerId, exceptId: it.id })} style={{ flexDirection: L.row, alignItems: 'center', gap: 12 }}>
+        <Pressable onPress={() => { if (!needLogin(app, back)) app.push('sellerProfile', { userId: it.sellerId, exceptId: it.id }); }} style={{ flexDirection: L.row, alignItems: 'center', gap: 12 }}>
           <Avatar name={seller?.name ?? '?'} />
           <View style={{ flex: 1 }}>
             <T size={16} w="s">
@@ -166,7 +171,7 @@ export function ItemPage({ params }: ScreenProps) {
               {L.t('mItemsSoldN', { n: itemsSold(db, it.sellerId) })} · {r.n ? L.t('ratingN', { a: r.avg, n: r.n }) : L.t('noRatings')}
             </T>
           </View>
-          {!mine ? <LinkBtn title={L.t('report')} onPress={() => setReportOpen(true)} /> : <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />}
+          {!mine ? <LinkBtn title={L.t('report')} onPress={() => { if (!needLogin(app, back)) setReportOpen(true); }} /> : <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />}
         </Pressable>
         <Notice style={{ marginTop: 14 }} text={L.t('mSafety')} />
         {similar(db, it, 6, me).length ? (
@@ -214,7 +219,7 @@ export function HoldAsk({ params }: ScreenProps) {
       setBusy(true);
       const ok = await (repo as any).placeHoldAsync(it.id, me);
       setBusy(false);
-      if (ok) app.replace('hold', { itemId: it.id });
+      if (ok) { tapFeel('success'); app.replace('hold', { itemId: it.id }); }
       return;
     }
     if (!repo.placeHold(it.id, me)) return app.toast(mine ? L.t('ownItem') : L.t('heldForOther'));
@@ -249,7 +254,7 @@ export function HoldScreen({ params }: ScreenProps) {
   const me = app.session.userId!;
   const mine = it.status === 'hold' && it.hold?.buyerId === me;
   return (
-    <Screen header={<Header title={L.t('heldForYou')} />} footer={<Btn v="outline" title={L.t('message')} onPress={() => app.push('chat', { chatId: repo.openChat(it.id, me) })} />}>
+    <Screen header={<Header title={it.status === 'sold' ? (db.sales.some((x) => x.itemId === it.id && x.buyerId === me) || purchasesOf(db, me).some((x) => x.itemId === it.id) ? L.t('bYouBought') : L.t('sold')) : L.t('heldForYou')} />} footer={<Btn v="outline" title={L.t('message')} onPress={() => app.push('chat', { chatId: repo.openChat(it.id, me) })} />}>
       <Gap h={8} />
       <ItemSummary it={it} />
       {mine && it.hold ? (

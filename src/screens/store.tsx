@@ -116,7 +116,7 @@ export function StorePage({ params }: ScreenProps) {
                     </View>
                     {accepting && !soldOut && simple(p) ? (
                       line ? <Stepper value={line.qty} onChange={(n) => cart.setQty(s.id, line.key, n)} max={Number.isFinite(leftAll) ? line.qty + Math.max(0, leftAll) : 99} />
-                        : <IconBtn name="plus" label={L.t('addToOrder', { p: L.m(unitPrice(p)) })} bg={C.primary} color={C.white} onPress={() => cart.add(s.id, { productId: p.id, qty: 1, picks: {} })} />
+                        : <IconBtn name="plus" label={L.t('addToOrder', { p: L.m(unitPrice(p)) })} bg={C.btn} color={C.white} onPress={() => cart.add(s.id, { productId: p.id, qty: 1, picks: {} })} />
                     ) : <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />}
                   </View>
                 </Pressable>
@@ -234,7 +234,7 @@ export function Checkout({ params }: ScreenProps) {
         )) : null}
         {q.creditUsed ? <InfoLine k={L.t('balanceUsed')} v={L.m(-q.creditUsed)} info={L.t('infoCreditLine')} minus /> : null}
         <InfoLine k={L.t('total')} v={L.m(q.charged)} bold size={18} info={L.t('infoTotalLine')} />
-        {holdNote ? <View style={{ backgroundColor: takeNow ? '#F8EDE6' : C.notice, borderRadius: 10, padding: 8 }}><T size={12} lh={17} w="s" color={takeNow ? C.brown : C.ink}>{holdNote}</T></View> : null}
+        {holdNote ? <View style={{ backgroundColor: takeNow ? C.errBg : C.notice, borderRadius: 10, padding: 8 }}><T size={12} lh={17} w="s" color={takeNow ? C.brown : C.ink}>{holdNote}</T></View> : null}
         <Pressable onPress={() => app.push('terms')} hitSlop={6}>
           <T size={12} color={C.sub} center>{`${L.t('payTermsNote')} `}<T size={12} w="s" color={C.primary}>{L.t('termsAndRefunds')}</T></T>
         </Pressable>
@@ -243,7 +243,7 @@ export function Checkout({ params }: ScreenProps) {
       </View>
     }>
       {b && taken ? (
-        <View style={{ backgroundColor: '#F8EDE6', borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1.5, borderColor: C.brown }}>
+        <View style={{ backgroundColor: C.errBg, borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1.5, borderColor: C.brown }}>
           <T size={17} w="b" color={C.brown}>{L.t('justBooked')}</T>
           <T size={14} style={{ marginTop: 2 }}>{L.t('justBookedSub')}</T>
           <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 10 }}>

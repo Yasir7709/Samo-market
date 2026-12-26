@@ -149,20 +149,14 @@ export function LangChips() {
   );
 }
 
-/** Settings > Language: Auto translate (on by default, remembered) and the language download status. */
+/** Settings > Language: Auto translate (off until the person agrees once that texts are sent to Microsoft to translate). */
 export function TranslateSettings() {
   const L = useL();
+  const app = useApp();
   const tr = useTr();
-  const status = { ready: L.t('trReady'), not_downloaded: L.t('trNotDownloaded'), downloading: L.t('trDownloading'), slow: L.t('trSlow'), unsupported: L.t('trUnsupported') }[tr.status];
   return (
     <View style={{ marginTop: 12 }}>
-      <SwitchRow title={L.t('autoTranslate')} sub={L.t('autoTranslateSub')} on={tr.auto} onChange={trActions.setAuto} />
-      <View style={{ flexDirection: L.row, alignItems: 'center', gap: 10 }}>
-        <View style={{ flex: 1 }}><T size={14} color={tr.status === 'ready' ? C.primary : C.sub} w="s">{L.t('trStatusLbl', { s: status })}</T></View>
-        {tr.status === 'not_downloaded' || tr.status === 'downloading' ? <Btn small title={L.t('downloadBtn')} busy={tr.status === 'downloading'} onPress={() => trActions.download()} /> : null}
-        {tr.status === 'slow' ? <Btn small title={L.t('tryAgain')} onPress={trActions.tryAgain} /> : null}
-      </View>
-      {tr.status === 'slow' ? <TrSlowHelp /> : null}
+      <SwitchRow title={L.t('autoTranslate')} sub={L.t('trConsentText')} on={tr.auto} onChange={(v) => trActions.setAuto(v, app.confirm, L)} />
     </View>
   );
 }
@@ -281,12 +275,3 @@ export function Bookings(_: ScreenProps) {
   );
 }
 
-/** Short help when the language download is slow (fits iPhone or Android). */
-export function TrSlowHelp() {
-  const L = useL();
-  return (
-    <View style={{ backgroundColor: C.notice, borderRadius: 10, padding: 10, marginTop: 8 }}>
-      <T size={13} lh={19}>{Platform.OS === 'android' ? L.t('trHelpAndroid') : L.t('trHelpIos')}</T>
-    </View>
-  );
-}

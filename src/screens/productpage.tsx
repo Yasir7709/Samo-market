@@ -120,7 +120,7 @@ export function ProductPage({ params }: ScreenProps) {
           const on = picks[g.id] ?? [];
           const big = g.kind === 'size';
           return (
-            <View key={g.id} onLayout={(e) => { ys.current[g.id] = e.nativeEvent.layout.y + 260; }} style={{ marginTop: 22, padding: missing === g.id ? 10 : 0, borderRadius: 12, borderWidth: missing === g.id ? 1.5 : 0, borderColor: C.brown, backgroundColor: missing === g.id ? '#F8EDE6' : 'transparent' }}>
+            <View key={g.id} onLayout={(e) => { ys.current[g.id] = e.nativeEvent.layout.y + 260; }} style={{ marginTop: 22, padding: missing === g.id ? 10 : 0, borderRadius: 12, borderWidth: missing === g.id ? 1.5 : 0, borderColor: C.brown, backgroundColor: missing === g.id ? C.errBg : 'transparent' }}>
               <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <View style={{ flex: 1 }}><T size={18} w="b">{L.tr(g.name)}</T></View>
                 <View style={{ backgroundColor: g.kind === 'size' || g.required ? C.selBg : C.tab, borderRadius: 8, paddingHorizontal: 8 }}>

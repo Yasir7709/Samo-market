@@ -1,3 +1,4 @@
+import { UsageCard } from './madmin2';
 /**
  * Admin while stores are locked: Dashboard, Posts, Users, Reports, Store interest, Settings.
  * Admin can hide a post, warn or suspend a user, close a report with a note, and read a chat only when it was reported.
@@ -54,7 +55,7 @@ function HideSheet({ item, onClose }: { item: Item | null; onClose: () => void }
         <T size={12} color={C.sub}>{L.t('hMsgToUserSub')}</T>
         <Field style={{ marginTop: 6 }} value={msg} onChangeText={setMsg} multiline maxLength={500} />
       </View>
-      <View style={{ marginTop: 12, backgroundColor: '#FFF4D6', borderWidth: 1, borderColor: '#E5D9A8', borderRadius: 12, padding: 12 }}>
+      <View style={{ marginTop: 12, backgroundColor: C.notice, borderWidth: 1, borderColor: C.noticeLine, borderRadius: 12, padding: 12 }}>
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 6 }}><Icon name="shield" size={16} color={C.brown} /><T size={15} w="b" color={C.brown}>{L.t('aPrivateNote')}</T></View>
         <T size={12} color={C.sub}>{L.t('hNoteSub')}</T>
         <Field style={{ marginTop: 6 }} value={note} onChangeText={setNote} multiline maxLength={1000} />
@@ -101,6 +102,11 @@ export function AdminDash2(_: ScreenProps) {
     return (
       <Screen header={<Header title={L.t('mDashboard')} sub={L.t('admin')} />} onRefresh={server.reload} refreshing={server.loading && !!d}>
         <Segments items={(['today', 'week', 'month', 'all'] as Period[]).map((x) => ({ id: x, title: L.t(x === 'today' ? 'mToday' : x === 'week' ? 'mWeek' : x === 'month' ? 'mMonth' : 'mAllTime') }))} value={p} onChange={(v) => setP(v as Period)} />
+        <UsageCard />
+        <View style={{ flexDirection: L.row, gap: 8, marginTop: 10 }}>
+          <Btn flex small v="outline" title={L.t('adDenyTitle')} onPress={() => app.push('adminDeny')} />
+          <Btn flex small v="outline" title={L.t('wAdminTitle')} onPress={() => app.push('adminWords')} />
+        </View>
         <View style={{ height: 12 }} />
         {!d && server.loading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 10 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : null}
         {!d && server.error ? <View style={{ alignItems: 'center', paddingVertical: 30, gap: 12 }}><T size={15} color={C.sub} center>{L.t('sError')}</T><Btn v="outline" title={L.t('sTryAgain')} onPress={server.reload} /></View> : null}
@@ -242,7 +248,7 @@ export function AdminUser({ params }: ScreenProps) {
     <Screen header={<Header title={u.name} sub={`${L.t('mMemberSince', { d: dateLabel(u.createdAt, L.lang) })}`} />}>
       {u.email ? <T ltr size={14} color={C.sub}>{u.email}</T> : null}
       {u.phone ? <T ltr size={14} color={C.sub}>{`${displayPhone(u.phone)}${u.phoneVerified ? '' : ` · ${L.t('phNotVerified')}`}`}</T> : null}
-      {counts[u.id] ? <View style={{ backgroundColor: counts[u.id] >= 3 ? '#F3E3DA' : C.selBg, borderRadius: 10, padding: 10, marginTop: 8 }}><T size={14} w="s" color={counts[u.id] >= 3 ? C.brown : C.ink}>{counts[u.id] >= 3 ? L.t('bBlockedWarn', { n: counts[u.id] }) : L.t('bBlockedBy', { n: counts[u.id] })}</T></View> : null}
+      {counts[u.id] ? <View style={{ backgroundColor: counts[u.id] >= 3 ? C.errBg : C.selBg, borderRadius: 10, padding: 10, marginTop: 8 }}><T size={14} w="s" color={counts[u.id] >= 3 ? C.brown : C.ink}>{counts[u.id] >= 3 ? L.t('bBlockedWarn', { n: counts[u.id] }) : L.t('bBlockedBy', { n: counts[u.id] })}</T></View> : null}
       <TotalSoldCard userId={u.id} />
       <T size={14} color={C.sub} style={{ marginTop: 8 }}>{`${L.t('mReportsN', { n: reports.length })} · ${L.t('mWarnings', { n: u.warnings?.length ?? 0 })}`}</T>
       <Field style={{ marginTop: 10 }} value={note} onChangeText={setNote} placeholder={L.t('reasonPh')} />
@@ -266,7 +272,9 @@ export function AdminReports2(_: ScreenProps) {
   const me = app.session.userId!;
   const [note, setNote] = useState<Record<string, string>>({});
   const [hiding, setHiding] = useState<Item | null>(null);
-  const list = db.reports.filter((r) => r.kind === 'item' || r.kind === 'user').slice().sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || b.at - a.at);
+  // Open reports older than 12 hours first (we aim to review reports within 24 hours), then the newest.
+  const old = (r: { status: string; at: number }) => r.status === 'open' && Date.now() - r.at > 12 * 3600000;
+  const list = db.reports.filter((r) => r.kind === 'item' || r.kind === 'user').slice().sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (old(b) ? 1 : 0) - (old(a) ? 1 : 0) || (old(a) && old(b) ? a.at - b.at : b.at - a.at));
   return (
     <Screen header={<Header title={L.t('mReports')} sub={L.t('admin')} />}>
       {list.length ? list.map((r) => {

@@ -46,7 +46,7 @@ export function PostBody({ it, price }: { it: Item; price?: number }) {
         {it.prevPrice && price === undefined ? <T size={15} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(it.prevPrice)}</T> : null}
       </View>
       <TText t={it.title} size={20} w="s" />
-      <View style={{ marginTop: 8, alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: cond.needsIssue ? '#F3E3DA' : C.selBg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
+      <View style={{ marginTop: 8, alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: cond.needsIssue ? C.errBg : C.selBg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
         <T size={14} w="b" color={cond.needsIssue ? C.brown : C.primary}>{`${L.tr(cond.name)} · ${L.tr(cond.sub)}`}</T>
       </View>
       {it.issue ? <T size={14} color={C.brown} style={{ marginTop: 6 }}>{`${L.t('mWhatWrong')} ${it.issue}`}</T> : null}

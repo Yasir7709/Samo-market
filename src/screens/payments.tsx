@@ -101,7 +101,7 @@ function PaymentItem({ r }: { r: PaymentRow }) {
   const db = useDB();
   const o = db.orders.find((x) => x.id === r.orderId);
   return (
-    <Pressable onPress={() => app.push('adminPayment', { orderId: r.orderId })} style={{ flexDirection: L.row, alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: r.loss ? 8 : 0, borderRadius: r.loss ? 10 : 0, backgroundColor: r.loss ? '#F6E7DE' : 'transparent', borderBottomWidth: 1, borderBottomColor: C.border }}>
+    <Pressable onPress={() => app.push('adminPayment', { orderId: r.orderId })} style={{ flexDirection: L.row, alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: r.loss ? 8 : 0, borderRadius: r.loss ? 10 : 0, backgroundColor: r.loss ? C.errBg : 'transparent', borderBottomWidth: 1, borderBottomColor: C.border }}>
       <View style={{ flex: 1 }}>
         <T size={15} w="s">{`${L.tr(db.stores.find((s) => s.id === r.storeId)?.name)} · ${repo.user(r.buyerId)?.name ?? ''}`}</T>
         <T size={13} color={C.sub}>{`${o ? orderTitle(o, L) : ''} · ${ago(r.at, L.lang)}`}</T>

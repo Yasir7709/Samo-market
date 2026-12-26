@@ -12,6 +12,7 @@ import { HelpEmail } from './mcontact';
 import { PhoneField, phoneMessage } from '../ui/PhoneField';
 import { DEFAULT_COUNTRY, normalizePhone } from '../data/phone';
 import { hasContactInfo } from '../data/contact';
+import { phoneRequired } from '../data/appSettings';
 import { REFUND_RULES, TERMS } from '../strings';
 import { C, PAD } from '../theme';
 import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Radio, Screen, SwitchRow, T } from '../ui/kit';
@@ -160,7 +161,7 @@ export function Otp({ params }: ScreenProps) {
           </View>
         ))}
       </Pressable>
-      <TextInput ref={ref} value={code} onChangeText={(s) => setCode(normalizeDigits(s).replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoFocus maxLength={6} textContentType="oneTimeCode" style={{ position: 'absolute', opacity: 0, height: 1, width: 1 }} />
+      <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'} ref={ref} value={code} onChangeText={(s) => setCode(normalizeDigits(s).replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoFocus maxLength={6} textContentType="oneTimeCode" style={{ position: 'absolute', opacity: 0, height: 1, width: 1 }} />
       <Gap h={20} />
       {app.session.demo ? <Notice text={L.t('codeDemo')} /> : null}
     </Screen>
@@ -182,14 +183,14 @@ export function Signup(_: ScreenProps) {
     if (nameContact) return;
     // Phone and email are both required; one account per number.
     const p = normalizePhone(phone, cc);
-    if (!p.e164) return setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid');
-    if (repo.findUserByPhone(p.e164)) return setPhoneErr('used');
-    const id = repo.createUser(app.session.pendingPhone ?? 'new@example.com', area, name.trim(), TERMS_VERSION, p.e164);
+    if (!p.e164 && (phone.trim() || phoneRequired())) return setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid');
+    if (p.e164 && repo.findUserByPhone(p.e164)) return setPhoneErr('used');
+    const id = repo.createUser(app.session.pendingPhone ?? 'new@example.com', area, name.trim(), TERMS_VERSION, p.e164 ?? '');
     app.setSession({ userId: id, role: 'user', area, pendingPhone: undefined, seen: repo.get().notices.map((n) => n.id) });
     app.resetTo('home');
   };
   return (
-    <Screen header={<Header title="" />} footer={<Btn title={L.t('continue')} disabled={!agree || !name.trim() || !phone.trim()} onPress={finish} />}>
+    <Screen header={<Header title="" />} footer={<Btn title={L.t('continue')} disabled={!agree || !name.trim() || (phoneRequired() && !phone.trim())} onPress={finish} />}>
       <T size={28} w="b">
         {L.t('areaTitle')}
       </T>

@@ -5,9 +5,9 @@
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/brand/app-icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
-    "backgroundColor": "#F7F3EC",
+    "backgroundColor": "#FFFFFF",
     "ios": {
       "bundleIdentifier": "com.villagemarketplace.app",
       "buildNumber": "1",
@@ -57,6 +57,14 @@
             ]
           },
           {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmailsOrTextMessages",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherUserContent",
             "NSPrivacyCollectedDataTypeLinked": true,
             "NSPrivacyCollectedDataTypeTracking": false,
@@ -65,7 +73,39 @@
             ]
           },
           {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCustomerSupport",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePurchaseHistory",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeUserID",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
             "NSPrivacyCollectedDataTypeLinked": true,
             "NSPrivacyCollectedDataTypeTracking": false,
             "NSPrivacyCollectedDataTypePurposes": [
@@ -102,7 +142,8 @@
             ]
           }
         ]
-      }
+      },
+      "userInterfaceStyle": "automatic"
     },
     "locales": {
       "en": "./locales/en.json",
@@ -112,9 +153,8 @@
       "package": "com.villagemarketplace.app",
       "versionCode": 1,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/brand/adaptive-foreground.png",
-        "monochromeImage": "./assets/brand/adaptive-monochrome.png",
-        "backgroundColor": "#F7F3EC"
+        "foregroundImage": "./assets/brand/adaptive-foreground-empty.png",
+        "backgroundImage": "./assets/brand/adaptive-background.png"
       },
       "permissions": [
         "android.permission.CAMERA"
@@ -126,7 +166,8 @@
         "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.WRITE_EXTERNAL_STORAGE"
-      ]
+      ],
+      "userInterfaceStyle": "automatic"
     },
     "web": {
       "favicon": "./assets/brand/favicon.png",
@@ -138,10 +179,14 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/brand/splash.png",
-          "imageWidth": 140,
+          "image": "./assets/brand/logo.png",
+          "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#F7F3EC"
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "image": "./assets/brand/logo.png",
+            "backgroundColor": "#121410"
+          }
         }
       ],
       [
@@ -167,7 +212,8 @@
         }
       ],
       "expo-font",
-      "./plugins/withGradleMemory"
+      "./plugins/withGradleMemory",
+      "expo-system-ui"
     ],
     "scheme": "villagemarket"
   }

@@ -3,17 +3,17 @@
  * "Mark all as read"), and Settings > Notifications (which alerts pop up; the same choices are used for phone
  * notifications later, when push is turned on).
  */
-import React from 'react';
-import { Pressable, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { AppState, Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
-import { pushOn } from '../core/push';
+import { askPushPermission, openPhoneSettings, pushOn, pushPermission } from '../core/push';
 import { alertsApi, prefsOf, unreadNotices } from '../data/privacy';
 import { useDB } from '../data/repo';
 import type { NotifPrefs } from '../data/types';
 import { ago } from '../i18n';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
-import { Card, Empty, Header, LinkBtn, Screen, SwitchRow, T } from '../ui/kit';
+import { Btn, Card, Empty, Header, LinkBtn, Screen, SwitchRow, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
 
 /** A small red number (99+ at most). */
@@ -53,13 +53,34 @@ export function AlertsPage(_: ScreenProps) {
     <Screen header={<Header title={L.t('mAlerts')} right={unread ? <LinkBtn title={L.t('aMarkAll')} color={C.primary} onPress={() => alertsApi.markAllRead(me)} /> : undefined} />}>
       {list.length ? list.map((n) => (
         <Pressable key={n.id} onPress={() => { alertsApi.markRead([n.id]); app.openLink(n.link); }} style={({ pressed }) => ({ flexDirection: L.row, gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border, opacity: pressed ? 0.7 : 1 })}>
-          <View style={{ width: 10, paddingTop: 7 }}>{!n.readAt ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: C.primary }} /> : null}</View>
+          <View style={{ width: 10, paddingTop: 7 }}>{!n.readAt ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: C.btn }} /> : null}</View>
           <View style={{ flex: 1 }}>
             <T size={15} w={n.readAt ? 'r' : 'b'} color={n.readAt ? C.sub : C.ink} auto>{L.tr(n.text)}</T>
             <T size={12} color={C.sub}>{`${ago(n.at, L.lang)}${!n.readAt ? ' · ' + L.t('aNew') : ''}`}</T>
           </View>
         </Pressable>
       )) : <Empty text={L.t('noNotices')} icon="bell" />}
+    </Screen>
+  );
+}
+
+/** The short friendly page before the iPhone asks: "Get told when someone messages you." */
+export function PushAsk(_: ScreenProps) {
+  const app = useApp();
+  const L = useL();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Screen header={<Header title="" />} footer={(
+      <View style={{ gap: 10 }}>
+        <Btn title={L.t('pushAllow')} busy={busy} onPress={async () => { setBusy(true); await askPushPermission(L.lang); setBusy(false); app.pop(); }} />
+        <Btn v="ghost" title={L.t('nNotNow')} onPress={app.pop} />
+      </View>
+    )}>
+      <View style={{ alignItems: 'center', paddingTop: 30, gap: 16 }}>
+        <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: C.selBg, alignItems: 'center', justifyContent: 'center' }}><Icon name="bell" size={44} color={C.primary} /></View>
+        <T size={24} w="b" center lh={32}>{L.t('pushTitle')}</T>
+        <T size={16} color={C.sub} center lh={24}>{L.t('pushSub')}</T>
+      </View>
     </Screen>
   );
 }
@@ -72,6 +93,12 @@ export function NotificationSettings(_: ScreenProps) {
   const me = app.session.userId!;
   const p = prefsOf(db, me);
   const set = (k: keyof NotifPrefs) => (v: boolean) => alertsApi.setPrefs(me, { [k]: v });
+  const [perm, setPerm] = useState<'on' | 'off' | 'unknown'>('unknown');
+  useEffect(() => {
+    pushPermission().then(setPerm);
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') pushPermission().then(setPerm); });
+    return () => sub.remove();
+  }, []);
   return (
     <Screen header={<Header title={L.t('nTitle')} />}>
       <Card>
@@ -81,7 +108,13 @@ export function NotificationSettings(_: ScreenProps) {
         <SwitchRow title={L.t('nTickets')} on={p.tickets} onChange={set('tickets')} />
       </Card>
       <T size={14} color={C.sub} style={{ marginTop: 12 }} lh={21}>{L.t('nInApp')}</T>
-      <T size={14} color={C.sub} style={{ marginTop: 8 }} lh={21}>{L.t(pushOn() ? 'nPushOn' : 'nPushOff')}</T>
+      {pushOn() ? (
+        <Card style={{ marginTop: 14, gap: 8 }}>
+          <T size={16} w="b" color={perm === 'on' ? C.primary : C.ink}>{L.t(perm === 'on' ? 'pushStatusOn' : 'pushStatusOff')}</T>
+          {perm !== 'on' ? <T size={14} color={C.sub} lh={21}>{L.t('pushOffHelp')}</T> : <T size={14} color={C.sub} lh={21}>{L.t('nPushOn')}</T>}
+          {perm !== 'on' ? <Btn small v="outline" title={L.t('pushOpenSettings')} onPress={openPhoneSettings} /> : null}
+        </Card>
+      ) : <T size={14} color={C.sub} style={{ marginTop: 8 }} lh={21}>{L.t('nPushOff')}</T>}
     </Screen>
   );
 }

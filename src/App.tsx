@@ -11,7 +11,7 @@ import { WebPreview } from './core/WebPreview';
 import { repo } from './data/repo';
 import { isServer } from './data/mode';
 import { initServer } from './data/server/auth';
-import { C } from './theme';
+import { C, useTheme } from './theme';
 
 // The app flips its own layout for Arabic, so keep the system from flipping it a second time.
 try {
@@ -33,6 +33,8 @@ export default function App() {
   });
   const [dataReady, setDataReady] = useState(false);
   const { width } = useWindowDimensions();
+  // Light / Dark / System: the whole app draws again with the new colours (pages, typed text and places stay).
+  useTheme();
 
   useEffect(() => {
     if (isServer()) {
@@ -56,11 +58,11 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
-      <StatusBar style="dark" />
+      <StatusBar style={C.dark ? 'light' : 'dark'} />
       {preview ? (
         <WebPreview />
       ) : Platform.OS === 'web' ? (
-        <View style={{ flex: 1, alignItems: forcedW ? 'flex-start' : 'center', backgroundColor: '#E6E4D6' }}>
+        <View style={{ flex: 1, alignItems: forcedW ? 'flex-start' : 'center', backgroundColor: C.dark ? '#0B0C09' : '#E9EBE4' }}>
           <View style={{ flex: 1, width: webW }}>
             <PhoneApp instanceId="phone" width={webW} />
           </View>

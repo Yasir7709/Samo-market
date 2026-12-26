@@ -11,7 +11,7 @@ import { isServer } from './mode';
 import { useDB } from './api';
 import type { Item } from './types';
 import { errorKind, sb } from './server/client';
-import { withPostRows, type ErrKind } from './server/sync';
+import { visitorPosts, withPostRows, type ErrKind } from './server/sync';
 
 const PAGE = 20;
 
@@ -50,13 +50,19 @@ export function usePostSearch(f: Filters, viewer: string | null, enabled = true)
     try {
       const min = Number(normalizeDigits(f.min)) || null;
       const max = Number(normalizeDigits(f.max)) || null;
-      const { data, error: e } = await sb().rpc('search_posts', {
-        p_groups: groupsFor(f.q), p_cat: f.cat || null, p_min: min, p_max: max, p_cond: f.cond || null, p_area: f.area || null,
-        p_days: f.days || null, p_leaving: f.leaving, p_photos: f.photos, p_sort: f.sort, p_limit: PAGE, p_offset: offset,
-      });
-      if (e) throw e;
-      const rows = (data ?? []) as any[];
-      await withPostRows(rows);
+      let rows: any[];
+      if (!viewer) {
+        // Visitors (not logged in): only the safe fields of visible posts.
+        rows = await visitorPosts({ p_groups: groupsFor(f.q), p_cat: f.cat || null, p_min: min, p_max: max, p_cond: f.cond || null, p_area: f.area || null, p_sort: f.sort, p_limit: PAGE, p_offset: offset });
+      } else {
+        const { data, error: e } = await sb().rpc('search_posts', {
+          p_groups: groupsFor(f.q), p_cat: f.cat || null, p_min: min, p_max: max, p_cond: f.cond || null, p_area: f.area || null,
+          p_days: f.days || null, p_leaving: f.leaving, p_photos: f.photos, p_sort: f.sort, p_limit: PAGE, p_offset: offset,
+        });
+        if (e) throw e;
+        rows = (data ?? []) as any[];
+        await withPostRows(rows);
+      }
       if (my !== run.current) return;
       setIds((old) => (offset === 0 ? rows.map((r) => r.id) : [...old, ...rows.map((r) => r.id).filter((id) => !old.includes(id))]));
       setHasMore(rows.length === PAGE);

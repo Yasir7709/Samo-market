@@ -8,8 +8,8 @@
  * a button is hidden while OFF. Demo mode shows all of them.
  * After Apple, Google or Facebook: a short page (first name, phone, area, the 18+/Terms box, email if missing).
  */
-import React, { useState } from 'react';
-import { Image, Pressable, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Image, Platform, Pressable, View } from 'react-native';
 import { SIGN_IN_WITH } from '../config/server';
 import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
@@ -17,9 +17,10 @@ import { isServer } from '../data/mode';
 import { repo } from '../data/repo';
 import { completeProfile, myProfileMissing } from '../data/server/actions';
 import { sb } from '../data/server/client';
-import { signInWithProvider, signOut } from '../data/server/auth';
+import { pendingSignup, signInWithProvider, signOut } from '../data/server/auth';
 import { DEFAULT_COUNTRY, normalizePhone } from '../data/phone';
 import { hasContactInfo } from '../data/contact';
+import { phoneRequired } from '../data/appSettings';
 import type { AreaId } from '../data/types';
 import { AREAS } from '../i18n';
 import { TERMS_VERSION } from '../terms';
@@ -30,8 +31,29 @@ import { PhoneField, phoneMessage } from '../ui/PhoneField';
 import { AgreeBox, LangRow } from './auth';
 import type { ScreenProps } from './registry';
 
-const ICON = require('../../assets/brand/app-icon.png');
+const ICON = require('../../assets/brand/logo-256.png');
 type Provider = 'apple' | 'google' | 'facebook';
+
+/** Apple's own "Continue with Apple" button on iPhone (Apple's rules), the same size as the others; a drawn one elsewhere. */
+function AppleBtn({ title, onPress, busy, h, onH }: { title: string; onPress: () => void; busy?: boolean; h: number; onH: (n: number) => void }) {
+  if (Platform.OS === 'ios') {
+    try {
+      const Apple = require('expo-apple-authentication');
+      return (
+        <Apple.AppleAuthenticationButton
+          buttonType={Apple.AppleAuthenticationButtonType.CONTINUE}
+          buttonStyle={Apple.AppleAuthenticationButtonStyle.BLACK}
+          cornerRadius={27}
+          style={{ height: Math.max(54, h), width: '100%', opacity: busy ? 0.6 : 1 }}
+          onPress={busy ? () => {} : onPress}
+        />
+      );
+    } catch {
+      // fall back to the drawn button
+    }
+  }
+  return <PillBtn title={title} bg="#000000" fg="#FFFFFF" mark={<AppleLogo size={20} />} busy={busy} onPress={onPress} h={h} onH={onH} />;
+}
 
 /** All buttons share the tallest height (a label that needs two lines on a small phone or with larger text makes them all taller). */
 function PillBtn({ title, bg, fg, border, mark, onPress, busy, h, onH }: { title: string; bg: string; fg: string; border?: string; mark: React.ReactNode; onPress: () => void; busy?: boolean; h: number; onH: (n: number) => void }) {
@@ -50,7 +72,10 @@ export function SignInHome(_: ScreenProps) {
   const L = useL();
   const demo = !isServer();
   const [busy, setBusy] = useState<Provider | null>(null);
-  const on = (p: Provider) => demo || SIGN_IN_WITH[p];
+  // Apple: shown on iPhone (the iPhone's own window). Demo mode shows every button.
+  const on = (p: Provider) => demo || (p === 'apple' ? SIGN_IN_WITH.apple && Platform.OS === 'ios' : SIGN_IN_WITH[p]);
+  const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => { if (!demo) pendingSignup().then(setPending); }, []);
   const [h, setH] = useState(54);
   const eq = { h, onH: (n: number) => setH((old) => Math.max(old, Math.ceil(n))) };
   const go = async (p: Provider) => {
@@ -59,19 +84,25 @@ export function SignInHome(_: ScreenProps) {
     setBusy(p);
     const r = await signInWithProvider(p);
     setBusy(null);
-    if (!r.ok) app.toast(L.t(r.kind === 'offline' ? 'sOffline' : 'sError'));
+    if (!r.ok && (r.kind as string) !== 'cancelled') app.toast(L.t(r.kind === 'offline' ? 'eOffline' : 'eOther'));
   };
   return (
-    <Screen pad={false} footer={<View><LangRow /></View>}>
+    <Screen pad={false} header={app.stack.length > 1 ? <Header title="" /> : undefined} footer={<View><LangRow /></View>}>
       <View style={{ paddingHorizontal: PAD, paddingTop: 36, alignItems: 'center' }}>
         <Image source={ICON} style={{ width: 88, height: 88, borderRadius: 20 }} accessibilityIgnoresInvertColors />
         <T size={24} w="b" center style={{ marginTop: 16 }}>{L.t('appName')}</T>
         <T size={18} color={C.sub} center style={{ marginTop: 4 }}>{L.t('siWelcome')}</T>
         <View style={{ alignSelf: 'stretch', gap: 12, marginTop: 30 }}>
-          {on('apple') ? <PillBtn title={L.t('siApple')} bg="#000000" fg="#FFFFFF" mark={<AppleLogo size={20} />} busy={busy === 'apple'} onPress={() => go('apple')} {...eq} /> : null}
+          {pending ? (
+            <Pressable onPress={() => app.push('verifyCode', { email: pending, type: 'signup' })} style={{ backgroundColor: C.selBg, borderRadius: 12, padding: 12 }}>
+              <T size={15} w="b" color={C.primary}>{L.t('suContinue')}</T>
+              <T size={13} color={C.sub}>{L.t('suContinueSub', { e: pending })}</T>
+            </Pressable>
+          ) : null}
+          {on('apple') ? <AppleBtn title={L.t('siApple')} busy={busy === 'apple'} onPress={() => go('apple')} {...eq} /> : null}
           {on('google') ? <PillBtn title={L.t('siGoogle')} bg="#FFFFFF" fg="#1F1F1F" border="#747775" mark={<GoogleLogo size={20} />} busy={busy === 'google'} onPress={() => go('google')} {...eq} /> : null}
           {on('facebook') ? <PillBtn title={L.t('siFacebook')} bg="#1877F2" fg="#FFFFFF" mark={<FacebookLogo size={22} />} busy={busy === 'facebook'} onPress={() => go('facebook')} {...eq} /> : null}
-          <PillBtn title={L.t('siEmail')} bg={C.primary} fg={C.white} mark={<MailMark size={22} />} onPress={() => app.push('emailAuth')} {...eq} />
+          <PillBtn title={L.t('siEmail')} bg={C.btn} fg={C.white} mark={<MailMark size={22} />} onPress={() => app.push('emailAuth')} {...eq} />
         </View>
         <View style={{ marginTop: 22, alignItems: 'center' }}>
           <T size={13} color={C.sub} center lh={20}>{L.t('siAgree')}</T>
@@ -99,6 +130,7 @@ export function CompleteProfile({ params }: ScreenProps) {
   const demo = params.demo === '1' || !isServer();
   const me = app.session.userId ? repo.user(app.session.userId) : undefined;
   const [name, setName] = useState(me?.name ?? '');
+  const hadName = !demo && !!me?.name?.trim();
   const [area, setArea] = useState<AreaId>(me?.area ?? app.session.area);
   const [phone, setPhone] = useState('');
   const [cc, setCc] = useState(DEFAULT_COUNTRY);
@@ -116,16 +148,16 @@ export function CompleteProfile({ params }: ScreenProps) {
     if (!name.trim()) return setErr(L.t('cpNameMissing'));
     if (nameContact) return setErr(L.t('pNoContact'));
     const p = normalizePhone(phone, cc);
-    if (!p.e164) return setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid');
+    if (!p.e164 && (phone.trim() || phoneRequired())) return setPhoneErr(p.error === 'empty' ? 'missing' : 'invalid');
     setErr('');
     if (demo) {
-      if (repo.findUserByPhone(p.e164)) return setPhoneErr('used');
-      const id = repo.createUser(email.trim() || `${params.provider ?? 'apple'}-user@example.com`, area, name.trim(), TERMS_VERSION, p.e164);
+      if (p.e164 && repo.findUserByPhone(p.e164)) return setPhoneErr('used');
+      const id = repo.createUser(email.trim() || `${params.provider ?? 'apple'}-user@example.com`, area, name.trim(), TERMS_VERSION, p.e164 ?? '');
       app.setSession({ userId: id, role: 'user', area, seen: repo.get().notices.map((n) => n.id) });
       return app.resetTo(firstTab('user'));
     }
     setBusy(true);
-    const r = await completeProfile({ firstName: name, area, phone: p.e164, terms: TERMS_VERSION, email: needEmail ? email : undefined });
+    const r = await completeProfile({ firstName: name, area, phone: p.e164 ?? '', terms: TERMS_VERSION, email: needEmail ? email : undefined });
     setBusy(false);
     if (r === 'phone_used' || r === 'phone_invalid') return setPhoneErr(r === 'phone_used' ? 'used' : 'invalid');
     if (r === 'name_contact') return setErr(L.t('pNoContact'));
@@ -145,11 +177,15 @@ export function CompleteProfile({ params }: ScreenProps) {
     else app.toast(L.t('cpEmailSent', { e: sentTo }));
   };
   return (
-    <Screen header={<Header title={L.t('cpTitle')} onBack={demo ? undefined : () => signOut()} />} footer={sentTo ? <Btn title={L.t('continue')} busy={busy} onPress={checkAgain} /> : <Btn title={L.t('cpSave')} busy={busy} disabled={!agree || !name.trim() || !phone.trim() || !emailOk} onPress={save} />}>
+    <Screen header={<Header title={L.t('cpTitle')} onBack={demo ? undefined : () => signOut()} />} footer={sentTo ? <Btn title={L.t('continue')} busy={busy} onPress={checkAgain} /> : <Btn title={L.t('cpSave')} busy={busy} disabled={!agree || !name.trim() || (phoneRequired() && !phone.trim()) || !emailOk} onPress={save} />}>
       <T size={15} color={C.sub} lh={22}>{L.t('cpSub')}</T>
       {demo ? <T size={13} color={C.brown} style={{ marginTop: 6 }}>{L.t('siDemoNote')}</T> : null}
-      <Field style={{ marginTop: 16 }} label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} autoComplete="given-name" textContentType="givenName" />
-      <T size={13} w={nameContact ? 's' : 'r'} color={nameContact ? C.brown : C.sub} style={{ marginTop: 6 }}>{nameContact ? L.t('pNoContact') : L.t('sFirstNameHint')}</T>
+      {!hadName ? (
+        <>
+          <Field style={{ marginTop: 16 }} label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} autoComplete="given-name" textContentType="givenName" />
+          <T size={13} w={nameContact ? 's' : 'r'} color={nameContact ? C.brown : C.sub} style={{ marginTop: 6 }}>{nameContact ? L.t('pNoContact') : L.t('sFirstNameHint')}</T>
+        </>
+      ) : null}
       <View style={{ marginTop: 16 }}><PhoneField value={phone} country={cc} onChange={(t, c) => { setPhone(t); setCc(c); setPhoneErr(null); }} error={phoneMessage(L, phoneErr)} /></View>
       {needEmail ? (
         <>
@@ -162,7 +198,7 @@ export function CompleteProfile({ params }: ScreenProps) {
         {AREAS.map((a) => <Choice key={a.id} title={L.tr(a.name)} selected={a.id === area} onPress={() => setArea(a.id)} />)}
       </View>
       <View style={{ marginTop: 18 }}><AgreeBox on={agree} onChange={setAgree} /></View>
-      {err ? <View style={{ backgroundColor: '#F3E3DA', borderRadius: 10, padding: 12, marginTop: 14 }}><T size={14} w="s" color={C.brown}>{err}</T></View> : null}
+      {err ? <View style={{ backgroundColor: C.errBg, borderRadius: 10, padding: 12, marginTop: 14 }}><T size={14} w="s" color={C.brown}>{err}</T></View> : null}
       {sentTo ? <View style={{ backgroundColor: C.selBg, borderRadius: 10, padding: 12, marginTop: 14 }}><T size={14} w="s">{L.t('cpEmailSent', { e: sentTo })}</T></View> : null}
     </Screen>
   );

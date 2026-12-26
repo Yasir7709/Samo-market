@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { useL } from '../core/ctx';
-import { isAndroid, useStoreText, useTranslated } from '../core/translate';
+import { useApp, useL } from '../core/ctx';
+import { trActions, useStoreText, useTranslated } from '../core/translate';
 import type { L10n, Text } from '../data/types';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -18,18 +18,21 @@ export function TText({ t, l, size = 16, w = 'r', color, lh, store }: { t?: Text
       <T size={size} w={w} color={color} lh={lh} auto>
         {r.text}
       </T>
-      <TrLink link={r.link} onPress={r.toggle} />
+      <TrLink link={r.link} onPress={r.toggle} needsConsent={(r as any).needsConsent} />
     </View>
   );
 }
 
 /** "Translated · See original", "Show translation", "Translate" or "Translating…" under a text. */
-export function TrLink({ link, onPress, color = C.sub, align }: { link: null | 'seeOriginal' | 'showTranslation' | 'translate' | 'translating'; onPress: () => void; color?: string; align?: 'left' | 'right' }) {
+/** "Translate" / "Translated · See original". The first translation asks once: "To translate, the text of posts and chats is sent to Microsoft." */
+export function TrLink({ link, onPress, color = C.sub, align, needsConsent }: { link: null | 'seeOriginal' | 'showTranslation' | 'translate' | 'translating'; onPress: () => void; color?: string; align?: 'left' | 'right'; needsConsent?: boolean }) {
   const L = useL();
+  const app = useApp();
   if (!link) return null;
-  const text = link === 'seeOriginal' ? `${L.t('translated')}${isAndroid ? ' · Google' : ''} · ${L.t('seeOriginal')}` : link === 'showTranslation' ? L.t('showTranslation') : link === 'translate' ? L.t('translate') : L.t('translating');
+  const press = needsConsent ? async () => { if (await trActions.ensureConsent(app.confirm, L)) onPress(); } : onPress;
+  const text = link === 'seeOriginal' ? `${L.t('translated')} · ${L.t('seeOriginal')}` : link === 'showTranslation' ? L.t('showTranslation') : link === 'translate' ? L.t('translate') : L.t('translating');
   return (
-    <Pressable onPress={link === 'translating' ? undefined : onPress} hitSlop={6}>
+    <Pressable onPress={link === 'translating' ? undefined : press} hitSlop={6}>
       <T size={12} color={color} w="s" align={align}>
         {text}
       </T>
@@ -95,7 +98,7 @@ export function Stars({ value, size = 22, onChange }: { value: number; size?: nu
     <View style={{ flexDirection: L.row, gap: 4 }}>
       {[1, 2, 3, 4, 5].map((n) => (
         <Pressable key={n} disabled={!onChange} onPress={() => onChange?.(n)} hitSlop={4}>
-          <T size={size} color={n <= value ? '#B08A2E' : C.dim} lh={size + 6}>
+          <T size={size} color={n <= value ? C.star : C.dim} lh={size + 6}>
             {n <= value ? '★' : '☆'}
           </T>
         </Pressable>
@@ -106,7 +109,7 @@ export function Stars({ value, size = 22, onChange }: { value: number; size?: nu
 
 export function Pill({ text, tone = 'olive' }: { text: string; tone?: 'olive' | 'brown' | 'gray' | 'notice' }) {
   const L = useL();
-  const bg = tone === 'olive' ? C.selBg : tone === 'brown' ? '#F3E3DA' : tone === 'notice' ? C.notice : C.tab;
+  const bg = tone === 'olive' ? C.selBg : tone === 'brown' ? C.errBg : tone === 'notice' ? C.notice : C.tab;
   const fg = tone === 'olive' ? C.primary : tone === 'brown' ? C.brown : C.ink;
   return (
     <View style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: bg, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 1, marginTop: 4 }}>

@@ -23,7 +23,8 @@ import { REFUND_RULES } from '../strings';
 import { MARKET_TERMS } from '../strings7';
 import { C } from '../theme';
 import { Icon, IconName } from '../ui/Icon';
-import { Avatar, Btn, Card, Choice, Empty, Gap, Header, IconBtn, Screen, SelectField, Sheet, SwitchRow, T } from '../ui/kit';
+import { Avatar, Btn, Card, Choice, Empty, Gap, Header, IconBtn, Screen, Segments, SelectField, Sheet, SwitchRow, T } from '../ui/kit';
+import { setThemeMode, themeMode, ThemeMode } from '../theme';
 import { Stars } from './bits';
 import { DemoAccounts } from './auth';
 import { Grid } from './mhome';
@@ -53,10 +54,10 @@ export function TotalSoldCard({ userId }: { userId: string }) {
   const t = totalSold(db, userId);
   return (
     <View style={{ backgroundColor: C.money, borderRadius: 16, padding: 18, marginTop: 12 }}>
-      <T size={14} color="#D8D2C8">{L.t('mTotalSold')}</T>
+      <T size={14} color={C.onDarkSub}>{L.t('mTotalSold')}</T>
       <T size={32} w="b" color={C.white} lh={42}>{L.m(t.total)}</T>
       <T size={15} w="s" color={C.white}>{`${L.t('mItemsN', { n: t.count })} · ${L.t('mThisMonth', { p: L.m(t.month) })}`}</T>
-      <T size={12} color="#D8D2C8" style={{ marginTop: 6 }}>{L.t('mPrivateNote')}</T>
+      <T size={12} color={C.onDarkSub} style={{ marginTop: 6 }}>{L.t('mPrivateNote')}</T>
     </View>
   );
 }
@@ -102,7 +103,7 @@ export function Me2(_: ScreenProps) {
     app.replace('welcome');
   };
   const del = async () => {
-    if (!(await app.confirm({ title: L.t('mDeleteAccountQ'), text: L.t('mDeleteAccountText'), yes: L.t('mYesDelete'), danger: true }))) return;
+    if (!(await app.confirm({ title: L.t('mDeleteAccountQ'), text: L.t('delExplain'), yes: L.t('mYesDelete'), danger: true }))) return;
     if (server) {
       // Really deletes: photos, posts, saved data and private data. Old chats show "Deleted user".
       setDeleting(true);
@@ -154,9 +155,13 @@ export function Me2(_: ScreenProps) {
       ) : null}
       <T size={17} w="b" style={{ marginTop: 18, marginBottom: 2 }}>{L.t('bSettings')}</T>
       <Row icon="bell" title={L.t('nTitle')} onPress={() => app.push('notifSettings')} />
+      <Row icon="shield" title={L.t('pwChange')} onPress={() => app.push('changePassword')} />
       <Row icon="shield" title={L.t('bBlockedUsers')} sub={u.blocked.length ? String(u.blocked.length) : undefined} onPress={() => app.push('blockedUsers')} />
+      <Row icon="trash" title={L.t('deleteAccount')} sub={L.t('delExplain')} onPress={del} />
       <Gap h={16} />
       <LangChips />
+      <T size={15} w="s" style={{ marginTop: 16, marginBottom: 8 }}>{L.t('apTitle')}</T>
+      <Segments items={[{ id: 'light', title: L.t('apLight') }, { id: 'dark', title: L.t('apDark') }, { id: 'system', title: L.t('apSystem') }]} value={themeMode()} onChange={(v) => setThemeMode(v as ThemeMode)} />
       <View style={{ marginTop: 16 }}><SelectField label={L.t('myArea')} value={areaName(s.area, L.lang)} onPress={() => setAreaOpen(true)} /></View>
       <Card style={{ marginTop: 16 }}>
         <SwitchRow title={L.t('sound')} on={s.sound} onChange={(v) => app.setSession({ sound: v })} />

@@ -69,7 +69,7 @@ export function Wizard({ params }: ScreenProps) {
       </View>
     }>
       <View style={{ height: 8, backgroundColor: C.tab, borderRadius: 4, overflow: 'hidden', marginBottom: 14 }}>
-        <View style={{ width: `${(step / STEPS) * 100}%`, height: 8, backgroundColor: C.primary }} />
+        <View style={{ width: `${(step / STEPS) * 100}%`, height: 8, backgroundColor: C.btn }} />
       </View>
       {(s.status === 'changes' || s.status === 'rejected') && s.statusReason ? <Notice style={{ marginBottom: 12 }} title={s.status === 'rejected' ? L.t('stRejected') : L.t('stChanges')} text={s.statusReason} /> : null}
       <T size={22} w="b" style={{ marginBottom: 12 }}>{titles[step - 1]}</T>

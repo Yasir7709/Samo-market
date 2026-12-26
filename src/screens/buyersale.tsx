@@ -6,10 +6,14 @@
  * or the next time the app opens; once per sale; one at a time. Also: the seller's answer page for the buyer's price.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Keyboard, Platform, Pressable, TextInput, View } from 'react-native';
+import { Animated, Keyboard, Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
+import { useKbInset } from '../ui/keyboard';
+import { motionReduced } from '../core/stack';
+import { Icon } from '../ui/Icon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
 import { hasContactInfo } from '../data/contact';
+import { hasOffensive } from '../data/offensive';
 import { blockedWith } from '../data/privacy';
 import { purchaseApi, purchasesOf, saleWindow, useSaleWindow } from '../data/purchases';
 import { repo, useDB } from '../data/repo';
@@ -64,7 +68,12 @@ function BuyerSaleSheet({ saleId }: { saleId: string }) {
   const [asking, setAsking] = useState(false);
   const [price, setPrice] = useState('');
   const once = useRef(false);
-  const slide = useRef(new Animated.Value(40)).current;
+  const kb = useKbInset();
+  const scroll = useRef<ScrollView>(null);
+  const winH = useWindowDimensions().height;
+  // While typing: a compact window (no photo, no second buttons) so the field and Send always fit above the keyboard.
+  const compact = kb.shown;
+  const slide = useRef(new Animated.Value(motionReduced() ? 0 : 40)).current;
   const pop = useRef(new Animated.Value(0.6)).current;
   useEffect(() => {
     // Shown: it will not open by itself again.
@@ -78,7 +87,7 @@ function BuyerSaleSheet({ saleId }: { saleId: string }) {
   const item = db.items.find((x) => x.id === p.itemId);
   const title = item ? (item.title[L.lang] ?? item.title.en ?? item.title.ar ?? p.title) : p.title;
   const photo = item?.thumbs?.[0] ?? item?.photos[0] ?? p.photo;
-  const contact = hasContactInfo(text);
+  const contact = hasContactInfo(text) || hasOffensive(text);
   const blocked = blockedWith(db, me, p.sellerId);
   const send = async () => {
     if (once.current || !stars || contact) return; // one rating per sale, one tap
@@ -106,32 +115,37 @@ function BuyerSaleSheet({ saleId }: { saleId: string }) {
     if (!(await app.confirm({ title: L.t('bNotBoughtQ'), text: L.t('bNotBoughtText'), yes: L.t('bYesNotBought'), danger: true }))) return;
     const r = await purchaseApi.deny(saleId, me);
     if (r === 'ok') { app.toast(L.t('bRemoved')); close(); }
+    else if (r === 'pending') { app.toast(L.t('bDenyPending')); close(); }
     else app.toast(L.t(r === 'offline' ? 'eOffline' : 'eOther'));
   };
+  // The window moves above the keyboard and scrolls on small phones: the comment, the price field and Send stay visible.
   return (
-    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 140 }}>
+    <View ref={kb.ref} onLayout={kb.onLayout} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 140, paddingBottom: kb.pad }}>
       <Pressable style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.overlay }} onPress={close} accessibilityLabel={L.t('bLater')} />
-      <Animated.View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, transform: [{ translateY: slide }], backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: PAD, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 10 }}>
+      <View style={{ flex: 1 }} pointerEvents="box-none" />
+      <Animated.View style={{ transform: [{ translateY: slide }], backgroundColor: C.sheet, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: Math.max(240, winH - kb.pad - insets.top - 12) }}>
+        <ScrollView ref={scroll} bounces={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ padding: PAD, paddingBottom: kb.shown ? 14 : Math.max(insets.bottom, 16) + 8, gap: 10 }}
+          onContentSizeChange={() => { if (kb.shown) scroll.current?.scrollToEnd({ animated: true }); }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: C.border, marginBottom: 4 }} />
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>
-          <Animated.View style={{ transform: [{ scale: pop }] }}><Pic pic={photo} w={76} h={76} radius={14} /></Animated.View>
+          {!compact ? <Animated.View style={{ transform: [{ scale: pop }] }}><Pic pic={photo} w={76} h={76} radius={14} /></Animated.View> : null}
           <View style={{ flex: 1 }}>
-            <T size={19} w="b" lh={27}>{L.t('bCongrats', { i: title, p: L.m(p.price) })}</T>
+            <T size={compact ? 15 : 19} w="b" lh={compact ? 21 : 27}>{L.t('bCongrats', { i: title, p: L.m(p.price) })}</T>
           </View>
         </View>
-        {p.iRated ? <T size={15} w="s" color={C.sub}>{L.t('rYouRated')}</T> : !blocked ? (
+        {asking && compact ? null : p.iRated ? <T size={15} w="s" color={C.sub}>{L.t('rYouRated')}</T> : !blocked ? (
           <>
             <T size={16} w="s" style={{ marginTop: 4 }}>{L.t('bHowWas', { s: sellerName })}</T>
             <View style={{ alignItems: 'center' }}><Stars value={stars} onChange={busy ? undefined : setStars} size={40} /></View>
             <Field value={text} onChangeText={setText} placeholder={L.t('bComment')} maxLength={300} />
-            {contact ? <T size={13} w="s" color={C.brown}>{L.t('pNoContact')}</T> : null}
+            {contact ? <T size={13} w="s" color={C.brown}>{L.t(hasOffensive(text) ? 'wOffensive' : 'pNoContact')}</T> : null}
           </>
         ) : null}
         {asking ? (
           <View style={{ gap: 8 }}>
             <T size={14} w="s">{L.t('bWhatPrice')}</T>
             <View style={{ flexDirection: L.row, gap: 8, alignItems: 'center' }}>
-              <TextInput value={price} onChangeText={(t) => setPrice(cleanPriceInput(t))} keyboardType="decimal-pad" placeholder="0" placeholderTextColor="#8C8C7A" style={{ flex: 1, height: 48, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, paddingHorizontal: 12, fontFamily: F.bold, fontSize: 18, color: C.ink, textAlign: 'left' }} />
+              <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'} value={price} onChangeText={(t) => setPrice(cleanPriceInput(t))} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={C.placeholder} style={{ flex: 1, height: 48, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, paddingHorizontal: 12, fontFamily: F.bold, fontSize: 18, color: C.ink, textAlign: 'left' }} />
               <Btn small title={L.t('bSendPrice')} busy={busy} onPress={sendPrice} />
             </View>
             <T size={12} color={C.sub}>{L.t('bPriceOnce')}</T>
@@ -141,13 +155,26 @@ function BuyerSaleSheet({ saleId }: { saleId: string }) {
           <Btn flex v="outline" title={L.t('bLater')} onPress={close} />
           {!p.iRated && !blocked ? <Btn flex title={L.t('bSend')} busy={busy} disabled={!stars || contact} onPress={send} /> : null}
         </View>
-        <View style={{ flexDirection: L.row, justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          {p.claimedPrice != null ? <T size={13} color={C.sub}>{L.t('bPriceSent', { p: L.m(p.claimedPrice) })}</T>
-            : !asking ? <LinkBtn title={L.t('bWrongPrice')} color={C.primary} onPress={() => setAsking(true)} /> : <View />}
-          <Pressable onPress={notBought} hitSlop={8} style={{ paddingVertical: 6 }}><T size={12} color={C.sub} style={{ textDecorationLine: 'underline' }}>{L.t('bNotBought')}</T></Pressable>
-        </View>
+        {p.claimedPrice != null ? <T size={13} color={C.sub}>{L.t('bPriceSent', { p: L.m(p.claimedPrice) })}</T> : null}
+        {/* Two equal buttons side by side ("Send" stays the strongest button). */}
+        {!compact ? <View style={{ flexDirection: L.row, gap: 10 }}>
+          {p.claimedPrice == null && !asking ? <SoftBtn icon="tag" title={L.t('bWrongPrice')} onPress={() => setAsking(true)} /> : null}
+          <SoftBtn icon="flag" title={L.t('bNotBought')} onPress={notBought} />
+        </View> : null}
+        </ScrollView>
       </Animated.View>
     </View>
+  );
+}
+
+/** A clear second-level button: border, soft background, small icon, at least 44 high. */
+function SoftBtn({ icon, title, onPress }: { icon: 'tag' | 'flag'; title: string; onPress: () => void }) {
+  const L = useL();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: pressed ? C.selBg : C.card, flexDirection: L.row, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 8 })}>
+      <Icon name={icon} size={16} color={C.sub} />
+      <T size={14} w="s" color={C.ink} center style={{ flexShrink: 1 }}>{title}</T>
+    </Pressable>
   );
 }
 

@@ -1,9 +1,11 @@
+import { tapFeel } from '../core/haptics';
 /**
  * My posts (Active, On hold, Sold) and removing a post: "Who bought it?" (people who messaged + "Someone else",
  * small "I didn't sell it, remove it") → "How much did you sell it for?" (filled in) → "Nice sale!" with a small animation.
  * No fees and no buyer approval. The seller can correct their own sold price later; both can rate each other.
  */
 import { hasContactInfo } from '../data/contact';
+import { hasOffensive } from '../data/offensive';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, Text, View } from 'react-native';
 import { clockNow } from '../core/clock';
@@ -99,7 +101,7 @@ export function MyPost2({ params }: ScreenProps) {
       ) : null}
       <PostBody it={it} price={sale ? sale.price : undefined} />
       {adminHidden ? (
-        <View style={{ marginTop: 12, backgroundColor: '#F3E3DA', borderRadius: 12, padding: 14, gap: 6 }}>
+        <View style={{ marginTop: 12, backgroundColor: C.errBg, borderRadius: 12, padding: 14, gap: 6 }}>
           <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8 }}><Icon name="info" color={C.brown} /><T size={18} w="b" color={C.brown}>{L.t('hHiddenTitle')}</T></View>
           {it.moderation ? (
             <>
@@ -182,7 +184,7 @@ export function RateBox({ targetId, name, refId, after }: { targetId: string; na
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const me = app.session.userId!;
-  const contact = hasContactInfo(text);
+  const contact = hasContactInfo(text) || hasOffensive(text);
   const mine = db.reviews.find((r) => r.ref === refId && r.byUserId === me);
   // Already rated: "You rated this" with the stars, and no form.
   if (mine || !repo.canReview(me, refId)) {
@@ -213,7 +215,7 @@ export function RateBox({ targetId, name, refId, after }: { targetId: string; na
       <T size={15} w="s">{L.t('mRateX', { n: name })}</T>
       <Stars value={stars} onChange={busy ? undefined : setStars} size={30} />
       {stars ? <Field value={text} onChangeText={setText} placeholder={L.t('yourReview')} /> : null}
-      {stars && contact ? <T size={13} w="s" color={C.brown}>{L.t('pNoContact')}</T> : null}
+      {stars && contact ? <T size={13} w="s" color={C.brown}>{L.t(hasOffensive(text) ? 'wOffensive' : 'pNoContact')}</T> : null}
       {stars ? <Btn small title={L.t('send')} busy={busy} disabled={contact || busy} onPress={submit} /> : null}
     </View>
   );
@@ -272,6 +274,7 @@ export function SoldPrice2({ params }: ScreenProps) {
     if (saved.current) return; // one tap records one sale
     saved.current = true;
     const saleId = repo.recordSale(it.id, buyerId, p);
+    tapFeel('success');
     app.resetTo('myPosts', { name: 'niceSale', params: { saleId } });
   };
   return (

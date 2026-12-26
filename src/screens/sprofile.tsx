@@ -10,6 +10,7 @@ import { isServer } from '../data/mode';
 import { DEFAULT_COUNTRY, displayPhone, normalizePhone } from '../data/phone';
 import { phoneApi, PhoneSet } from '../data/phoneActions';
 import { hasContactInfo } from '../data/contact';
+import { usePhoneRequired } from '../data/appSettings';
 import { repo, useDB } from '../data/repo';
 import { signOut } from '../data/server/auth';
 import { C } from '../theme';
@@ -32,6 +33,7 @@ export function ServerEditProfile(_: ScreenProps) {
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const required = usePhoneRequired();
   if (!u) return null;
   const save = () => {
     repo.updateProfile(u.id, { name: name.trim() || u.name });
@@ -59,18 +61,26 @@ export function ServerEditProfile(_: ScreenProps) {
       <Card style={{ marginTop: 18 }}>
         <T size={14} w="s" color={C.sub}>{L.t('sEmail')}</T>
         <T ltr size={16} align={L.rtl ? 'right' : 'left'} style={{ marginTop: 2 }}>{u.email ?? ''}</T>
-        <T size={14} w="s" color={C.sub} style={{ marginTop: 12 }}>{L.t('phPhone')}</T>
+        <T size={14} w="s" color={C.sub} style={{ marginTop: 12 }}>{required ? L.t('phPhone') : L.t('phOptLabel')}</T>
         <T ltr size={16} align={L.rtl ? 'right' : 'left'} style={{ marginTop: 2 }}>{displayPhone(u.phone) || '—'}</T>
         {u.phone && !u.phoneVerified ? <T size={12} color={C.sub}>{L.t('phNotVerified')}</T> : null}
-        <Btn small v="outline" style={{ marginTop: 10, alignSelf: L.rtl ? 'flex-end' : 'flex-start' }} title={L.t('phChange')} onPress={() => { setErr(''); setOpen(true); }} />
+        <View style={{ flexDirection: L.row, gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+          <Btn small v="outline" title={u.phone ? L.t('phChange') : L.t('phAdd')} onPress={() => { setErr(''); setOpen(true); }} />
+          {u.phone && !required ? <Btn small v="ghost" title={L.t('phRemove')} onPress={async () => {
+            if (!(await app.confirm({ title: L.t('phRemove'), yes: L.t('phRemove'), danger: true }))) return;
+            const r = await phoneApi.remove(u.id);
+            app.toast(L.t(r === 'ok' ? 'phRemoved' : r === 'offline' ? 'eOffline' : 'eOther'));
+          }} /> : null}
+        </View>
+        <T size={12} color={C.sub} style={{ marginTop: 8 }}>{L.t('phOptHint')}</T>
         <T size={12} color={C.sub} style={{ marginTop: 10 }}>{L.t('phOnlyYou')}</T>
       </Card>
       <Sheet visible={open} onClose={() => setOpen(false)}>
         <T size={20} w="b">{L.t('phChange')}</T>
         <View style={{ marginTop: 12 }}><PhoneField value={phone} country={cc} onChange={(t, c) => { setPhone(t); setCc(c); setErr(''); }} /></View>
-        {isServer() ? <Field style={{ marginTop: 14 }} label={L.t('phPassword')} value={pw} onChangeText={setPw} secure autoComplete="password" textContentType="password" dir="ltr" maxLength={72} /> : null}
+        {isServer() && u.phone ? <Field style={{ marginTop: 14 }} label={L.t('phPassword')} value={pw} onChangeText={setPw} secure autoComplete="password" textContentType="password" dir="ltr" maxLength={72} /> : null}
         {err ? <T size={13} w="s" color={C.brown} style={{ marginTop: 8 }}>{err}</T> : null}
-        <Btn style={{ marginTop: 14 }} title={L.t('save')} busy={busy} disabled={!phone.trim() || (isServer() && !pw)} onPress={changePhone} />
+        <Btn style={{ marginTop: 14 }} title={L.t('save')} busy={busy} disabled={!phone.trim() || (isServer() && !!u.phone && !pw)} onPress={changePhone} />
       </Sheet>
     </Screen>
   );
