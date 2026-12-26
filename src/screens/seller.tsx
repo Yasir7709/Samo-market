@@ -14,6 +14,8 @@ import type { ScreenProps } from './registry';
 import { PhotoGrid } from '../ui/photos';
 import { AreaSheet, BALANCE_METHODS, ItemRow, PayMethods, PhotoSheet, statusLabel } from './shared';
 import { openSell } from '../core/loginGate';
+import { UserAvatar } from '../ui/UserAvatar';
+import { joinIso } from '../data/alerts';
 
 const feeOf = (price: number, rate: number) => (isNaN(price) || price <= 0 ? 0 : round2((price * rate) / 100));
 export const titleOf = (t: any, lang: 'en' | 'ar') => t?.[lang] ?? t?.en ?? t?.ar ?? '';
@@ -146,7 +148,7 @@ export function MyPosts(_: ScreenProps) {
       {shown.length ? shown.map((it) => (
         <ItemRow key={it.id} pic={it.photos[0]} title={titleOf(it.title, L.lang)} onPress={() => app.push('myPost', { itemId: it.id })}
           line={<T size={15} w="b" color={C.primary}>{L.m(it.price)}</T>}
-          line2={it.status === 'hold' && it.hold ? `${L.t('heldBy', { b: repo.user(it.hold.buyerId)?.name ?? '' })} · ${countdown(it.hold.until - clockNow())}` : areaName(it.area, L.lang)}
+          line2={it.status === 'hold' && it.hold ? joinIso(L.t('heldBy', { b: repo.user(it.hold.buyerId)?.name ?? '' }), countdown(it.hold.until - clockNow())) : areaName(it.area, L.lang)}
           right={it.status === 'removed' || it.status === 'sold' ? <Btn small v="outline" title={L.t('repost')} onPress={() => { const id = repo.repost(it.id); if (id) app.toast(L.t('reposted')); else app.toast(L.t('blockedTitle')); }} /> : null} />
       )) : <Empty text={L.t('noPosts')} />}
     </Screen>
@@ -200,7 +202,7 @@ export function MyPost({ params }: ScreenProps) {
         const last = c.messages[c.messages.length - 1];
         return (
           <Pressable key={c.id} onPress={() => app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.border }}>
-            <Avatar name={b?.name ?? '?'} size={40} />
+            <UserAvatar userId={c.buyerId} name={b?.name ?? '?'} size={40} />
             <View style={{ flex: 1 }}>
               <T size={16} w="s">{b?.name}</T>
               <T size={13} color={C.sub}>{it.hold?.buyerId === c.buyerId ? L.t('hasHold') : last ? L.t('messagedAgo', { t: ago(last.at, L.lang) }) : ''}</T>
@@ -235,7 +237,7 @@ export function WhoBought({ params }: ScreenProps) {
   };
   const row = (id: string, n: string, name: string, sub: string, bg: string) => (
     <Pressable key={id} onPress={() => app.push('soldPrice', { itemId: it.id, buyerId: id })} style={({ pressed }) => ({ flexDirection: L.row, alignItems: 'center', gap: 14, padding: 14, borderRadius: 12, backgroundColor: pressed ? C.selBg : C.card, borderWidth: 1, borderColor: pressed ? C.primary : C.border })}>
-      <Avatar name={n} size={44} bg={bg} color={C.ink} />
+      <UserAvatar userId={id} name={n} size={44} bg={bg} color={C.ink} />
       <View style={{ flex: 1 }}>
         <T size={16} w="s">{name}</T>
         <T size={13} color={C.sub}>{sub}</T>

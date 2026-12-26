@@ -34,6 +34,11 @@ import { BuyerSaleHost } from '../screens/buyersale';
 import { ActivityIndicator } from 'react-native';
 import { loginReturn, needLogin, openSell, takeLoginReturn } from './loginGate';
 import { forgetEndedLogin } from '../data/server/session';
+import { alertType, Banner, chatOf, nextBanner, startupBanner } from '../data/alerts';
+import { AlertBanner } from '../ui/AlertBanner';
+import { applyPreviewScene } from '../data/previewScenes';
+import { clockOf, timeLabel } from '../i18n';
+import type { Notice } from '../data/types';
 
 let keyN = 0;
 /** Where to go back after "Log in to continue" (kept in core/loginGate.ts, shared by every page). */
@@ -147,6 +152,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
         routes.push({ key: rk(), name: scr, params });
       }
       setStack(routes);
+      // Web preview only (demo): ?scene=moderation adds sample reports and alerts (for pictures and tests).
+      if (q && q.get('scene')) applyPreviewScene(q.get('scene'), s.userId);
       // Web preview only: ?openSale=<sale id> shows the buyer's window (for checking its look).
       if (q && q.get('openSale')) setTimeout(() => saleWindow.open(q.get('openSale')!), 800);
     })();
@@ -289,21 +296,122 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   // (tap it to open the right page). No banner for the chat that is already open (that alert is marked read).
   const topRoute = useRef<Route | undefined>(undefined);
   topRoute.current = stack[stack.length - 1];
+  // ---------- ONE banner for alerts (data/alerts.ts) ----------
+  // After logging in, opening the app or coming back: never old alerts one by one, only ONE banner ("You have 10 new
+  // notifications", or the one alert). While the app is open: messages of one chat update one banner ("Jon · 4 new
+  // messages"); another alert replaces it (never a queue); the sound plays at most once every 4 seconds. Alerts already
+  // shown or read never appear again, also after logging out and in (kept per person on the phone).
+  const [banner, setBanner] = useState<Banner | null>(null);
+  const [shownReady, setShownReady] = useState(false);
+  const shownAlerts = useRef<{ user: string | null; ids: Set<string> }>({ user: null, ids: new Set() });
+  const batch = useRef<{ start: number; last: number; pending: Notice[]; t: any } | null>(null);
+  const lastSound = useRef(0);
+  const sess = useRef(session);
+  sess.current = session;
+  const titlesOf = (lang: 'en' | 'ar') => {
+    const L = makeL(lang);
+    return { summary: L.t('atSummary'), hold: L.t('atHold'), sale: L.t('atSale'), offer: L.t('atOffer'), ticket: L.t('atTicket'), warning: L.t('ntWarnTitle'), photo_removed: L.t('ntPhotoTitle'), suspended: L.t('ntSuspTitle'), post_hidden: L.t('ntHiddenTitle'), saved_search: L.t('atSaved'), other: L.t('mAlerts'), message: L.t('atMessage') };
+  };
+  const chime = () => {
+    if (!sess.current?.sound) return;
+    const now = Date.now();
+    if (now - lastSound.current < 4000) return;
+    lastSound.current = now;
+    playChime();
+  };
+  const saveShown = () => {
+    const sh = shownAlerts.current;
+    if (sh.user) AsyncStorage.setItem(`village-alerts-shown-${sh.user}`, JSON.stringify([...sh.ids].slice(-800))).catch(() => {});
+  };
+  const endBatch = () => {
+    const b = batch.current;
+    batch.current = null;
+    if (!b || !b.pending.length || !sess.current) return;
+    setBanner(startupBanner(b.pending, sess.current.lang, titlesOf(sess.current.lang)));
+    chime();
+  };
+  const scheduleBatch = () => {
+    const b = batch.current;
+    if (!b) return;
+    clearTimeout(b.t);
+    const at = Math.min(Math.max(b.start + 4000, b.last + 2500), b.start + 15000);
+    b.t = setTimeout(endBatch, Math.max(0, at - Date.now()));
+  };
+  const startBatch = () => {
+    clearTimeout(batch.current?.t);
+    const now = Date.now();
+    batch.current = { start: now, last: now, pending: batch.current?.pending ?? [], t: null };
+    scheduleBatch();
+  };
+  // Logging in (or opening the app logged in): load what was already shown, then collect alerts for ONE banner.
   useEffect(() => {
-    if (!session?.userId) return;
-    const fresh = db.notices.filter((n) => n.userId === session.userId && !session.seen.includes(n.id) && !n.readAt && clockNow() - n.at < 15 * 60 * 1000);
+    setBanner(null);
+    setShownReady(false);
+    const uid = session?.userId ?? null;
+    shownAlerts.current = { user: uid, ids: new Set() };
+    if (!uid) { clearTimeout(batch.current?.t); batch.current = null; return; }
+    let live = true;
+    AsyncStorage.getItem(`village-alerts-shown-${uid}`).then((raw) => {
+      if (!live) return;
+      try { (JSON.parse(raw ?? '[]') as string[]).forEach((id) => shownAlerts.current.ids.add(id)); } catch { /* none yet */ }
+      batch.current = null;
+      startBatch();
+      setShownReady(true);
+    }, () => { if (live) { startBatch(); setShownReady(true); } });
+    return () => { live = false; };
+  }, [session?.userId]);
+  // Coming back to the app: the same ONE banner for what arrived meanwhile.
+  useEffect(() => {
+    let prev = AppState.currentState;
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active' && prev !== 'active' && sess.current?.userId) startBatch();
+      prev = st;
+    });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    const me = session?.userId;
+    if (!me || !shownReady || shownAlerts.current.user !== me) return;
+    const fresh = db.notices.filter((n) => n.userId === me && !n.readAt && !shownAlerts.current.ids.has(n.id));
     if (!fresh.length) return;
-    const L = makeL(session.lang);
-    const prefs = prefsOf(db, session.userId);
+    fresh.forEach((n) => shownAlerts.current.ids.add(n.id));
+    saveShown();
+    const prefs = prefsOf(db, me);
     const top = topRoute.current;
-    const inOpenChat = (n: (typeof fresh)[number]) => n.link?.screen === 'chat' && top?.name === 'chat' && !!n.link.params?.chatId && n.link.params.chatId === top.params?.chatId;
+    // No banner for the chat that is open now (those alerts are marked read).
+    const inOpenChat = (n: Notice) => !!chatOf(n) && top?.name === 'chat' && chatOf(n) === top.params?.chatId;
     const quiet = fresh.filter(inOpenChat);
     if (quiet.length) alertsApi.markRead(quiet.map((n) => n.id));
     const show = fresh.filter((n) => !inOpenChat(n) && (noticeKind(n) === 'other' || prefs[noticeKind(n) as keyof typeof prefs] !== false));
-    show.forEach((n) => toast(L.tr(n.text), { link: n.link }));
-    if (show.length && session.sound) playChime();
-    setSession({ seen: [...session.seen, ...fresh.map((n) => n.id)].slice(-400) });
-  }, [db.notices, session?.userId]);
+    if (!show.length) return;
+    if (batch.current) {
+      batch.current.pending.push(...show);
+      batch.current.last = Date.now();
+      scheduleBatch();
+      return;
+    }
+    const oneChat = show.every((n) => chatOf(n) && chatOf(n) === chatOf(show[0]));
+    if (show.length > 1 && !oneChat) setBanner(startupBanner(show, session!.lang, titlesOf(session!.lang)));
+    else setBanner((b) => nextBanner(b, show, session!.lang, titlesOf(session!.lang)));
+    chime();
+  }, [db.notices, session?.userId, shownReady]);
+  const acked = useRef<{ user: string | null; ids: Set<string> }>({ user: null, ids: new Set() });
+  useEffect(() => {
+    const me = session?.userId;
+    if (!me || !shownReady) return;
+    if (acked.current.user !== me) {
+      acked.current = { user: me, ids: new Set() };
+      AsyncStorage.getItem(`village-acked-${me}`).then((raw) => { try { (JSON.parse(raw ?? '[]') as string[]).forEach((id) => acked.current.ids.add(id)); } catch { /* none */ } }, () => {});
+      return;
+    }
+    if (stack[stack.length - 1]?.name !== 'main') return;
+    const w = db.notices.find((n) => n.userId === me && !n.readAt && alertType(n) === 'warning' && !acked.current.ids.has(n.id));
+    if (!w) return;
+    acked.current.ids.add(w.id);
+    AsyncStorage.setItem(`village-acked-${me}`, JSON.stringify([...acked.current.ids].slice(-200))).catch(() => {});
+    const p = w.link?.params ?? {};
+    push('adminNotice', { notice: 'warning', reason: p.reason ?? 'other', msg: p.msg ?? '', noticeId: w.id, ack: '1' });
+  }, [db.notices, session?.userId, shownReady, stack.length]);
   useEffect(() => {
     if (!session) return;
     const L = makeL(session.lang);
@@ -391,6 +499,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     const tabs = tabsFor(session.role, myStore, open).map((t) => t.id);
     if (tabs.includes(link.screen)) return resetTo(link.screen);
     if (link.screen === 'storeHome') return open ? resetTo(firstTab('store')) : push('comingSoon');
+    if (link.screen === 'notices' && link.params?.notice) return push('adminNotice', { notice: link.params.notice === 'photo' ? 'photo_removed' : link.params.notice, reason: link.params.reason ?? '', msg: link.params.msg ?? '' });
     if (SCREENS[link.screen]) push(link.screen, link.params);
   }, [session?.role, myStore?.id, push, resetTo, open]);
   // A tapped phone notification (only when push is ON) opens the right page.
@@ -471,6 +580,11 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
             ) : null}
           </Pressable>
         ) : null}
+        <AlertBanner banner={banner} top={insets.top + 6} rtl={L.rtl} timeText={banner ? timeLabel(clockOf(banner.at), L.lang) : ''} onClose={() => setBanner(null)} onOpen={(b) => {
+          setBanner(null);
+          if (b.type !== 'summary') alertsApi.markRead(b.ids);
+          if (b.route) openLink(b.route);
+        }} />
         <BuyerSaleHost />
         {confirmReq ? <ConfirmSheet req={confirmReq} onDone={(ok) => { confirmReq.resolve(ok); setConfirmReq(null); }} /> : null}
         {payReq ? <TestPaySheet req={payReq} onDone={(ok, card) => { payReq.resolve(ok ? card : false); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}

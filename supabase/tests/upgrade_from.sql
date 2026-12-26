@@ -1,4 +1,4 @@
--- The setup.sql you have now (before the "Fixes after checking" round), for the upgrade test only.
+-- The setup.sql you have now (before "Profile photos, Admin reports and better alerts"), for the upgrade test only.
 -- =====================================================================================
 -- Village Marketplace / سوق القرية: the whole database for the marketplace.
 -- Paste this into Supabase > SQL Editor > New query > Run.
@@ -550,12 +550,17 @@ end $$;
 -- Posts: search text, price drops, "leaving soon" date, and limits on very fast posting.
 create or replace function public.posts_before() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare c record;
+declare c record; t_new boolean; d_new boolean; i_new boolean;
 begin
-  if public.has_contact(new.title) or public.has_contact(new.description) or public.has_contact(new.issue) then
+  -- Contact details and offensive words are checked only for a new post, or for the text that really changed.
+  -- Changing the status, hold, price or hidden always works, even when Admin later adds a word an old post has.
+  t_new := tg_op = 'INSERT' or btrim(coalesce(new.title, '')) is distinct from btrim(coalesce(old.title, ''));
+  d_new := tg_op = 'INSERT' or btrim(coalesce(new.description, '')) is distinct from btrim(coalesce(old.description, ''));
+  i_new := tg_op = 'INSERT' or btrim(coalesce(new.issue, '')) is distinct from btrim(coalesce(old.issue, ''));
+  if (t_new and public.has_contact(new.title)) or (d_new and public.has_contact(new.description)) or (i_new and public.has_contact(new.issue)) then
     raise exception 'contact_info' using hint = 'For your privacy, contact is through the app chat only.';
   end if;
-  if public.has_offensive(new.title) or public.has_offensive(new.description) or public.has_offensive(new.issue) then
+  if (t_new and public.has_offensive(new.title)) or (d_new and public.has_offensive(new.description)) or (i_new and public.has_offensive(new.issue)) then
     raise exception 'offensive' using hint = 'Offensive words are not allowed.';
   end if;
   if tg_op = 'INSERT' then
@@ -578,6 +583,8 @@ end $$;
 create or replace function public.profiles_before() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  -- Only a name that really changes is checked (an unchanged older name never blocks other changes).
+  if btrim(coalesce(new.first_name, '')) is not distinct from btrim(coalesce(old.first_name, '')) then return new; end if;
   if public.has_contact(new.first_name) then raise exception 'contact_info' using hint = 'For your privacy, contact is through the app chat only.'; end if;
   if public.has_offensive(new.first_name) then raise exception 'offensive' using hint = 'Offensive words are not allowed.'; end if;
   return new;
@@ -1277,21 +1284,36 @@ begin
   select (value #>> '{}')::bigint into last from public.settings where key = 'last_checks' for update;
   if coalesce(last, 0) > extract(epoch from now())::bigint - 300 then return; end if;
   update public.settings set value = to_jsonb(extract(epoch from now())::bigint), updated_at = now() where key = 'last_checks';
+  -- Each post on its own: one post that fails is skipped (and logged) and never stops the others.
   for p in select * from public.posts where status = 'hold' and hold_until <= now() for update skip locked loop
-    hb := public.hold_buyer_of(p.id);
-    perform public.end_hold(p.id, 'expired');
-    update public.posts set status = 'active', hold_until = null, hold_started = null where id = p.id;
-    perform public.notify_user(hb, format('Your hold on %s ended.', p.title), format('انتهى حجزك على %s.', p.title), jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p.id)));
-    perform public.notify_user(p.seller_id, format('The hold on %s ended. It is back on sale.', p.title), format('انتهى الحجز على %s. عاد للبيع.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    begin
+      hb := public.hold_buyer_of(p.id);
+      perform public.end_hold(p.id, 'expired');
+      update public.posts set status = 'active', hold_until = null, hold_started = null where id = p.id;
+      perform public.notify_user(hb, format('Your hold on %s ended.', p.title), format('انتهى حجزك على %s.', p.title), jsonb_build_object('screen', 'item', 'params', jsonb_build_object('itemId', p.id)));
+      perform public.notify_user(p.seller_id, format('The hold on %s ended. It is back on sale.', p.title), format('انتهى الحجز على %s. عاد للبيع.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    exception when others then
+      raise warning 'run_post_checks: hold of post % skipped (%)', p.id, sqlerrm;
+    end;
   end loop;
   for p in select * from public.posts where status = 'active' and not hidden and asked_at is null
       and coalesce(confirmed_at, created_at) <= now() - make_interval(days => ask) for update skip locked loop
-    update public.posts set asked_at = now() where id = p.id;
-    perform public.notify_user(p.seller_id, format('Is %s still available? Tap to answer: Yes, Sold or Remove.', p.title),
-      format('هل %s ما زال متوفرًا؟ اضغط للرد: نعم أو بيع أو إزالة.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    begin
+      update public.posts set asked_at = now() where id = p.id;
+      perform public.notify_user(p.seller_id, format('Is %s still available? Tap to answer: Yes, Sold or Remove.', p.title),
+        format('هل %s ما زال متوفرًا؟ اضغط للرد: نعم أو بيع أو إزالة.', p.title), jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p.id)));
+    exception when others then
+      raise warning 'run_post_checks: question for post % skipped (%)', p.id, sqlerrm;
+    end;
   end loop;
-  update public.posts set hidden = true, hidden_by = 'stale'
-  where status = 'active' and not hidden and asked_at is not null and asked_at <= now() - make_interval(days => hide - ask);
+  for p in select id from public.posts where status = 'active' and not hidden and asked_at is not null
+      and asked_at <= now() - make_interval(days => hide - ask) for update skip locked loop
+    begin
+      update public.posts set hidden = true, hidden_by = 'stale' where id = p.id;
+    exception when others then
+      raise warning 'run_post_checks: hiding post % skipped (%)', p.id, sqlerrm;
+    end;
+  end loop;
 end $$;
 
 -- Delete my account: the account, posts, photo list, saved data, ratings given and private data.
@@ -2085,8 +2107,11 @@ declare me uuid := auth.uid(); nm text := left(btrim(coalesce(p_first_name, ''))
 begin
   if me is null then return 'not_allowed'; end if;
   if nm = '' then return 'name_missing'; end if;
-  if public.has_contact(nm) then return 'name_contact'; end if;
-  if public.has_offensive(nm) then return 'name_offensive'; end if;
+  -- The name is checked only when it really changes.
+  if nm is distinct from (select btrim(coalesce(first_name, '')) from public.profiles where id = me) then
+    if public.has_contact(nm) then return 'name_contact'; end if;
+    if public.has_offensive(nm) then return 'name_offensive'; end if;
+  end if;
   if coalesce(p_terms, '') = '' then return 'terms_missing'; end if;
   if coalesce(btrim(p_phone), '') <> '' then
     r := public.set_my_phone(p_phone);
@@ -2415,6 +2440,80 @@ do $$ begin
   end if;
 end $$;
 
+-- ---------------------------------------------------------------- one word: which visible posts already have it (Admin)
+-- The same whole-word rules as has_offensive, for one word.
+create or replace function public.has_word(t text, p_word text) returns boolean
+language plpgsql stable set search_path = '' as $$
+declare n text; x text;
+begin
+  if t is null or btrim(t) = '' then return false; end if;
+  x := btrim(public.offense_norm(p_word));
+  if x = '' then return false; end if;
+  n := regexp_replace(public.offense_norm(t), '[^[:alnum:] ]', ' ', 'g');
+  n := ' ' || btrim(regexp_replace(n, '\s+', ' ', 'g')) || ' ';
+  return position(' ' || x || ' ' in n) > 0 or position(' ' || x || 's ' in n) > 0
+    or position(' ال' || x || ' ' in n) > 0 or position(' و' || x || ' ' in n) > 0 or position(' وال' || x || ' ' in n) > 0
+    or position(' بال' || x || ' ' in n) > 0 or position(' لل' || x || ' ' in n) > 0 or position(' ب' || x || ' ' in n) > 0;
+end $$;
+-- When Admin adds a word: the posts people can see now (on sale or on hold, not hidden) that already have it, so Admin
+-- can hide them. Old posts with the word are never blocked from other changes (posts_before checks only changed text).
+create or replace function public.admin_posts_with_word(p_word text)
+returns table (id uuid, title text, status text, seller_id uuid, created_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then raise exception 'not_allowed'; end if;
+  return query
+    select p.id, p.title, p.status, p.seller_id, p.created_at from public.posts p
+    where not p.hidden and p.status in ('active', 'hold')
+      and (public.has_word(p.title, p_word) or public.has_word(p.description, p_word) or public.has_word(p.issue, p_word))
+    order by p.created_at desc limit 200;
+end $$;
+
+-- ---------------------------------------------------------------- Apple's push token (send-push), shared by every run
+-- Apple allows a new token only every 20 minutes, so send-push keeps one for about 45 minutes, here and in memory.
+-- Only the server function (service_role) can read or write it; users never can.
+create table if not exists public.apns_provider_token (
+  id int primary key default 1 check (id = 1),
+  kid text not null,
+  token text not null,
+  issued_at timestamptz not null default now()
+);
+alter table public.apns_provider_token enable row level security;
+revoke all on public.apns_provider_token from public, anon, authenticated;
+-- The saved token and its age in seconds, if it is younger than 45 minutes and made with the same key (else nothing).
+create or replace function public.current_apns_token(p_kid text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('token', token, 'age', floor(extract(epoch from now() - issued_at))::int)
+  from public.apns_provider_token where id = 1 and kid = p_kid and issued_at > now() - interval '45 minutes'
+$$;
+-- Save a new token, unless another run saved a fresh one first: then that one is returned, so runs that start
+-- together all use the same token. p_stale = the token Apple called expired (it is replaced even if young).
+create or replace function public.save_apns_token(p_token text, p_kid text, p_stale text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare r jsonb;
+begin
+  insert into public.apns_provider_token as a (id, kid, token, issued_at) values (1, p_kid, p_token, now())
+  on conflict (id) do update set kid = excluded.kid, token = excluded.token, issued_at = now()
+    where a.issued_at <= now() - interval '45 minutes' or a.kid <> excluded.kid or (p_stale is not null and a.token = p_stale)
+  returning jsonb_build_object('token', a.token, 'age', 0) into r;
+  if r is null then
+    select jsonb_build_object('token', a.token, 'age', floor(extract(epoch from now() - a.issued_at))::int) into r from public.apns_provider_token a where a.id = 1;
+  end if;
+  return r;
+end $$;
+do $$ begin
+  revoke all on function public.current_apns_token(text) from public, anon, authenticated;
+  revoke all on function public.save_apns_token(text, text, text) from public, anon, authenticated;
+  revoke all on function public.has_word(text, text) from public, anon;
+  grant execute on function public.has_word(text, text) to authenticated;
+  revoke all on function public.admin_posts_with_word(text) from public, anon, authenticated;
+  grant execute on function public.admin_posts_with_word(text) to authenticated;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant select on public.apns_provider_token to service_role;
+    grant execute on function public.current_apns_token(text), public.save_apns_token(text, text, text) to service_role;
+  end if;
+end $$;
+
 -- Rights for the new functions.
 do $$
 declare f text;
@@ -2529,3 +2628,4 @@ begin
     end loop;
   end if;
 end $$;
+

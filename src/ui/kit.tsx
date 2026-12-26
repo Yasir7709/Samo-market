@@ -19,13 +19,15 @@ type W = 'r' | 'm' | 's' | 'b';
 const FAM: Record<W, string> = { r: F.regular, m: F.medium, s: F.semibold, b: F.bold };
 
 export function T({
-  children, size = 16, w = 'r', color = C.ink, align, style, center, lh, onPress, selectable, ltr, auto,
+  children, size = 16, w = 'r', color = C.ink, align, style, center, lh, onPress, selectable, ltr, auto, lines,
 }: {
   children: React.ReactNode; size?: number; w?: W; color?: string; align?: 'left' | 'right' | 'center'; style?: StyleProp<TextStyle>;
   center?: boolean; lh?: number; onPress?: () => void; selectable?: boolean; ltr?: boolean;
   /** User text (messages, previews, titles, descriptions): the direction comes from the text itself, so an Arabic
    *  sentence on an English screen keeps its full stop on the right side (and English on an Arabic screen too). */
   auto?: boolean;
+  /** Cut to this many lines with "…". */
+  lines?: number;
 }) {
   const L = useL();
   // ltr: phone numbers and codes always read left to right, even inside Arabic text.
@@ -37,6 +39,8 @@ export function T({
       {...(Platform.OS === 'web' ? ({ dir: dirRtl ? 'rtl' : 'ltr' } as any) : null)}
       onPress={onPress}
       selectable={selectable}
+      numberOfLines={lines}
+      ellipsizeMode={lines ? 'tail' : undefined}
       style={[
         {
           fontFamily: FAM[w], fontSize: s, color, lineHeight: lh ?? Math.round(s * (L.rtl ? 1.55 : 1.4)),
@@ -189,9 +193,11 @@ export function Btn({
     last.current = now;
     onPress?.();
   };
-  const bg = v === 'ink' || v === 'red' ? C.primary : v === 'danger' ? C.brown : v === 'soft' ? C.tab : 'transparent';
+  // Dark mode: a disabled button is grey with readable grey text (not a faded colour); Light: as before (faded).
+  const greyOff = !!disabled && !!C.disabledBg;
+  const bg = greyOff ? (v === 'ghost' ? 'transparent' : C.disabledBg) : v === 'ink' || v === 'red' ? C.primary : v === 'danger' ? C.brown : v === 'soft' ? C.tab : 'transparent';
   // Text, icons and the spinner on the coloured buttons: white in Light, very dark in Dark (the colours are light there).
-  const fg = v === 'ink' || v === 'red' ? C.onPrimary : v === 'danger' ? C.onDanger : v === 'outline' ? C.primary : C.ink;
+  const fg = greyOff ? C.disabledFg : v === 'ink' || v === 'red' ? C.onPrimary : v === 'danger' ? C.onDanger : v === 'outline' ? C.primary : C.ink;
   return (
     <Pressable
       accessibilityRole="button"
@@ -199,8 +205,8 @@ export function Btn({
       style={({ pressed }) => [
         {
           height: small ? 40 : BTN_H, borderRadius: R.btn, backgroundColor: bg, alignItems: 'center', justifyContent: 'center',
-          paddingHorizontal: small ? 14 : 16, borderWidth: v === 'outline' ? 1.5 : 0, borderColor: C.primary,
-          opacity: disabled ? 0.35 : pressed ? 0.85 : 1, flexDirection: L.row, gap: 8,
+          paddingHorizontal: small ? 14 : 16, borderWidth: v === 'outline' ? 1.5 : 0, borderColor: greyOff ? C.border : C.primary,
+          opacity: greyOff ? 1 : disabled ? 0.35 : pressed ? 0.85 : 1, flexDirection: L.row, gap: 8,
         },
         flex && { flex: 1 },
         style,
@@ -242,7 +248,7 @@ export function IconBtn({ name, onPress, size = 40, bg = C.card, color = C.ink, 
 }
 
 // ---------- header ----------
-export function Header({ title, onBack, right, sub, onTitlePress, titleLabel }: { title?: string; onBack?: () => void; right?: React.ReactNode; sub?: string; onTitlePress?: () => void; titleLabel?: string }) {
+export function Header({ title, onBack, right, sub, onTitlePress, titleLabel, leading }: { title?: string; onBack?: () => void; right?: React.ReactNode; sub?: string; onTitlePress?: () => void; titleLabel?: string; leading?: React.ReactNode }) {
   const L = useL();
   const app = useApp();
   return (
@@ -254,6 +260,7 @@ export function Header({ title, onBack, right, sub, onTitlePress, titleLabel }: 
       ) : (
         <View style={{ width: 6 }} />
       )}
+      {leading}
       <Pressable disabled={!onTitlePress} onPress={onTitlePress} accessibilityRole={onTitlePress ? 'button' : undefined} accessibilityLabel={onTitlePress ? titleLabel : undefined} hitSlop={6} style={{ flex: 1 }}>
         {title ? (
           <T size={20} w="b" color={onTitlePress ? C.primary : C.ink}>
@@ -665,15 +672,27 @@ export function Steps({ items }: { items: string[] }) {
   );
 }
 
-export function Avatar({ name, size = 44, bg = C.ink, color = C.white }: { name: string; size?: number; bg?: string; color?: string }) {
-  const ch = (name || '?').trim().charAt(0).toUpperCase();
-  return (
-    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      <T size={size * 0.4} w="b" color={color} center lh={size * 0.6}>
-        {ch}
-      </T>
+/**
+ * The round person picture: their profile photo, or the first letter when there is none (or it cannot load).
+ * The letter circle uses C.avatarBg / C.avatarFg (4.5:1 or more in Light and Dark). Photos are kept on the phone (cache).
+ */
+export function Avatar({ name, size = 44, bg, color, photo, onPress, label }: { name: string; size?: number; bg?: string; color?: string; photo?: string; onPress?: () => void; label?: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [photo]);
+  const ch = (name || '?').trim().charAt(0).toUpperCase() || '?';
+  const showPhoto = !!photo && !failed;
+  const body = (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: showPhoto ? C.card : bg ?? C.avatarBg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+      {showPhoto ? (
+        <Image source={{ uri: picUri(photo!), cache: 'force-cache' }} onError={() => setFailed(true)} style={{ width: size, height: size }} accessibilityIgnoresInvertColors />
+      ) : (
+        <T size={size * 0.4} w="b" color={color ?? C.avatarFg} center lh={size * 0.6}>
+          {ch}
+        </T>
+      )}
     </View>
   );
+  return onPress ? <Pressable onPress={onPress} accessibilityRole="imagebutton" accessibilityLabel={label ?? name} hitSlop={6}>{body}</Pressable> : body;
 }
 
 export function SectionTitle({ title, right, style }: { title: string; right?: React.ReactNode; style?: StyleProp<ViewStyle> }) {

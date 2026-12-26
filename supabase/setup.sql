@@ -2627,3 +2627,240 @@ begin
     end loop;
   end if;
 end $$;
+
+-- =====================================================================================
+-- Profile photos, Admin reports and better alerts (27 December 2026).
+-- Safe to run again: only adds what is missing; nothing is deleted or reset. The app version you have now keeps working
+-- (new columns are optional, the old functions stay, and the new functions have new names).
+-- =====================================================================================
+
+-- ---------------------------------------------------------------- profile photos
+-- One optional photo per person: "<user id>/avatar-<uuid>.jpg" in the public post-photos storage (their own folder).
+alter table public.profiles add column if not exists avatar_path text
+  check (avatar_path is null or avatar_path ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/avatar-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$');
+-- Photo changes per person (at most 10 a day). Nobody can read it from the app.
+create table if not exists public.avatar_changes (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  changed_at timestamptz not null default now()
+);
+create index if not exists avatar_changes_user on public.avatar_changes (user_id, changed_at desc);
+alter table public.avatar_changes enable row level security;
+revoke all on public.avatar_changes from anon, authenticated;
+
+-- Set my photo (a file already uploaded to my own folder) or remove it (null). Never a web link or another person's file.
+-- A suspended person cannot add or change a photo (removing it always works).
+create or replace function public.set_my_avatar(p_path text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid();
+begin
+  if me is null then return 'not_allowed'; end if;
+  if p_path is null or btrim(p_path) = '' then
+    update public.profiles set avatar_path = null where id = me;
+    return 'ok';
+  end if;
+  if public.is_suspended(me) then return 'suspended'; end if;
+  if p_path !~ ('^' || me::text || '/avatar-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$') then return 'bad_path'; end if;
+  if not exists (select 1 from storage.objects o where o.bucket_id = 'post-photos' and o.name = p_path) then return 'missing_file'; end if;
+  if (select count(*) from public.avatar_changes a where a.user_id = me and a.changed_at > now() - interval '1 day') >= 10 then return 'too_many'; end if;
+  insert into public.avatar_changes (user_id) values (me);
+  update public.profiles set avatar_path = p_path where id = me;
+  return 'ok';
+end $$;
+
+-- Photos for visitors' lists (posts, sellers). Suspended people show none; people who blocked each other never see each other's.
+create or replace function public.public_avatars(p_ids uuid[]) returns table (id uuid, avatar_path text)
+language sql stable security definer set search_path = '' as $$
+  select pr.id, pr.avatar_path from public.profiles pr
+  where pr.id = any (coalesce(p_ids, '{}')) and pr.avatar_path is not null and not public.is_suspended(pr.id)
+    and (auth.uid() is null or not public.blocked_with(pr.id))
+  limit 200
+$$;
+-- The public profile, now with the photo (null when blocked either way).
+create or replace function public.public_profile(p_user uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('id', pr.id, 'first_name', pr.first_name, 'created_at', pr.created_at, 'rating_sum', pr.rating_sum, 'rating_count', pr.rating_count, 'sold_count', pr.sold_count,
+    'avatar_path', case when auth.uid() is not null and public.blocked_with(pr.id) then null else pr.avatar_path end)
+  from public.profiles pr where pr.id = p_user and not public.is_suspended(pr.id);
+$$;
+-- Admin can delete a photo file it removed (post-photos only).
+drop policy if exists "post photos: admin delete" on storage.objects;
+create policy "post photos: admin delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'post-photos' and public.is_admin());
+drop policy if exists "post photos: admin sees profile photos" on storage.objects;
+create policy "post photos: admin sees profile photos" on storage.objects for select to authenticated
+  using (bucket_id = 'post-photos' and public.is_admin() and split_part(name, '/', 2) like 'avatar-%');
+
+-- ---------------------------------------------------------------- notices with their own kind
+-- kind: 'message', 'warning', 'photo_removed', 'suspended' (older alerts have none). Older app versions ignore it.
+alter table public.notifications add column if not exists kind text check (kind is null or char_length(kind) <= 30);
+-- Internal: an alert with a kind (not callable from the app).
+create or replace function public.notify_kind(p_user uuid, p_en text, p_ar text, p_link jsonb, p_kind text) returns void
+language sql security definer set search_path = '' as $$
+  insert into public.notifications (user_id, text_en, text_ar, link, kind)
+  select p_user, left(p_en, 300), left(p_ar, 300), p_link, p_kind where p_user is not null
+$$;
+-- Keeps a name or a message apart from the text around it (Unicode direction isolates), so Arabic and English mix correctly.
+create or replace function public.bidi(t text) returns text
+language sql immutable set search_path = '' as $$
+  select chr(8296) || coalesce(t, '') || chr(8297)
+$$;
+
+-- New message alert: a message hidden as offensive in the chat is hidden here too (and so in the phone notification):
+-- only "Jon: sent a message". The name and message are kept apart (isolates); the sender is in the link for the photo.
+create or replace function public.messages_after() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare c record; other uuid; sender text; short text; en text; ar text;
+begin
+  select * into c from public.chats where id = new.chat_id;
+  update public.chats set last_at = new.created_at, buyer_hidden_at = null, seller_hidden_at = null,
+    buyer_read_at = case when new.sender_id = c.buyer_id then new.created_at else buyer_read_at end,
+    seller_read_at = case when new.sender_id = c.seller_id then new.created_at else seller_read_at end
+  where id = new.chat_id;
+  other := case when new.sender_id = c.buyer_id then c.seller_id else c.buyer_id end;
+  if other is null or exists (select 1 from public.blocks b where (b.blocker_id = other and b.blocked_id = new.sender_id) or (b.blocker_id = new.sender_id and b.blocked_id = other)) then return null; end if;
+  if new.offer_id is not null then return null; end if; -- offers write their own alert
+  select first_name into sender from public.profiles where id = new.sender_id;
+  if new.flagged or public.has_offensive(new.body) then
+    en := 'sent a message'; ar := 'أرسل رسالة';
+  elsif new.body = '' then
+    en := 'Photo'; ar := 'صورة';
+  else
+    short := case when char_length(new.body) > 60 then left(new.body, 57) || '…' else new.body end;
+    en := short; ar := short;
+  end if;
+  perform public.notify_kind(other, public.bidi(coalesce(sender, '')) || ': ' || public.bidi(en), public.bidi(coalesce(sender, '')) || ': ' || public.bidi(ar),
+    jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', new.chat_id, 'from', new.sender_id)), 'message');
+  return null;
+end $$;
+
+-- Opening a chat also marks that chat's alerts as read (only my own), so the red numbers are right on every phone.
+create or replace function public.mark_chat_read(p_chat uuid) returns void
+language sql security definer set search_path = '' as $$
+  update public.chats set
+    buyer_read_at = case when buyer_id = auth.uid() then now() else buyer_read_at end,
+    seller_read_at = case when seller_id = auth.uid() then now() else seller_read_at end
+  where id = p_chat and auth.uid() in (buyer_id, seller_id);
+  update public.notifications set read_at = now()
+  where user_id = auth.uid() and read_at is null and link ->> 'screen' = 'chat' and link -> 'params' ->> 'chatId' = p_chat::text;
+$$;
+
+-- ---------------------------------------------------------------- Admin: warnings, suspensions and photo removal with a reason
+-- Ready texts, polite and firm, in both languages (the app shows the same text before sending). Never says who reported.
+create or replace function public.warning_text(p_reason text, p_lang text) returns text
+language sql immutable set search_path = '' as $$
+  select case p_lang when 'ar' then case p_reason
+      when 'scam' then 'وصلنا بلاغ بأن إعلانك أو رسائلك قد تكون مضللة. نرجو الصدق في كل تعامل. وفي حال تكرار ذلك قد يتم إيقاف حسابك.'
+      when 'not_as_described' then 'وصلنا بلاغ بأن سلعة لم تكن مطابقة للوصف. نرجو وصف سلعك بصدق واستخدام صورك الخاصة. وفي حال تكرار ذلك قد يتم إيقاف حسابك.'
+      when 'not_allowed' then 'وصلنا بلاغ بخصوص سلعة غير مسموح بها في التطبيق. نرجو مراجعة قائمة الممنوعات في الشروط. وفي حال تكرار ذلك قد يتم إيقاف حسابك.'
+      when 'behaviour' then 'وصلنا بلاغ بخصوص رسائلك. نرجو احترام الآخرين في الحديث. وفي حال تكرار ذلك قد يتم إيقاف حسابك.'
+      when 'spam' then 'وصلنا بلاغ بخصوص إعلانات أو رسائل متكررة أو مزعجة. نرجو نشر كل سلعة مرة واحدة ومراسلة الآخرين بخصوص السلعة فقط. وفي حال تكرار ذلك قد يتم إيقاف حسابك.'
+      else 'وصلنا بلاغ بخصوص حسابك. نرجو الالتزام بشروط الاستخدام. وفي حال تكرار ذلك قد يتم إيقاف حسابك.' end
+    else case p_reason
+      when 'scam' then 'We received a report that your post or messages may be misleading. Please be honest in every deal. If it happens again, your account may be suspended.'
+      when 'not_as_described' then 'We received a report that an item was not as described. Please describe your items honestly and use your own photos. If it happens again, your account may be suspended.'
+      when 'not_allowed' then 'We received a report about an item that is not allowed in the app. Please check the list of items that are not allowed in the Terms. If it happens again, your account may be suspended.'
+      when 'behaviour' then 'We received a report about your messages. Please speak to others with respect. If it happens again, your account may be suspended.'
+      when 'spam' then 'We received a report about repeated or unwanted posts or messages. Please post each item once and message people only about the item. If it happens again, your account may be suspended.'
+      else 'We received a report about your account. Please follow the Terms of Use. If it happens again, your account may be suspended.' end
+  end
+$$;
+create or replace function public.admin_reason_ok(p_reason text, p_note text) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(p_reason, '') in ('scam', 'not_as_described', 'not_allowed', 'behaviour', 'spam', 'other')
+    and (p_reason <> 'other' or char_length(btrim(coalesce(p_note, ''))) >= 2)
+$$;
+
+-- Warn with a ready reason (and an optional note). The person gets "Warning about your account" and the ready text.
+create or replace function public.admin_warn_user(p_user uuid, p_reason text, p_note text default '') returns text
+language plpgsql security definer set search_path = '' as $$
+declare n text := left(btrim(coalesce(p_note, '')), 300);
+begin
+  if not public.is_admin() or p_user is null or p_user = auth.uid() then return 'not_allowed'; end if;
+  if not public.admin_reason_ok(p_reason, n) then return 'bad_reason'; end if;
+  if not exists (select 1 from public.private_profiles where user_id = p_user) then return 'not_found'; end if;
+  update public.private_profiles set warnings = jsonb_build_array(jsonb_build_object('at', now(), 'note', p_reason || case when n <> '' then ': ' || n else '' end, 'reason', p_reason, 'by', auth.uid())) || warnings where user_id = p_user;
+  perform public.notify_kind(p_user,
+    'Warning about your account: ' || public.warning_text(p_reason, 'en') || case when n <> '' then ' Note from the team: ' || public.bidi(n) else '' end,
+    'تنبيه بخصوص حسابك: ' || public.warning_text(p_reason, 'ar') || case when n <> '' then ' ملاحظة من الفريق: ' || public.bidi(n) else '' end,
+    jsonb_build_object('screen', 'notices', 'params', jsonb_build_object('notice', 'warning', 'reason', p_reason, 'msg', n)), 'warning');
+  perform public.admin_log('warn_user', p_user, p_reason || case when n <> '' then ': ' || n else '' end);
+  return 'ok';
+end $$;
+
+-- Suspend with a ready reason (the person gets a notice); unsuspend with admin_suspend(user, null) as before.
+create or replace function public.admin_suspend_user(p_user uuid, p_reason text, p_note text default '') returns text
+language plpgsql security definer set search_path = '' as $$
+declare n text := left(btrim(coalesce(p_note, '')), 300); r text;
+begin
+  if not public.is_admin() or p_user is null or p_user = auth.uid() then return 'not_allowed'; end if;
+  if not public.admin_reason_ok(p_reason, n) then return 'bad_reason'; end if;
+  if not exists (select 1 from public.private_profiles where user_id = p_user) then return 'not_found'; end if;
+  r := public.admin_suspend(p_user, p_reason || case when n <> '' then ': ' || n else '' end);
+  if r <> 'ok' then return r; end if;
+  perform public.notify_kind(p_user,
+    'Your account is suspended. You can still read your messages and contact us.' || case when n <> '' then ' Note from the team: ' || public.bidi(n) else '' end,
+    'تم إيقاف حسابك. ما زال بإمكانك قراءة رسائلك والتواصل معنا.' || case when n <> '' then ' ملاحظة من الفريق: ' || public.bidi(n) else '' end,
+    jsonb_build_object('screen', 'notices', 'params', jsonb_build_object('notice', 'suspended', 'reason', p_reason, 'msg', n)), 'suspended');
+  return 'ok';
+end $$;
+
+-- Remove a person's photo (with a reason). The person gets a notice; it is written in the Admin log.
+create or replace function public.admin_remove_avatar(p_user uuid, p_reason text, p_note text default '') returns text
+language plpgsql security definer set search_path = '' as $$
+declare n text := left(btrim(coalesce(p_note, '')), 300); old text;
+begin
+  if not public.is_admin() or p_user is null or p_user = auth.uid() then return 'not_allowed'; end if;
+  if not public.admin_reason_ok(p_reason, n) then return 'bad_reason'; end if;
+  select avatar_path into old from public.profiles where id = p_user;
+  if old is null then return 'no_photo'; end if;
+  update public.profiles set avatar_path = null where id = p_user;
+  perform public.notify_kind(p_user,
+    'Your profile photo was removed because it does not follow the Terms of Use. You can add a different photo.' || case when n <> '' then ' Note from the team: ' || public.bidi(n) else '' end,
+    'تمت إزالة صورتك الشخصية لأنها لا تتوافق مع شروط الاستخدام. يمكنك إضافة صورة أخرى.' || case when n <> '' then ' ملاحظة من الفريق: ' || public.bidi(n) else '' end,
+    jsonb_build_object('screen', 'notices', 'params', jsonb_build_object('notice', 'photo', 'reason', p_reason, 'msg', n)), 'photo_removed');
+  perform public.admin_log('remove_avatar', p_user, p_reason || case when n <> '' then ': ' || n else '' end || ' · ' || old);
+  return 'ok';
+end $$;
+
+-- The older warning (still used by the app version you have now) also refuses warning yourself.
+create or replace function public.admin_warn(p_user uuid, p_note text) returns text
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() or p_user = auth.uid() or char_length(btrim(coalesce(p_note, ''))) < 2 then return 'not_allowed'; end if;
+  update public.private_profiles set warnings = jsonb_build_array(jsonb_build_object('at', now(), 'note', left(p_note, 500), 'by', auth.uid())) || warnings where user_id = p_user;
+  perform public.notify_kind(p_user, 'Warning about your account: ' || public.bidi(left(p_note, 200)), 'تنبيه بخصوص حسابك: ' || public.bidi(left(p_note, 200)),
+    jsonb_build_object('screen', 'notices', 'params', jsonb_build_object('notice', 'warning', 'reason', 'other', 'msg', left(p_note, 200))), 'warning');
+  perform public.admin_log('warn_user', p_user, p_note);
+  return 'ok';
+end $$;
+
+-- Admin reads a reported chat: the same rules as admin_read_chat (only reported chats, recorded each time), plus which
+-- messages are hidden as offensive, so the Admin sees who wrote what.
+create or replace function public.admin_read_chat_v2(p_chat uuid)
+returns table (id uuid, sender_id uuid, body text, photos text[], offer_amount numeric, offer_status text, created_at timestamptz, post_id uuid, buyer_id uuid, seller_id uuid, flagged boolean)
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() or not public.chat_reported(p_chat) then raise exception 'not_allowed'; end if;
+  perform public.admin_log('read_chat', p_chat, 'reported chat opened');
+  return query select m.id, m.sender_id, m.body, m.photos, o.amount, o.status, m.created_at, c.post_id, c.buyer_id, c.seller_id, coalesce(m.flagged, false)
+    from public.chats c left join public.messages m on m.chat_id = c.id left join public.offers o on o.id = m.offer_id
+    where c.id = p_chat order by m.created_at;
+end $$;
+
+-- Rights for this section.
+do $$
+declare f text;
+begin
+  foreach f in array array['public_avatars(uuid[])', 'public_profile(uuid)'] loop
+    execute format('revoke all on function public.%s from public', f);
+    execute format('grant execute on function public.%s to anon, authenticated', f);
+  end loop;
+  foreach f in array array['set_my_avatar(text)', 'admin_warn_user(uuid, text, text)', 'admin_suspend_user(uuid, text, text)', 'admin_remove_avatar(uuid, text, text)', 'admin_read_chat_v2(uuid)', 'mark_chat_read(uuid)', 'admin_warn(uuid, text)'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+  foreach f in array array['notify_kind(uuid, text, text, jsonb, text)', 'bidi(text)', 'warning_text(text, text)', 'admin_reason_ok(text, text)', 'messages_after()'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+  end loop;
+end $$;

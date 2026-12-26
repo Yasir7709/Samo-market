@@ -1183,6 +1183,132 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(!/Google (deliver|send|handle)s? (the |your |push )?notifications|notifications (are )?(delivered|sent) (by|through) Google|توصل Google الإشعارات|يوصل Google الإشعارات|عبر Google الإشعارات/i.test(shown) && /Apple delivers notifications/.test(pr.en.sections[4].p), 'nobody is told that Google delivers notifications (Apple does)');
   }
 
+  // ---------- profile photos, Admin reports, better alerts, small bugs ----------
+  await (async () => {
+    const fsx = require('fs');
+    const root = path.join(__dirname, '..');
+    const file = (p) => fsx.readFileSync(path.join(root, p), 'utf8');
+    const FSI = '⁨', PDI = '⁩';
+    // A. Profile photos: the round cropper always covers the circle and gives the square inside it.
+    const am = require(path.join(dir, 'ui', 'avatarMath.js'));
+    const c1 = am.cropRect(1200, 800, 300, 1, 0, 0);
+    const c2 = am.cropRect(1200, 800, 300, 2, -9999, 0); // the photo moved left as far as it goes: the circle shows its right half
+    ok(c1.width === 800 && c1.height === 800 && c1.originX === 200 && c1.originY === 0 && c2.width === 400 && c2.originX === 800, 'A2) the cropper keeps the photo covering the circle: 1x = the centre square, 2x moved to the edge = the right half, never past the edge');
+    ok(am.AVATAR_PX === 400 && /\/avatar-[0-9a-f-]{36}\.jpg$/.test(am.avatarPath('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')), 'A2) 400 x 400 px, and every new photo gets a new file name in the person\'s own folder');
+    const av = file('src/screens/avatar.tsx');
+    ok(/resize: \{ width: AVATAR_PX, height: AVATAR_PX \}/.test(av) && /45 \* 1024/.test(av) && /SaveFormat\.JPEG/.test(av), 'A2) the photo is made 400 x 400 JPEG, about 40 KB, as a new file (no location or other hidden data)');
+    const sa = file('src/data/server/avatar.ts');
+    ok(sa.indexOf("rpc('set_my_avatar', { p_path: path })") < sa.indexOf('await removeFile(old); // the old photo file is deleted only after the new one is saved') && /await removeFile\(path\); \/\/ not saved/.test(sa), 'A2) the old file is deleted only after the new photo is saved (and after "Remove photo"); a refused photo is not kept');
+    ok(/avEveryone/.test(av) && /phRemove|avRemove/.test(av) && !/avatar/i.test(file('src/screens/sauth.tsx')) && !/avatar/i.test(file('src/screens/signin.tsx')), 'A1) Edit profile: Add / Change / Remove photo and "Everyone can see this photo."; never asked at sign-up and never taken from Apple or Google');
+    const used = ['screens/item.tsx', 'screens/chat.tsx', 'screens/mme.tsx', 'screens/seller.tsx', 'screens/msell.tsx', 'screens/madmin.tsx', 'screens/madminreports.tsx'].every((p) => /<UserAvatar /.test(file('src/' + p)));
+    ok(used && /enlarge/.test(file('src/screens/mme.tsx')) && /onError=\{\(\) => setFailed\(true\)\}/.test(file('src/ui/kit.tsx')), 'A1) the photo is shown everywhere the letter circle was (post, chats, chat header, profile, ratings, buyer list, Admin); tapping it on a profile opens it bigger; if it cannot load, the letter shows');
+    const avd = require(path.join(dir, 'data', 'avatar.js'));
+    const u1 = repo.get().users.find((u) => !u.admin && !u.suspended);
+    ok((await avd.setMyAvatar(u1.id, 'file:///tmp/face.jpg')) === 'ok' && repo.user(u1.id).avatar === 'file:///tmp/face.jpg' && (await avd.setMyAvatar(u1.id, null)) === 'ok' && !repo.user(u1.id).avatar, 'A1) adding and removing a photo (demo); removing brings back the letter');
+    // B. Admin reports.
+    const md = require(path.join(dir, 'data', 'moderation.js'));
+    const sql = file('supabase/setup.sql');
+    const sqlText = (reason, lang) => { const part = sql.split('create or replace function public.warning_text')[1].split('$$;')[0]; const sect = lang === 'ar' ? part.split("when 'ar' then")[1].split('else case p_reason')[0] : part.split('else case p_reason')[1]; const m = reason === 'other' ? sect.match(/else '([^']+)' end/) : sect.match(new RegExp("when '" + reason + "' then '([^']+)'")); return m ? m[1] : null; };
+    ok(md.ACTION_REASONS.every((r) => md.WARNING_TEXT[r].en === sqlText(r, 'en') && md.WARNING_TEXT[r].ar === sqlText(r, 'ar')), 'B7) the warning shown before sending is exactly the text the server sends, for every reason, in both languages');
+    ok(md.WARNING_TEXT.behaviour.en === 'We received a report about your messages. Please speak to others with respect. If it happens again, your account may be suspended.' && md.WARNING_TEXT.behaviour.ar === 'وصلنا بلاغ بخصوص رسائلك. نرجو احترام الآخرين في الحديث. وفي حال تكرار ذلك قد يتم إيقاف حسابك.' && !md.ACTION_REASONS.some((r) => /reported by|أبلغ عنك/i.test(md.WARNING_TEXT[r].en + md.WARNING_TEXT[r].ar)), 'C12) the ready warning texts are polite and firm, and never say who sent the report');
+    const now = Date.now();
+    const rep = (id, kind, target, hoursAgo, status = 'open') => ({ id, kind, targetId: target, by: 'x', reason: 'rScam', at: now - hoursAgo * 3600000, status });
+    const groups = md.groupReports([rep('a', 'user', 'u9', 1), rep('b', 'user', 'u9', 2), rep('c', 'user', 'u9', 3), rep('d', 'item', 'p1', 13), rep('e', 'item', 'p2', 1)], now);
+    ok(groups.length === 3 && groups[0].key === 'item:p1' && groups[0].waitingLong && groups.find((g) => g.key === 'user:u9').reports.length === 3 && !groups.find((g) => g.key === 'item:p2').waitingLong, 'B6) several open reports about one person are one card with the number; reports waiting 12+ hours come first and are marked');
+    ok(md.reportReasonKey('rBlocked') === 'rBlocked' && md.reportReasonKey('rPhoto') === 'rPhoto' && md.reportReasonKey('profile') === 'rProfile' && md.reportReasonKey('weird_code') === 'rOther' && md.reportStatusKey('open') === 'stOpenR' && md.reportStatusKey('removed') === 'stRemovedR' && md.reportStatusKey('closed') === 'stClosedR', 'D15/D16) report reasons and Open / Closed / Removed are shown in words in both languages, never as codes');
+    const L = require(path.join(dir, 'i18n.js'));
+    ok(L.t('stOpenR', 'ar') === 'مفتوح' && L.t('stClosedR', 'ar') === 'مغلق' && L.t('stRemovedR', 'ar') === 'محذوف' && L.t('rPhoto', 'ar') === 'صورة شخصية غير لائقة' && L.t('rPhoto', 'en') === 'Bad profile photo', 'A4/D15) "Bad profile photo" and Open / Closed / Removed in Arabic and English');
+    ok(md.closeNote('warn', 'Bad behaviour', '', { warn: 'Warned' }) === 'Warned: Bad behaviour' && md.hideReasonFor('scam') === 'misleading' && md.hideReasonFor('not_allowed') === 'not_allowed', 'B7) after an action the report is closed with a note like "Warned: Bad behaviour"');
+    const aa = require(path.join(dir, 'data', 'adminActions.js'));
+    const adminU = repo.get().users.find((u) => u.admin);
+    const target = repo.get().users.find((u) => !u.admin && u.id !== u1.id && !u.suspended);
+    ok((await aa.adminApi.warn(adminU.id, adminU.id, 'behaviour', '')) === 'not_allowed' && (await aa.adminApi.suspend(adminU.id, adminU.id, 'scam', '')) === 'not_allowed', 'B7) the Admin can never warn or suspend himself (the server checks too)');
+    ok((await aa.adminApi.warn(adminU.id, target.id, 'other', '')) === 'bad_reason', 'B7) "Other" needs a text');
+    const w = await aa.adminApi.warn(adminU.id, target.id, 'behaviour', '');
+    const wn = repo.get().notices.filter((n) => n.userId === target.id && n.kind === 'warning').pop();
+    ok(w === 'ok' && wn && wn.text.en.startsWith('Warning about your account: We received a report about your messages.') && wn.link.params.notice === 'warning', 'B7/C12) Warn sends "Warning about your account" with the ready text and its own notice page');
+    ok((await aa.adminApi.removePhoto(adminU.id, target.id, 'behaviour', '')) === 'no_photo', 'B7) Remove photo is refused when there is no photo (a failed action keeps the report open)');
+    repo.get().users.find((u) => u.id === target.id).avatar = 'file:///tmp/x.jpg';
+    ok((await aa.adminApi.removePhoto(adminU.id, target.id, 'behaviour', 'Not a real photo')) === 'ok' && !repo.user(target.id).avatar && repo.get().notices.some((n) => n.userId === target.id && n.kind === 'photo_removed') && repo.get().adminLog.some((x) => x.action === 'remove_avatar'), 'A4) Admin removes a photo with a reason: the person gets a notice and it is in the Admin log');
+    ok((await aa.adminApi.suspend(adminU.id, target.id, 'scam', '')) === 'ok' && repo.user(target.id).suspended && repo.get().notices.some((n) => n.userId === target.id && n.kind === 'suspended') && (await aa.adminApi.unsuspend(adminU.id, target.id)) === 'ok' && !repo.user(target.id).suspended, 'B7) Suspend (with a notice) and Unsuspend');
+    const it0 = repo.get().items.find((x) => x.status === 'active' && !x.hidden);
+    ok((await aa.adminApi.hide(adminU.id, it0.id, 'not_allowed', '', 'Not allowed item')) === 'ok' && repo.get().items.find((x) => x.id === it0.id).hidden, 'B7) Hide post with a ready reason');
+    repo.report('user', target.id, u1.id, 'rPhoto');
+    repo.report('user', target.id, u1.id, 'rScam');
+    const open = repo.get().reports.filter((r) => r.status === 'open' && r.targetId === target.id);
+    ok(open.length >= 2 && (await aa.adminApi.close(adminU.id, open.map((r) => r.id), 'Warned: Bad behaviour')) === 'ok' && open.every((r) => repo.get().reports.find((x) => x.id === r.id).status === 'closed' && repo.get().reports.find((x) => x.id === r.id).closedNote === 'Warned: Bad behaviour'), 'B7) "Close all n reports?" closes every open report about the same person with the note');
+    const mr = file('src/screens/madminreports.tsx');
+    ok(/rpOpenN/.test(mr) && /rpClosedN/.test(mr) && /rpWaiting/.test(mr) && /rpCloseAll/.test(mr) && /rpConfirmSuspend/.test(mr) && /rpWillReceive/.test(mr) && /rpNoProblem/.test(mr) && /acOffensive/.test(mr) && /acReported/.test(mr) && /isSeller \? \(L\.rtl/.test(mr), 'B6-B9) Open/Closed tabs, the report page with every action, confirm before Suspend, the exact warning text, and the reported chat with buyer and seller on different sides, names, "Reported" and "Offensive"');
+    ok(/'rPhoto', 'rScam', 'rOther'/.test(file('src/screens/mme.tsx')) && /chat_id: chatId \?\? null/.test(file('src/data/server/actions.ts')), 'A4/B7) a profile can be reported for its photo; reports and blocks from a chat keep that chat');
+    // C. Alerts.
+    const al = require(path.join(dir, 'data', 'alerts.js'));
+    const n = (id, text, link, extra = {}) => ({ id, userId: 'me', text: { en: text, ar: text }, at: now - 1000, link, ...extra });
+    const m4 = [1, 2, 3, 4].map((i) => n('m' + i, FSI + 'Jon' + PDI + ': ' + FSI + 'msg ' + i + PDI, { screen: 'chat', params: { chatId: 'c1', from: 'jon' } }, { kind: 'message', at: now + i }));
+    const b4 = al.nextBanner(null, m4.slice(0, 1), 'en', { summary: 'New' });
+    const b4b = al.nextBanner(b4, m4.slice(1), 'en', { summary: 'New' });
+    ok(b4.title === 'Jon' && b4.text === 'msg 1' && b4b.title === 'Jon' && b4b.count === 4 && b4b.text === '4 new messages' && b4b.key === b4.key && b4b.userId === 'jon', 'C10) 4 quick messages from one chat: ONE banner that updates ("Jon · 4 new messages")');
+    const ten = Array.from({ length: 10 }, (_, i) => n('x' + i, 'Offer: SAR ' + i, { screen: 'chat', params: { chatId: 'c' + i } }));
+    const sb = al.startupBanner(ten, 'en', { summary: 'New notifications' });
+    ok(sb.type === 'summary' && sb.text === 'You have 10 new notifications' && sb.route.screen === 'notices' && al.startupBanner(ten.slice(0, 1), 'en', {}).type !== 'summary' && al.startupBanner([], 'en', {}) === null, 'C10) after logging in: 10 unread = ONE banner "You have 10 new notifications" (opens Alerts); one = that one; none = nothing');
+    ok(al.newNotificationsText(1, 'ar') === 'لديك إشعار جديد' && al.newNotificationsText(2, 'ar') === 'لديك إشعاران جديدان' && al.newNotificationsText(10, 'ar') === 'لديك 10 إشعارات جديدة' && al.newNotificationsText(11, 'ar') === 'لديك 11 إشعارًا جديدًا', 'C10) the right Arabic word for 1, 2, 3-10 and more');
+    // Read a chat, log out, log in: nothing appears (read alerts and alerts already shown are never shown again).
+    const readAll = m4.map((x) => ({ ...x, readAt: now }));
+    const shownIds = new Set(['x1', 'x2']);
+    const unseen = [...readAll, ...ten.slice(1, 3)].filter((x) => !x.readAt && !shownIds.has(x.id));
+    ok(al.startupBanner(unseen, 'en', {}) === null, 'C10) read a chat, log out, log in: nothing appears (read or already shown alerts never come back)');
+    ok(al.alertsFor([...m4, n('p', 'x', { screen: 'item', params: { itemId: 'i1' } })], { chatId: 'c1' }).length === 4 && al.alertsFor([n('p', 'x', { screen: 'item', params: { itemId: 'i1' } })], { itemId: 'i1' }).length === 1, 'C10) opening a chat (or a post, ticket or sale) marks all its alerts as read');
+    const rows = al.alertRows([...m4, ten[0]]);
+    ok(rows.length === 2 && rows.find((r) => r.key === 'chat:c1').all.length === 4, 'C10) the Alerts page groups the messages of one chat in one row');
+    ok(al.alertType({ text: { en: 'A warning from Village Marketplace: x' }, link: undefined }) === 'warning' && al.alertType({ text: { en: 'Your post Sofa was hidden. Tap to read why.' }, link: { screen: 'myPost', params: {} } }) === 'post_hidden' && al.alertRoute({ id: 'w', text: { en: 'Warning about your account: x' }, kind: 'warning', link: { screen: 'notices', params: { notice: 'warning', reason: 'spam' } } }).screen === 'adminNotice', 'C12) warnings, hidden posts, removed photos and suspensions open their own notice page (older warnings too)');
+    const sh = file('src/core/Shell.tsx');
+    ok(!/show\.forEach\(\(n\) => toast\(/.test(sh) && /startupBanner\(b\.pending/.test(sh) && /now - lastSound\.current < 4000/.test(sh) && /village-alerts-shown-/.test(sh) && /startBatch\(\)/.test(sh) && /ntUnderstand|ack: '1'/.test(sh), 'C10) never old alerts one by one; one banner after logging in, opening or coming back; sound at most every 4 seconds; shown alerts remembered per person; a new warning opens once');
+    const ab = file('src/ui/AlertBanner.tsx');
+    ok(/BANNER_MS = 4000/.test(ab) && /SlideInUp/.test(ab) && /motionReduced\(\)/.test(ab) && /translationY < -24/.test(ab) && /lines=\{1\}/.test(ab) && /UserAvatar/.test(ab), 'C11) the banner: photo or icon, bold name, one line cut with "…", time; slides down, closes by itself after 4 seconds or with a swipe up; Reduce Motion respected');
+    // C13. Bad words never in alerts (the server does it; the demo too).
+    ok(/if new\.flagged or public\.has_offensive\(new\.body\) then\n    en := 'sent a message'; ar := 'أرسل رسالة';/.test(sql) && /hasOffensive\(clean\)/.test(file('src/data/people.ts')), 'C13) an offensive message is hidden in the banner, the Alerts page and the phone notification ("Jon: sent a message")');
+    ok(/update public\.notifications set read_at = now\(\)\n  where user_id = auth\.uid\(\) and read_at is null and link ->> 'screen' = 'chat'/.test(sql), 'C10) mark_chat_read also marks that chat\'s alerts as read on the server (only the person\'s own)');
+    // D. Bugs.
+    const th = file('src/theme.ts');
+    const block = (name) => th.split('const ' + name)[1].split('};')[0];
+    const val = (b, k) => (b.match(new RegExp('\\b' + k + ": '(#[0-9A-Fa-f]{6})'")) ?? [])[1];
+    const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const aL = ratio(val(block('LIGHT'), 'avatarBg'), val(block('LIGHT'), 'avatarFg')), aD = ratio(val(block('DARK'), 'avatarBg'), val(block('DARK'), 'avatarFg'));
+    ok(aL >= 4.5 && aD >= 4.5 && /backgroundColor: showPhoto \? C\.card : bg \?\? C\.avatarBg/.test(file('src/ui/kit.tsx')), 'D14) the letter circle is readable in Light (' + aL.toFixed(1) + ':1) and Dark (' + aD.toFixed(1) + ':1), in the shared Avatar everywhere');
+    const dD = ratio(val(block('DARK'), 'disabledBg'), val(block('DARK'), 'disabledFg'));
+    ok(dD >= 4.5 && /const greyOff = !!disabled && !!C\.disabledBg;/.test(file('src/ui/kit.tsx')), 'D17) Dark: disabled buttons are grey with readable text (' + dD.toFixed(1) + ':1), still clearly disabled');
+    ok(L.t('rpBy', 'en', { n: 'ياسر' }) === 'Reported by ' + FSI + 'ياسر' + PDI && L.t('rpBy', 'ar', { n: 'Jon' }) === 'أبلغ: ' + FSI + 'Jon' + PDI && al.joinIso('Something else', 1, 'ياسر') === FSI + 'Something else' + PDI + ' · ' + FSI + '1' + PDI + ' · ' + FSI + 'ياسر' + PDI && al.splitSender(FSI + 'ياسر' + PDI + ': ' + FSI + 'Yes, it is still available.' + PDI).name === 'ياسر', 'D18) Arabic names in English lines and English in Arabic lines are kept apart with direction isolates (texts with names, joined lines, alerts)');
+    ok(/public\.bidi\(coalesce\(sender, ''\)\) \|\| ': ' \|\| public\.bidi\(en\)/.test(sql), 'D18) phone notifications keep the name and the message apart too (made on the server)');
+    // A5. Privacy and permissions.
+    const pr = require(path.join(dir, 'privacy.js')).PRIVACY;
+    ok(pr.en.sections[1].p.includes('a profile photo if you choose to add one') && pr.ar.sections[1].p.includes('وصورة شخصية إذا اخترت إضافتها') && pr.en.sections[3].p.includes('profile photo') && pr.ar.sections[3].p.includes('صورتك الشخصية') && pr.en.sections[5].p.includes('profile photo') && pr.ar.sections[5].p.includes('صورتك الشخصية'), 'A5) privacy sections 2, 4 and 6 mention the profile photo (app and website are the same text)');
+    ok(/profile photo/.test(JSON.parse(file('locales/en.json')).ios.NSCameraUsageDescription) && /صورة شخصية/.test(JSON.parse(file('locales/ar.json')).ios.NSPhotoLibraryUsageDescription), 'A5) the iPhone camera and photos permission texts mention the profile photo');
+    // A4b. After the Admin removes a photo, the file must really be deleted: storage's answer must contain it; once more if
+    // not; otherwise a clear message (the photo is off the profile, but the file may still be online).
+    {
+      const ts = require('typescript');
+      const js = ts.transpileModule(file('src/data/server/avatar.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
+      const stub = { '../core': { uuid: () => 'u', state: { db: { users: [] } } }, '../../ui/avatarMath': { avatarPath: () => '' }, './client': { sb: () => ({}), errorKind: () => 'other' }, './sync': { apply() {}, net: () => ({}) }, './photos': { pathFromUrl: () => null, POST_BUCKET: 'post-photos', publicUrl: (p) => p, uploadFile: async () => {} } };
+      const mod = { exports: {} };
+      new Function('module', 'exports', 'require', js)(mod, mod.exports, (r) => stub[r] ?? {});
+      const P = 'u1/avatar-11111111-1111-4111-8111-111111111111.jpg';
+      const run = async (answers) => { let calls = 0; const okd = await mod.exports.removeAndCheck(P, async () => { const a = answers[calls++]; if (a instanceof Error) throw a; return a; }); return { okd, calls }; };
+      const a = await run([{ data: [{ name: P }], error: null }]);
+      const b = await run([{ data: [], error: null }, { data: [{ name: P }], error: null }]);
+      const c = await run([{ data: [], error: null }, { data: [], error: null }]);
+      const d = await run([new Error('network'), { data: [{ name: P }], error: null }]);
+      const e = await run([{ data: [{ name: 'other.jpg' }], error: null }, { data: null, error: { message: 'x' } }]);
+      ok(a.okd && a.calls === 1 && b.okd && b.calls === 2 && !c.okd && c.calls === 2 && d.okd && !e.okd && e.calls === 2, 'A4b) after the Admin removes a photo, the file counts as deleted only if storage\'s answer contains it; otherwise it tries once more');
+    }
+    ok(/if \(old && !\(await removeAndCheck\(old\)\)\) return 'file_kept';/.test(file('src/data/server/avatar.ts')) && /'file_kept'\].includes\(r\)/.test(file('src/data/adminActions.ts')) && /res === 'file_kept'.*avFileKept/.test(file('src/screens/madminreports.tsx')) && /res === 'file_kept'.*avFileKept/.test(file('src/screens/madmin.tsx')), 'A4b) if the file is still there after two tries, the Admin sees a clear message (report page and person page)');
+    ok(/create policy "post photos: admin sees profile photos" on storage\.objects for select to authenticated\n  using \(bucket_id = 'post-photos' and public\.is_admin\(\) and split_part\(name, '\/', 2\) like 'avatar-%'\);/.test(file('supabase/setup.sql')) && file('supabase/setup.sql') === file('supabase/migrations/20261224000000_marketplace.sql'), 'A4b) setup.sql (and the migration copy) let the Admin see profile photo files, so deleting one really deletes it');
+    // No text key is written twice in different tables (a later one would silently replace the first).
+    const seen = {};
+    fsx.readdirSync(path.join(root, 'src')).filter((x) => /^strings\d*\.ts$|^i18n\.ts$/.test(x)).forEach((x) => { for (const m of file('src/' + x).matchAll(/^  ([a-zA-Z0-9_]+): \{ en:/gm)) (seen[m[1]] = seen[m[1]] || []).push(x); });
+    const twice = Object.keys(seen).filter((k) => seen[k].length > 1 && seen[k].includes('strings13.ts'));
+    ok(twice.length === 0, 'no new text replaces an older one by mistake' + (twice.length ? ': ' + twice.join(', ') : ''));
+  })();
+
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------
   const cs = require('./check-strings.js');
   const cr = cs.check(cs.loadTable(dir), path.join(__dirname, '..', 'src'));

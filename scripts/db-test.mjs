@@ -73,7 +73,7 @@ if (!noPath.rows.length) pass('every server function has a fixed search_path'); 
 // Logged-out visitors (anon) have no table rights at all.
 const anonGrants = await db.query(`select table_name, privilege_type from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public'`);
 if (!anonGrants.rows.length) pass('logged-out visitors have no access to any table'); else fail('anon grants: ' + JSON.stringify(anonGrants.rows));
-const anonExec = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') and p.proname not in ('check_signup_phone', 'public_settings', 'public_post_rows', 'public_profile', 'public_catalog')`);
+const anonExec = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') and p.proname not in ('check_signup_phone', 'public_settings', 'public_post_rows', 'public_profile', 'public_catalog', 'public_avatars')`);
 if (!anonExec.rows.length) pass('logged-out visitors can call no server function except the sign-up phone check and the safe browsing functions (public_settings, public_post_rows, public_profile, public_catalog)'); else fail('anon can call: ' + anonExec.rows.map((r) => r.proname).join(', '));
 const phoneCopy = await db.query(`select (select count(*) from public.private_phones where phone = '+966599999999')::int as n, (select count(*) from auth.users where raw_user_meta_data ? 'phone')::int as m`);
 if (phoneCopy.rows[0].n === 1 && phoneCopy.rows[0].m === 0) pass('the phone from sign-up is kept only in private_phones (not in the login account\'s extra data)'); else fail('phone copy: ' + JSON.stringify(phoneCopy.rows[0]));
@@ -234,6 +234,14 @@ await db.exec(`drop trigger if exists test_break on public.posts; drop function 
   else fail('upgrade: new chat type / sale columns wrong: ' + JSON.stringify(kk));
   const sett = await up.query(`select count(*)::int n from public.settings where key in ('profile_required', 'push_enabled')`);
   if (sett.rows[0].n === 2) pass('upgrade: the new settings were added (profile_required on, push_enabled off)'); else fail('upgrade: new settings missing');
+  // Profile photos and alert kinds: the new optional fields exist, and the functions the app you have now uses still work.
+  {
+    const r = (await up.query(`select (select count(*) from information_schema.columns where table_schema = 'public' and ((table_name = 'profiles' and column_name = 'avatar_path') or (table_name = 'notifications' and column_name = 'kind')))::int c,
+      (select count(*) from pg_proc where proname in ('admin_read_chat', 'admin_warn', 'admin_suspend', 'admin_close_report', 'mark_chat_read', 'public_profile', 'set_my_avatar', 'admin_read_chat_v2', 'public_avatars'))::int f,
+      (select count(*) from public.profiles where avatar_path is not null)::int a`)).rows[0];
+    if (r.c === 2 && r.f === 9 && r.a === 0) pass('upgrade: profile photos and alert kinds were added (all optional, nobody has a photo yet); the functions the current app uses are still there');
+    else fail('upgrade: photo/alert fields or old functions missing: ' + JSON.stringify(r));
+  }
   // An old post (from before the upgrade) gets a word Admin adds now: changing its price and removing it still work.
   try {
     await up.exec(`insert into public.blocked_words (word) values ('lamp');

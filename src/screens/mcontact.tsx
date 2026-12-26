@@ -18,6 +18,7 @@ import { Icon } from '../ui/Icon';
 import { Btn, Card, Chip, ChipRow, Empty, Field, Header, Notice, Pic, Screen, Segments, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
 import { PhotoSheet } from './shared';
+import { useAlertsRead } from '../core/useAlertsRead';
 
 async function copyText(s: string) {
   try {
@@ -262,7 +263,7 @@ function TicketView({ ticketId, admin }: { ticketId: string; admin?: boolean }) 
     </Screen>
   );
 }
-export const TicketThread = ({ params }: ScreenProps) => <TicketView ticketId={params.ticketId} />;
+export const TicketThread = ({ params }: ScreenProps) => { useAlertsRead({ ticketId: params.ticketId }); return <TicketView ticketId={params.ticketId} />; };
 export const AdminTicket = ({ params }: ScreenProps) => <TicketView ticketId={params.ticketId} admin />;
 
 export function AdminTickets(_: ScreenProps) {

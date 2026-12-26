@@ -17,6 +17,7 @@ import { C } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Avatar, Btn, Empty, Header, Screen, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
+import { UserAvatar } from '../ui/UserAvatar';
 
 /** Block someone: "Block Ahmed? …" [Block] [Cancel], then "Do you also want to report this user?". */
 export function useBlockFlow() {
@@ -55,7 +56,7 @@ export function BlockedUsers(_: ScreenProps) {
         const name = names[id] || db.users.find((u) => u.id === id)?.name || L.t('bUser');
         return (
           <View key={id} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
-            <Avatar name={name} size={42} />
+            <UserAvatar userId={id} name={name} size={42} />
             <View style={{ flex: 1 }}><T size={16} w="s">{name}</T></View>
             <Btn small v="outline" title={L.t('bUnblock')} onPress={() => { repo.unblockUser(me, id); app.toast(L.t('bUnblocked')); }} />
           </View>

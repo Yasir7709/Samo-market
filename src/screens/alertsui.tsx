@@ -12,7 +12,9 @@ import { useDB } from '../data/repo';
 import type { NotifPrefs } from '../data/types';
 import { ago } from '../i18n';
 import { C } from '../theme';
-import { Icon } from '../ui/Icon';
+import { Icon, IconName } from '../ui/Icon';
+import { alertRoute, alertRows, bannerFor, iso, newMessagesText } from '../data/alerts';
+import { UserAvatar } from '../ui/UserAvatar';
 import { Btn, Card, Empty, Header, LinkBtn, Screen, SwitchRow, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
 
@@ -41,25 +43,42 @@ export function BellBtn({ size = 44 }: { size?: number }) {
   );
 }
 
-/** Alerts: newest first; unread ones are bold with a dot; tapping one opens the right page. */
+const ROW_ICONS: Record<string, IconName> = { hold: 'clock', sale: 'tag', offer: 'tag', ticket: 'chat', warning: 'info', photo_removed: 'image', suspended: 'shield', post_hidden: 'x', saved_search: 'search', other: 'bell', message: 'chat' };
+/**
+ * Alerts: newest first. Every row has an icon or the person's photo, a bold title, the text, the time and a dot when
+ * unread. The messages of one chat are one row (with the number and the newest message); tapping opens the chat.
+ */
 export function AlertsPage(_: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
   const me = app.session.userId!;
-  const list = db.notices.filter((n) => n.userId === me).slice().sort((a, b) => b.at - a.at);
+  const list = db.notices.filter((n) => n.userId === me);
+  const rows = alertRows(list);
   const unread = list.filter((n) => !n.readAt).length;
+  const titles: Record<string, string> = { hold: L.t('atHold'), sale: L.t('atSale'), offer: L.t('atOffer'), ticket: L.t('atTicket'), warning: L.t('ntWarnTitle'), photo_removed: L.t('ntPhotoTitle'), suspended: L.t('ntSuspTitle'), post_hidden: L.t('ntHiddenTitle'), saved_search: L.t('atSaved'), other: L.t('mAlerts'), message: L.t('atMessage') };
   return (
     <Screen header={<Header title={L.t('mAlerts')} right={unread ? <LinkBtn title={L.t('aMarkAll')} color={C.primary} onPress={() => alertsApi.markAllRead(me)} /> : undefined} />}>
-      {list.length ? list.map((n) => (
-        <Pressable key={n.id} onPress={() => { alertsApi.markRead([n.id]); app.openLink(n.link); }} style={({ pressed }) => ({ flexDirection: L.row, gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border, opacity: pressed ? 0.7 : 1 })}>
-          <View style={{ width: 10, paddingTop: 7 }}>{!n.readAt ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: C.btn }} /> : null}</View>
-          <View style={{ flex: 1 }}>
-            <T size={15} w={n.readAt ? 'r' : 'b'} color={n.readAt ? C.sub : C.ink} auto>{L.tr(n.text)}</T>
-            <T size={12} color={C.sub}>{`${ago(n.at, L.lang)}${!n.readAt ? ' · ' + L.t('aNew') : ''}`}</T>
-          </View>
-        </Pressable>
-      )) : <Empty text={L.t('noNotices')} icon="bell" />}
+      {rows.length ? rows.map((r) => {
+        const b = bannerFor(r.newest, L.lang, titles);
+        const isUnread = r.unread > 0;
+        const text = r.all.length > 1 && b.type === 'message' ? `${newMessagesText(r.all.length, L.lang)} · ${iso(b.text)}` : b.text;
+        const icon = ROW_ICONS[b.type] ?? 'bell';
+        const warn = b.type === 'warning' || b.type === 'suspended';
+        return (
+          <Pressable key={r.key} onPress={() => { alertsApi.markRead(r.all.filter((n) => !n.readAt).map((n) => n.id)); const to = alertRoute(r.newest); if (to) app.openLink(to); }} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: L.row, alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border, opacity: pressed ? 0.7 : 1 })}>
+            {b.userId ? <UserAvatar userId={b.userId} name={b.title} size={44} /> : (
+              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: warn ? C.errBg : C.selBg, alignItems: 'center', justifyContent: 'center' }}><Icon name={icon} size={20} color={warn ? C.brown : C.primary} /></View>
+            )}
+            <View style={{ flex: 1 }}>
+              <T size={15} w="b" color={isUnread ? C.ink : C.sub} lines={1} auto>{b.title}</T>
+              <T size={14} color={isUnread ? C.ink : C.sub} lines={2} auto>{text}</T>
+              <T size={12} color={C.sub}>{`${ago(r.newest.at, L.lang)}${isUnread ? ' · ' + L.t('aNew') : ''}`}</T>
+            </View>
+            <View style={{ width: 10, alignItems: 'center' }}>{isUnread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: C.btn }} /> : null}</View>
+          </Pressable>
+        );
+      }) : <Empty text={L.t('noNotices')} icon="bell" />}
     </Screen>
   );
 }

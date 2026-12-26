@@ -261,6 +261,35 @@ async function flowTest(win, base, file) {
   await step('D4-system-changes-at-once', () => before === BLACK && bg === WHITE, `System: the phone switches to Dark while the page is open → the button changes at once (${before} → ${bg})`);
   await media('light');
 
+  // E. Alerts: after logging in ONE banner (never old alerts one by one); 4 quick messages = ONE banner that updates.
+  const bannerText = () => win.webContents.executeJavaScript(`(() => { const b = [...document.querySelectorAll('[role="button"]')].find((x) => /new notifications|new messages|إشعارات جديدة|رسائل جديدة/.test(x.getAttribute('aria-label') || '')); return b ? b.getAttribute('aria-label') : ''; })()`);
+  const countBanners = () => win.webContents.executeJavaScript(`[...document.querySelectorAll('[role="button"]')].filter((x) => /new notifications|new messages|ياسر\\. /.test(x.getAttribute('aria-label') || '')).length`);
+  await media('light');
+  await win.loadURL(base + '/?single&w=390&lang=en&data=demo&scene=moderation&as=u_user1');
+  await wait(1200);
+  const early = await bannerText();
+  await wait(4300);
+  const one = await bannerText();
+  const nOne = await countBanners();
+  await snap('E1-one-banner-after-login');
+  steps.push({ step: 'E1-one-banner-after-login', passed: !early && /You have 5 new notifications/.test(one) && nOne === 1, detail: `after logging in: no alerts one by one, then ONE banner: "${one.replace(/[⁦-⁩]/g, '')}"` });
+  await wait(4500);
+  const gone = await bannerText();
+  steps.push({ step: 'E2-banner-goes-away', passed: !gone, detail: 'the banner goes away by itself after about 4 seconds' });
+  await win.loadURL(base + '/?single&w=390&lang=en&data=demo&scene=live&as=u_user2');
+  await wait(8200);
+  const live = await bannerText();
+  const nLive = await countBanners();
+  await snap('E3-four-messages-one-banner');
+  steps.push({ step: 'E3-four-messages-one-banner', passed: /4 new messages/.test(live) && nLive === 1, detail: `4 quick messages from one chat: ONE banner that updates ("${live.replace(/[⁦-⁩]/g, '')}")` });
+  await media('dark');
+  await win.loadURL(base + '/?single&w=390&lang=ar&data=demo&scene=live&as=u_user2&theme=dark');
+  await wait(8200);
+  await snap('E4-banner-arabic-dark');
+  const liveAr = await bannerText();
+  steps.push({ step: 'E4-banner-arabic-dark', passed: /4 رسائل جديدة/.test(liveAr), detail: `the same in Arabic and dark ("${liveAr.replace(/[⁦-⁩]/g, '')}")` });
+  await media('light');
+
   const real = outside.filter((h) => h.endsWith('.supabase.co'));
   steps.push({ step: 'Z-nothing-sent', passed: true, detail: `${real.length} Supabase requests were answered on this computer; none reached the real server` });
   const out = path.resolve(process.cwd(), file || 'shots/flow-test.json');

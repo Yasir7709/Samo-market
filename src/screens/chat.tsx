@@ -26,6 +26,9 @@ import { marketRepo, quickQuestions } from '../data/market';
 import { TrLink, useTitle } from './bits';
 import type { ScreenProps } from './registry';
 import { PhotoSheet } from './shared';
+import { UserAvatar } from '../ui/UserAvatar';
+import { useAlertsRead } from '../core/useAlertsRead';
+import { joinIso } from '../data/alerts';
 
 /** Hours and minutes left, like "1:42". */
 export function hm(msLeft: number) {
@@ -98,7 +101,7 @@ function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
   return (
     <Pressable onPress={() => app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
       {direct || (hold && iSell) ? (
-        <Avatar name={otherName} size={60} bg={hold ? C.primary : C.ink} />
+        <UserAvatar userId={otherId} name={otherName} size={60} bg={hold ? C.primary : undefined} color={hold ? C.onPrimary : undefined} />
       ) : closed ? (
         <View style={{ width: 60, height: 60, borderRadius: 10, backgroundColor: C.tab, alignItems: 'center', justifyContent: 'center' }}><Icon name="chat" size={24} color={C.sub} /></View>
       ) : paused ? <NoPic icon="pause" /> : loading ? <NoPic loading /> : gone ? <NoPic icon="gone" /> : <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={60} h={60} radius={10} />}
@@ -285,6 +288,8 @@ export function ChatThread({ params }: ScreenProps) {
   useEffect(() => {
     if (c && !readOnly && holdStart && (c.readBy[me] ?? 0) < holdStart) chatApi.markRead(c.id, me);
   }, [holdStart]);
+  // Opening the chat marks all its alerts as read (the server does the same in mark_chat_read).
+  useAlertsRead({ chatId: c?.id ?? params.chatId }, !readOnly);
   useEffect(() => {
     if (c && !readOnly) repo.markRead(c.id, me);
     setTimeout(() => sv.current?.scrollToEnd({ animated: false }), 50);
@@ -331,7 +336,7 @@ export function ChatThread({ params }: ScreenProps) {
   const onHold = !direct && it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
   const iSell = c.sellerId === me;
   const agreed = onHold && it?.offer && it.offer.buyerId === c.buyerId ? it.offer.price : null;
-  const holdLine = onHold ? (iSell ? `${L.t('hHeldBy', { n: firstName(repo.user(c.buyerId)?.name) || L.t('bUser') })} · ${L.t('hLeft', { t: countdown(it!.hold!.until - clockNow()) })}` : `${L.t('onHold')} · ${countdown(it!.hold!.until - clockNow())}`) : it?.status === 'sold' ? L.t('sold') : null;
+  const holdLine = onHold ? (iSell ? `${joinIso(L.t('hHeldBy', { n: firstName(repo.user(c.buyerId)?.name) || L.t('bUser') }))} · ${L.t('hLeft', { t: countdown(it!.hold!.until - clockNow()) })}` : `${L.t('onHold')} · ${countdown(it!.hold!.until - clockNow())}`) : it?.status === 'sold' ? L.t('sold') : null;
   // A direct message has no offers, hold, item card or item quick replies.
   const quick = direct ? [] : unsentQuick(quickQuestions(it, c.buyerId === me, !!onHold), c, me).map((x) => L.tr(x));
   const canOffer = !direct && canSend && c.buyerId === me && it?.status === 'active';
@@ -347,7 +352,7 @@ export function ChatThread({ params }: ScreenProps) {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} {...closeOnTap}>
       <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
-        <Header title={otherName} sub={direct ? L.t('dDirect') : undefined} onTitlePress={canOpenProfile && !readOnly ? openProfile : undefined} titleLabel={L.t('cViewProfile')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
+        <Header leading={otherId !== 'deleted' ? <UserAvatar userId={otherId} name={otherName} size={34} onPress={canOpenProfile && !readOnly ? openProfile : undefined} /> : undefined} title={otherName} sub={direct ? L.t('dDirect') : undefined} onTitlePress={canOpenProfile && !readOnly ? openProfile : undefined} titleLabel={L.t('cViewProfile')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (
           <Pressable onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', marginHorizontal: PAD, padding: 10, backgroundColor: C.card, borderRadius: 12 }}>
             <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={48} h={48} radius={8} />

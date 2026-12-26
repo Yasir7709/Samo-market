@@ -9,6 +9,7 @@ import type { AreaId, Condition, DB, Item, ItemCategory, PayMethod, Pic } from '
 import { alertSavedSearches } from './market';
 import { blockedWith, chatStateOf, privacyRepo, sellerSuspended } from './privacy';
 import { hasContactInfo } from './contact';
+import { hasOffensive } from './offensive';
 
 export type ItemForm = { title: string; price: number; condition: Condition; category: ItemCategory; description: string; area: AreaId; leavingSoon: boolean; photos: Pic[]; issue?: string };
 
@@ -219,8 +220,13 @@ export const peopleRepo = {
       const to = from === c.buyerId ? c.sellerId : c.buyerId;
       if (d.users.find((u) => u.id === to)?.blocked.includes(from)) return;
       const sender = d.users.find((u) => u.id === from);
-      const short = clean.length > 60 ? clean.slice(0, 57) + '…' : clean || 'Photo';
-      notify(d, to, { en: `${sender?.name ?? ''}: ${short}`, ar: `${sender?.name ?? ''}: ${short}` }, { screen: 'chat', params: { chatId } });
+      // The same rules as the server: an offensive message is hidden in the alert too ("Jon: sent a message"), and the
+      // name and message are kept apart (direction isolates) so Arabic and English mix in the right order.
+      const bad = !!clean && hasOffensive(clean);
+      const short = clean.length > 60 ? clean.slice(0, 57) + '…' : clean;
+      const nm = `\u2068${sender?.name ?? ''}\u2069`;
+      const body = (t: string) => `\u2068${t}\u2069`;
+      notify(d, to, { en: `${nm}: ${body(bad ? 'sent a message' : short || 'Photo')}`, ar: `${nm}: ${body(bad ? 'أرسل رسالة' : short || 'صورة')}` }, { screen: 'chat', params: { chatId, from } }, 'message');
     });
   },
   markRead(chatId: string, userId: string) {

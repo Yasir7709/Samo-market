@@ -22,6 +22,7 @@ import { C, F, PAD } from '../theme';
 import { Btn, Card, Field, Header, LinkBtn, Pic, Screen, T } from '../ui/kit';
 import { Stars } from './bits';
 import type { ScreenProps } from './registry';
+import { useAlertsRead } from '../core/useAlertsRead';
 
 function useTyping() {
   const [kb, setKb] = useState(false);
@@ -39,6 +40,7 @@ export function BuyerSaleHost() {
   const app = useApp();
   const db = useDB();
   const open = useSaleWindow();
+  useAlertsRead({ saleId: open ?? undefined }, !!open);
   const typing = useTyping();
   const me = app.session.userId;
   const waiting = purchasesOf(db, me).filter((p) => p.prompt);
@@ -183,6 +185,7 @@ export function SaleClaim({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  useAlertsRead({ saleId: params.saleId });
   const [busy, setBusy] = useState(false);
   const sale = db.sales.find((s) => s.id === params.saleId);
   const it = sale ? db.items.find((x) => x.id === sale.itemId) : undefined;

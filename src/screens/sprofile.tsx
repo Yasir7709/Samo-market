@@ -17,6 +17,7 @@ import { C } from '../theme';
 import { Avatar, Btn, Card, Field, Header, Screen, Sheet, T } from '../ui/kit';
 import { PhoneField, phoneMessage } from '../ui/PhoneField';
 import type { ScreenProps } from './registry';
+import { ProfilePhotoEditor } from './avatar';
 
 const setMessage = (L: ReturnType<typeof useL>, r: PhoneSet) =>
   r === 'used' ? L.t('phUsed') : r === 'invalid' ? L.t('phInvalid') : r === 'wrong_password' || r === 'reauth' ? L.t('phWrongPassword') : r === 'offline' ? L.t('sOffline') : L.t('sError');
@@ -55,7 +56,7 @@ export function ServerEditProfile(_: ScreenProps) {
   };
   return (
     <Screen header={<Header title={L.t('editProfile')} />} footer={<Btn title={L.t('save')} disabled={!name.trim() || hasContactInfo(name)} onPress={save} />}>
-      <View style={{ alignItems: 'center', marginVertical: 8 }}><Avatar name={name || '?'} size={72} /></View>
+      <ProfilePhotoEditor />
       <Field label={L.t('sFirstName')} value={name} onChangeText={setName} maxLength={40} />
       <T size={13} w={hasContactInfo(name) ? 's' : 'r'} color={hasContactInfo(name) ? C.brown : C.sub} style={{ marginTop: 6 }}>{hasContactInfo(name) ? L.t('pNoContact') : L.t('sFirstNameHint')}</T>
       <Card style={{ marginTop: 18 }}>

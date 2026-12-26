@@ -126,6 +126,8 @@ export function toUser(p: any, priv?: any, prev?: User): User {
     suspended: priv?.suspended_at ? { reason: priv.suspend_note ?? '', at: ms(priv.suspended_at) } : p.id === me ? prev?.suspended : undefined,
     warnings: Array.isArray(priv?.warnings) ? priv.warnings.map((w: any) => ({ at: ms(w.at), note: String(w.note ?? ''), by: String(w.by ?? '') })) : prev?.warnings,
     soldCount: p.sold_count ?? 0, ratingN: p.rating_count ?? 0, ratingAvg: p.rating_count ? Math.round((p.rating_sum / p.rating_count) * 10) / 10 : 0,
+    // The profile photo (a new file name for every new photo, so a phone never shows an old one).
+    avatar: p.avatar_path !== undefined ? (p.avatar_path ? publicUrl(p.avatar_path) : undefined) : prev?.avatar,
   };
 }
 function acceptedOffer(postId: string): Item['offer'] {
@@ -183,7 +185,7 @@ function toSale(s: any, price?: any): Sale {
   };
 }
 const toReview = (r: any): Review => ({ id: r.id, target: 'user', targetId: r.to_id, byUserId: r.from_id ?? 'deleted', ref: r.sale_id, stars: r.stars, text: textOf(r.body || ' '), at: ms(r.created_at) });
-const toNotice = (n: any): Notice => ({ id: n.id, userId: n.user_id, text: { en: n.text_en, ar: n.text_ar }, at: ms(n.created_at), link: n.link ?? undefined, readAt: ms(n.read_at) || undefined });
+const toNotice = (n: any): Notice => ({ id: n.id, userId: n.user_id, text: { en: n.text_en, ar: n.text_ar }, at: ms(n.created_at), link: n.link ?? undefined, readAt: ms(n.read_at) || undefined, kind: n.kind ?? undefined });
 const toReport = (r: any): Report => ({ id: r.id, kind: r.kind, targetId: r.target_id, by: r.reporter_id ?? 'deleted', reason: r.reason, note: r.note ?? undefined, at: ms(r.created_at), status: r.status, chatId: r.chat_id ?? undefined });
 const toModeration = (m: any) => ({ reason: m.reason as HideReason, message: m.message ?? '', at: ms(m.hidden_at), reviewRequestedAt: ms(m.review_requested_at) || undefined });
 const ticketPhoto = (p: string) => 'ticket:' + p;
@@ -442,7 +444,7 @@ async function loadAdmin(d: DB) {
   d.blockCounts = Object.fromEntries(counts.map((x) => [x.user_id, Number(x.blocked_by)]));
   const priv = new Map(privs.map((p) => [p.user_id, p]));
   putUsers(d, profiles.map((p) => toUser(p, priv.get(p.id), d.users.find((u) => u.id === p.id))));
-  d.reports = reports.map((r) => ({ ...toReport(r), closedNote: reviewOf.get(r.id)?.note ?? undefined }));
+  d.reports = reports.map((r) => ({ ...toReport(r), closedNote: reviewOf.get(r.id)?.note ?? undefined, closedAt: ms(reviewOf.get(r.id)?.reviewed_at) || undefined }));
   d.adminLog = actions.map((a) => ({ id: a.id, at: ms(a.created_at), adminId: a.admin_id ?? '', action: a.action, detail: a.detail ?? '' }));
   await withPostRows(posts, d);
 }
@@ -454,6 +456,21 @@ export async function adminStats(days: number | null) {
   return data as { new_users: number; users: number; active_posts: number; new_posts: number; sold: number; sold_total: number; chats: number; open_reports: number; store_interest: number; top_categories: { category: string; n: number }[] };
 }
 
+/** Admin reads a reported chat with who wrote what and which messages are offensive (only reported chats; recorded each time). */
+export async function adminReadChatV2(chatId: string): Promise<Chat | null> {
+  const { data, error } = await sb().rpc('admin_read_chat_v2', { p_chat: chatId });
+  if (error) throw error;
+  const list = (data ?? []) as any[];
+  if (!list.length) return null;
+  const r0 = list[0];
+  const people = await fetchProfiles([r0.buyer_id, r0.seller_id].filter((x) => x && !state.db.users.some((u) => u.id === x)));
+  if (people.length) apply((d) => putUsers(d, people));
+  const messages: Message[] = list.filter((r) => r.id).map((r) => {
+    const photos: string[] = (r.photos ?? []).map((x: string) => 'chat:' + x);
+    return { id: r.id, from: r.sender_id ?? 'deleted', text: r.body ?? '', at: ms(r.created_at), photo: photos[0], photos: photos.length > 1 ? photos : undefined, offer: r.offer_amount != null ? { amount: Number(r.offer_amount), status: r.offer_status } : undefined, flagged: !!r.flagged } as Message;
+  });
+  return { id: chatId, itemId: r0.post_id ?? '', buyerId: r0.buyer_id ?? 'deleted', sellerId: r0.seller_id ?? 'deleted', messages, readBy: {}, kind: 'post' } as unknown as Chat;
+}
 /** Admin opens a reported chat (the server checks it was reported and records each time). Not kept on the phone. */
 export async function adminReadChat(chatId: string): Promise<Chat | null> {
   const { data, error } = await sb().rpc('admin_read_chat', { p_chat: chatId });
@@ -493,7 +510,7 @@ export function withVisitorRows(list: any[]): Item[] {
         rememberTranslation(r.description, t.description, lang as any);
         rememberTranslation(r.issue, t.issue, lang as any);
       });
-      const u = toUser({ id: r.seller_id, first_name: r.seller_name, created_at: r.seller_since, rating_sum: r.seller_rating_sum, rating_count: r.seller_rating_count, sold_count: r.seller_sold_count, area: r.area, lang: 'ar' });
+      const u = toUser({ id: r.seller_id, first_name: r.seller_name, created_at: r.seller_since, rating_sum: r.seller_rating_sum, rating_count: r.seller_rating_count, sold_count: r.seller_sold_count, area: r.area, lang: 'ar' }, undefined, d.users.find((x) => x.id === r.seller_id));
       putUsers(d, [u]);
       const it = toItem(side.posts.get(r.id), d);
       putItems(d, [it]);
@@ -507,7 +524,20 @@ export async function visitorPosts(args: Record<string, any>): Promise<any[]> {
   if (error) throw error;
   const list = (data ?? []) as any[];
   withVisitorRows(list);
+  loadAvatars(list.map((r) => r.seller_id));
   return list;
+}
+/** Profile photos of these people (visitors; people who blocked each other and suspended people get none). */
+export async function loadAvatars(ids: string[]) {
+  const want = [...new Set(ids.filter(Boolean))].slice(0, 200);
+  if (!want.length) return;
+  try {
+    const { data } = await sb().rpc('public_avatars', { p_ids: want });
+    const got = new Map(((data ?? []) as any[]).map((x) => [x.id, x.avatar_path]));
+    apply((d) => { d.users = d.users.map((u) => (want.includes(u.id) ? { ...u, avatar: got.get(u.id) ? publicUrl(got.get(u.id)) : undefined } : u)); });
+  } catch {
+    // the letter is shown instead
+  }
 }
 /** Categories for visitors. */
 export async function loadVisitor() {

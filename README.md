@@ -87,6 +87,114 @@ Help and Terms show your new terms exactly, in both languages (numbered headings
 13. **Messages:** empty messages (no text and no photo) are refused; alerts show prices like "SAR 300".
 Each point has its own checks in `supabase/tests/security_check.sql` (223 checks in total) and in the app tests (245); the old faulty rules for points 1 and 7 were put back on purpose in a test copy and the checks caught them.
 
+### Profile photos, Admin reports, better alerts and small bugs (27 December 2026)
+Nothing was run on your real Supabase. No keys or passwords are in the project.
+
+**Your steps, in order**
+1. **SQL:** Supabase → SQL Editor → paste all of `supabase/setup.sql` → Run.
+   - It is safe on your current database: it deletes nothing, resets nothing, and existing accounts keep working.
+   - The app version you have now keeps working after you run it and before you install the new one. The old functions stay; the new ones have new names.
+   - Then run `supabase/tests/security_check.sql`. "ALL 492 SECURITY CHECKS PASSED" means it is good. It saves nothing, and real data never changes the result.
+2. **Functions:** none need to be deployed again. `send-push`, `translate` and `apple-auth` did not change.
+   - Alerts are now written on the server with the offensive words hidden and the name kept apart, so phone notifications get this without changing `send-push`.
+3. **App Store Connect → App Privacy:** "Photos or Videos" is already declared, linked to the person, for App Functionality, and not used for tracking. It now also covers the optional profile photo, so nothing new to add. The privacy manifest already lists photos.
+
+**Fix (27 December 2026):** the Admin could delete a removed profile photo file but not see it, so storage deleted nothing and gave no error. `setup.sql` (and the migration copy) now adds the rule "post photos: admin sees profile photos" (Admin, post-photos, files named `avatar-…` only). The app now checks that storage's answer contains the deleted file, tries once more if not, and otherwise tells the Admin the file may still be online. Security check PH4b: a normal user can't delete that file and the Admin can (492 checks). Without the new rule this check fails.
+
+**A. Profile photos**
+- In Me → Edit profile there is a round photo with Add photo / Change photo / Remove photo, and the line "Everyone can see this photo." / "يمكن للجميع رؤية هذه الصورة.".
+- The person takes a photo or chooses one, then moves and zooms it inside a circle (with pinch or the − / + buttons).
+- It is completely optional: never asked at sign-up and never taken from Apple or Google. Remove photo brings back the letter circle.
+- The photo is made 400 × 400 px, JPEG, about 40 KB, as a new file. Making a new file drops the location and other hidden data.
+- Every new photo has a new name (`<user id>/avatar-<uuid>.jpg` in the public post-photos storage, the person's own folder), so phones never show an old copy. The old file is deleted only after the new one is saved, and after Remove photo. Photos are cached on the phone.
+- It is shown wherever the letter circle was: profile, seller on a post, chats, chat header, ratings, buyer list and Admin pages. Tapping it on a profile opens it bigger. If it can't load, the letter shows.
+- **Server** (`set_my_avatar`): a person can set only their own photo, only a file in their own folder, never a web link or another person's file.
+  - A suspended person can't add or change a photo (removing it always works).
+  - At most 10 changes a day.
+  - People who blocked each other don't see each other's photo.
+  - Visitors see photos through `public_avatars` and `public_profile` (never a suspended person's photo).
+  - Nothing deletes photo files automatically. Deleting the account deletes the profile and the photo files with the person's folder, as before.
+- **Safety:**
+  - "Bad profile photo" / "صورة شخصية غير لائقة" is in the profile report list.
+  - Admin can remove a photo with a reason on the person's page and on the report page (`admin_remove_avatar`). The person gets a notice, and it is written in the Admin log.
+- **Privacy** (app = website): sections 2, 4 and 6 now mention the profile photo. The iPhone camera and photos texts mention it too (Arabic and English).
+
+**B. Admin reports**
+- **The list:** Open (n) / Closed (n) tabs, with Open first.
+  - Each card shows the photo or avatar, the name or post title, the reason in words, who reported it and how long ago.
+  - Several open reports about one person or post become one card with the number.
+  - Reports open longer than 12 hours show "Waiting 12+ hours" and come first.
+- **The report page:**
+  - What was reported: the post (photos, title, price, status, View post) or the person (photo, area, member since, items sold, rating, View profile).
+  - Each reason and the reporter's own note, and who reported it (link).
+  - The person's history: earlier reports, warnings, how many people blocked them, and whether they are suspended.
+  - "Read the reported chat" when there is one. Reports and blocks made from a chat keep that chat.
+- **Actions:** Hide post, Remove photo, Warn, Suspend / Unsuspend, No problem found.
+  - Each opens ready reasons (Scam, Not as described, Not allowed item, Bad behaviour, Spam, Other) and an optional text. "Other" needs text.
+  - Suspend asks to confirm. Warn shows the exact text the person will receive.
+  - After it works, the report closes itself with a note, e.g. "Warned: Bad behaviour". With several open reports, the app asks "Close all n reports?".
+  - If an action fails, the report stays open with a clear message.
+  - The Admin can never warn, suspend or remove the photo of himself; the server checks too (`admin_warn_user`, `admin_suspend_user`, `admin_remove_avatar`, and the old `admin_warn` now also refuses it).
+- **Reading a reported chat** (`admin_read_chat_v2`, still read only, only reported chats, recorded each time):
+  - The buyer's messages are on one side and the seller's on the other, in different colours, with names above each group.
+  - The title shows both names, and the reported person is marked "Reported" / "مُبلَّغ عنه".
+  - Offensive messages are shown with an "Offensive" mark.
+- **Closed reports** show what was done, the note and the date. Warn, Suspend and Unsuspend stay on the person's page.
+
+**C. Alerts**
+- **Opening a chat** marks all that chat's alerts as read, on the server too (`mark_chat_read`, only the person's own). Opening a post, ticket or sale does the same.
+- **After logging in, opening the app or coming back,** old alerts are never shown one by one. Instead:
+  - one unread alert shows that alert;
+  - more show ONE banner, "You have 10 new notifications" / "لديك 10 إشعارات جديدة", with the right Arabic words for 1, 2, 3–10 and 11+. Tapping it opens Alerts.
+  - Alerts already shown or read never come back, also after logging out and in (remembered per person on the phone).
+- **While the app is open:**
+  - Messages from one chat become one banner that updates ("Jon · 4 new messages").
+  - There is never a queue, and the sound plays at most once every 4 seconds.
+  - There is no banner for the chat that is open.
+- **The banner:** photo or letter (or an icon), the name in bold, the message on one line cut with "…", and the time.
+  - It slides down, goes away after about 4 seconds, and can be swiped up. Tapping opens the right page.
+  - With Reduce Motion it fades instead of sliding.
+- **The Alerts page** groups the messages of one chat in one row. Every row has an icon or photo, a bold title, the text, the time and a dot when unread.
+- **Notices from the team:** warning, hidden post, removed photo and suspension each have their own title and icon, and a page with what happened, the reason, the team's text, what to do next, the Terms and Contact us.
+  - A new warning opens this page once with "I understand" / "فهمت", and never again.
+  - The ready warning texts are polite and firm, in both languages, and never say who reported.
+- **Bad words in alerts:** a message hidden in the chat as offensive is also hidden in the banner, the Alerts page and the phone notification ("Jon: sent a message"). This is done on the server with the same rules.
+
+**D. Bugs**
+1. Dark mode: the letter circle is now dark olive with a light letter (9.2:1; Light 16:1), in the shared Avatar everywhere.
+2. "Open", "Closed" and "Removed" are translated (مفتوح / مغلق / محذوف).
+3. Report reasons show words, not codes like rBlocked.
+4. Dark mode: disabled buttons are grey with readable grey text (6.2:1) and still look disabled.
+5. Names and messages in the other language are kept apart with Unicode direction isolates, in alerts, phone notifications, every text with a name, number or time filled in, and the joined lines (e.g. "Something else · 1 · ياسر").
+
+**Tests**
+- `security_check.sql` (490):
+  - photos: another person's photo or folder, a web link, a missing file, a direct change, a visitor, blocked people, 10 a day, a suspended person, Admin remove, account deletion;
+  - Admin acting on himself;
+  - warnings and suspensions with a reason;
+  - `mark_chat_read` changing only the person's own alerts;
+  - no offensive word in any alert;
+  - names kept apart;
+  - the reported chat with offensive marks.
+- `db-test.mjs`: the new `setup.sql` ran twice on a copy of the previous version with accounts, posts, chats and alerts. Nothing was lost, the new fields were added, and the old functions are still there.
+- App tests (424):
+  - the cropper maths;
+  - every report action, a failed action, several reports about one person, self-actions refused;
+  - the warning text in the app = the server's text;
+  - alerts: read a chat, log out, log in shows nothing; 10 unread shows one banner; 4 quick messages update one banner; Arabic number words;
+  - avatar and disabled-button contrast;
+  - names in the other language;
+  - privacy text and permissions;
+  - no text accidentally replacing another.
+- The click-through test (`npx electron . --flow-test`, 28 steps) now also shows one banner after logging in, that it goes away after 4 seconds, and 4 quick messages as one updating banner (English light, Arabic dark). It uses the preview-only `?scene=` setting, demo mode only.
+- Pictures: `shots/r23` (reports, report page in Arabic dark, reported chat, Alerts, notice, Edit profile) and `shots/flow/E*` (banners).
+
+**Not tested here**
+- Uploading a real photo to your Supabase storage and the real 40 KB size on a phone. The preview can't take photos; the size loop and the server rules are tested.
+- Pinching inside the circle on a real iPhone.
+- Phone notifications with the hidden words. The text is made on the server, which is tested, but the push itself was not.
+- The banner's slide and swipe on a real phone.
+
 ### Privacy and terms text, version 3 (26 December 2026)
 - **Privacy policy** (`src/privacy.ts` = `web/site/privacy.html`):
   - Section 1 now starts "Village Marketplace is run by the developer named on the app's store page, in Saudi Arabia." (Arabic: "…في صفحة التطبيق في متجر التطبيقات…").
@@ -543,12 +651,12 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - `npx tsc --noEmit`: passes.
 - `npx expo-doctor`: 17/17 project checks pass (its online package-directory lookup could not reach its server from this computer).
 - `npx expo prebuild --clean --no-install` (iOS and Android): passes; bundle id and package com.villagemarketplace.app; the link address villagemarket:// is added; no Face ID or other new permission text; iOS entitlements still empty; Android text files hold only the app name.
-- Database: `node scripts/db-test.mjs <folder with @electric-sql/pglite>` (install it in any empty folder with `npm install @electric-sql/pglite`): setup runs twice without losing data, every rule checked, **455/455 security checks**, an upgrade test on a database with data, contact rules match, server spelling rules = app spelling rules.
+- Database: `node scripts/db-test.mjs <folder with @electric-sql/pglite>` (install it in any empty folder with `npm install @electric-sql/pglite`): setup runs twice without losing data, every rule checked, **492/492 security checks**, an upgrade test on a database with data, contact rules match, server spelling rules = app spelling rules.
 - Secret search: `node scripts/secret-scan.js`: no secret keys in the files or the git history.
 - Server functions: `node scripts/functions-test.js`: 29/29 (send-push token reuse, retries and safe logs; translate and apple-auth refuse a missing, wrong or expired login).
 - TestFlight upload step: `node scripts/workflow-test.js`: 8/8 (a failed upload fails the step).
 - Google sign-in and the Apple button: `node scripts/google-test.js`: 33/33 (no keys, nothing sent anywhere).
-- Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 24/24 (Supabase answered on this computer).
-- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 375/375.
+- Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 28/28 (Supabase answered on this computer).
+- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts src/data/alerts.ts src/data/moderation.ts src/ui/avatarMath.ts src/data/adminActions.ts src/data/avatar.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 427/427.
 - `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).
 - Web preview: `npm run build`. The three-phone preview and links with a demo account (`?as=u_user1`) or `?data=demo` use demo data; `?single&as=none` shows the real login.

@@ -35,6 +35,9 @@ import { AlertsPage, NotificationSettings, PushAsk } from './alertsui';
 import { SaleClaim } from './buyersale';
 import { AdminDeny, AdminWords } from './madmin2';
 import { LoginGate } from './logingate';
+import { AvatarCrop } from './avatar';
+import { AdminNotice } from './adminnotice';
+import { AdminChat, AdminReport, AdminReports3 } from './madminreports';
 import { ChangeEmail, ChangePassword, ForgotPassword2, NewPassword2, VerifyCode } from './codes';
 import { AddPhone, ServerEditProfile } from './sprofile';
 import { AdminTicket, AdminTickets, ContactUs, MyTickets, NewTicket, TicketThread } from './mcontact';
@@ -60,8 +63,9 @@ const BASE: Record<string, React.ComponentType<ScreenProps>> = {
 const MARKET: Record<string, React.ComponentType<ScreenProps>> = {
   home: MarketHome, postEdit: PostEdit2, myPosts: MyPosts2, myPost: MyPost2, whoBought: WhoBought2, soldPrice: SoldPrice2, niceSale: NiceSale,
   me: Me2, sellerProfile: SellerProfile, savedSearches: SavedSearches, purchases: Purchases2, help: Help2, terms: MarketTerms, privacy: Privacy, comingSoon: ComingSoon,
+  avatarCrop: AvatarCrop, adminNotice: AdminNotice,
   notices: AlertsPage, notifSettings: NotificationSettings, completeProfile: CompleteProfile, saleClaim: SaleClaim, loginGate: LoginGate, pushAsk: PushAsk, adminDeny: AdminDeny, adminWords: AdminWords,
-  adminDash: AdminDash2, adminPosts: AdminPosts, adminUsers: AdminUsers2, adminUser: AdminUser, adminReports: AdminReports2, adminInterest: AdminInterest, adminSettings: AdminSettings,
+  adminDash: AdminDash2, adminPosts: AdminPosts, adminUsers: AdminUsers2, adminUser: AdminUser, adminReports: AdminReports3, adminReport: AdminReport, adminChat: AdminChat, adminInterest: AdminInterest, adminSettings: AdminSettings,
 };
 /** Real accounts (server mode): email and password instead of demo accounts and the 123456 code. */
 const ACCOUNTS: Record<string, React.ComponentType<ScreenProps>> = {

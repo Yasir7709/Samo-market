@@ -30,6 +30,8 @@ export interface User {
   acceptedTermsAt?: number;
   deleted?: boolean;
   warnings?: { at: number; note: string; by: string }[];
+  /** Optional profile photo (server: the public address of "<id>/avatar-<uuid>.jpg"; demo: a photo on the phone). */
+  avatar?: string;
   lang?: Lang;
   termsVersion?: string; // the terms version this person accepted
   phoneVerified?: boolean; // SMS verification is prepared for later; numbers are "not verified" now
@@ -457,6 +459,7 @@ export interface Report {
   status: 'open' | 'removed' | 'dismissed' | 'refunded' | 'closed';
   chatId?: string; // reported from a chat (Admin may read that chat)
   closedNote?: string;
+  closedAt?: number;
 }
 
 export type NotifPrefs = { messages: boolean; offers: boolean; savedSearches: boolean; tickets: boolean };
@@ -468,6 +471,8 @@ export interface Notice {
   at: number;
   link?: { screen: string; params?: Record<string, string> };
   readAt?: number;
+  /** 'message', 'warning', 'photo_removed', 'suspended' (older alerts have none). */
+  kind?: string;
 }
 
 export interface AdminLog {

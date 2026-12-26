@@ -23,6 +23,8 @@ import { TText, useTitle } from './bits';
 import { purchasesOf } from '../data/purchases';
 import { needLogin } from './logingate';
 import type { ScreenProps } from './registry';
+import { UserAvatar } from '../ui/UserAvatar';
+import { useAlertsRead } from '../core/useAlertsRead';
 
 export function ItemSummary({ it, sub }: { it: Item; sub?: string }) {
   const L = useL();
@@ -56,6 +58,7 @@ export function ItemPage({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  useAlertsRead({ itemId: params.itemId });
   const insets = useSafeAreaInsets();
   const it = db.items.find((x) => x.id === params.itemId);
   const [page, setPage] = useState(0);
@@ -162,7 +165,7 @@ export function ItemPage({ params }: ScreenProps) {
         </View>
         <Divider style={{ marginVertical: 18 }} />
         <Pressable onPress={() => { if (!needLogin(app, back)) app.push('sellerProfile', { userId: it.sellerId, exceptId: it.id }); }} style={{ flexDirection: L.row, alignItems: 'center', gap: 12 }}>
-          <Avatar name={seller?.name ?? '?'} />
+          <UserAvatar userId={it.sellerId} name={seller?.name ?? '?'} />
           <View style={{ flex: 1 }}>
             <T size={16} w="s">
               {firstName(seller?.name)}

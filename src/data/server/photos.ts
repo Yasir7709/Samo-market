@@ -44,7 +44,7 @@ async function fileSize(u: string): Promise<number> {
   try { const r = await fetch(u); const b = await r.blob(); return b.size; } catch { return 0; }
 }
 
-async function uploadFile(bucket: string, path: string, uri: string) {
+export async function uploadFile(bucket: string, path: string, uri: string) {
   const res = await fetch(uri);
   const body = await res.arrayBuffer();
   if (body.byteLength > 5 * 1024 * 1024) throw new Error('too_big');

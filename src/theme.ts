@@ -30,6 +30,10 @@ const LIGHT = {
   onPrimary: '#FFFFFF', // text and icons on olive (buttons, selected chips and circles, my chat bubbles)
   onPrimarySub: '#D5DACB', // second text on olive (time in my chat bubbles)
   onDanger: '#FFFFFF', // text and icons on the brown error / delete colour
+  avatarBg: '#1F2319', // the letter circle when there is no photo (white letter, 16:1)
+  avatarFg: '#FFFFFF',
+  disabledBg: '', // '' = disabled buttons stay as they were (faded) in Light
+  disabledFg: '',
   brown: '#8A3F1F', // errors and delete
   errBg: '#F8E8E0',
   errLine: '#E7C6B6',
@@ -67,6 +71,12 @@ const DARK: Palette = {
   onPrimary: '#141A0C',
   onPrimarySub: '#2E3A1C', // 5.9:1 on #A9BC7C
   onDanger: '#2B1006',
+  // The letter circle: dark olive with a light letter (9.2:1), never near-white with a white letter.
+  avatarBg: '#3A4429',
+  avatarFg: '#F1F3EC',
+  // Disabled buttons: grey with readable grey text (6.2:1), clearly not pressable.
+  disabledBg: '#262A22',
+  disabledFg: '#A9AE9F',
   brown: '#F2A48A', // errors, readable on dark
   errBg: '#3A2219',
   errLine: '#5C3526',

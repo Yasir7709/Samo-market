@@ -604,7 +604,9 @@ export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {
   let s = (ALL as Record<string, L10n>)[key][lang];
-  if (vars) for (const k of Object.keys(vars)) s = s.split(`{${k}}`).join(String(vars[k]));
+  // Every name, text, number or time filled in is kept apart with Unicode direction isolates, so an Arabic name inside
+  // an English line (or English inside Arabic) keeps the right order ("Reported by ‎ياسر‎", never "ياسر by Reported").
+  if (vars) for (const k of Object.keys(vars)) { const v = String(vars[k]); s = s.split(`{${k}}`).join(v.startsWith('⁨') ? v : `⁨${v}⁩`); }
   // Safety net: never show an unfilled {...} part (scripts/check-strings.js finds them before release).
   if (s.includes('{')) s = s.replace(/\s*\{[a-zA-Z]\w*\}/g, '').replace(/\s+([,،.])/g, '$1');
   return s;

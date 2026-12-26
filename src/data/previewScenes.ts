@@ -1,0 +1,40 @@
+/**
+ * Web preview only (demo mode, for pictures and tests): ?scene=moderation adds sample reports, a reported chat with an
+ * offensive message, a warning and unread alerts. Never used in the phone app or with the real server.
+ */
+import { clockNow } from '../core/clock';
+import { update } from './core';
+import { isServer } from './mode';
+
+export function applyPreviewScene(name: string | null, me: string | null) {
+  if (!name || isServer()) return;
+  // ?scene=live: 6 seconds after opening, 4 messages from one chat arrive quickly (the banner must update, not queue).
+  if (name === 'live' && me) {
+    [0, 1, 2, 3].forEach((i) => setTimeout(() => update((d) => {
+      d.notices.push({ id: `n_live_${Date.now()}_${i}`, userId: me, text: { en: `⁨ياسر⁩: ⁨Message ${i + 1}⁩`, ar: `⁨ياسر⁩: ⁨رسالة ${i + 1}⁩` }, at: clockNow(), link: { screen: 'chat', params: { chatId: 'c_sofa_u2', from: 'u_user2' } }, kind: 'message' } as any);
+    }), 6000 + i * 400));
+    return;
+  }
+  if (name !== 'moderation') return;
+  const now = clockNow();
+  const H = 3600000;
+  update((d) => {
+    if (d.reports.some((r) => r.id === 'r_scene1')) return;
+    const chat = d.chats.find((c) => c.id === 'c_sofa_u2');
+    if (chat && !chat.messages.some((m) => m.id === 'm_scene_bad')) chat.messages.push({ id: 'm_scene_bad', from: chat.buyerId, text: 'this is shit', at: now - 2 * H, flagged: true } as any);
+    const ar = d.users.find((u) => u.id === 'u_user2');
+    if (ar) ar.name = 'ياسر';
+    d.reports.push(
+      { id: 'r_scene1', kind: 'user', targetId: 'u_user2', by: 'u_user1', reason: 'rPhoto', note: 'The photo is not a person.', at: now - 1 * H, status: 'open', chatId: 'c_sofa_u2' },
+      { id: 'r_scene2', kind: 'user', targetId: 'u_user2', by: 'u_user3', reason: 'rScam', at: now - 3 * H, status: 'open' },
+      { id: 'r_scene3', kind: 'user', targetId: 'u_user3', by: 'u_user1', reason: 'rBlocked', at: now - 14 * H, status: 'open' },
+      { id: 'r_scene4', kind: 'user', targetId: 'u_user3', by: 'u_user2', reason: 'rOther', at: now - 30 * H, status: 'closed', closedNote: 'Warned: Bad behaviour', closedAt: now - 20 * H },
+    );
+    if (me) {
+      const add = (id: string, en: string, ar2: string, link: any, kind?: string, ago = 0, read = false) => d.notices.push({ id, userId: me, text: { en, ar: ar2 }, at: now - ago, link, kind, readAt: read ? now : undefined } as any);
+      add('n_scene_w', 'Warning about your account: We received a report about your messages. Please speak to others with respect. If it happens again, your account may be suspended.', 'تنبيه بخصوص حسابك: وصلنا بلاغ بخصوص رسائلك. نرجو احترام الآخرين في الحديث. وفي حال تكرار ذلك قد يتم إيقاف حسابك.', { screen: 'notices', params: { notice: 'warning', reason: 'behaviour', msg: '' } }, 'warning', 30 * 60000, true);
+      for (let i = 1; i <= 4; i++) add(`n_scene_m${i}`, `⁨ياسر⁩: ⁨${i === 4 ? 'sent a message' : 'Is it still available?'}⁩`, `⁨ياسر⁩: ⁨${i === 4 ? 'أرسل رسالة' : 'هل ما زال متوفرًا؟'}⁩`, { screen: 'chat', params: { chatId: 'c_sofa_u2', from: 'u_user2' } }, 'message', i * 60000);
+      add('n_scene_h', 'Sara put your City bike on hold and will pay when you meet.', 'حجزت سارة دراجتك وستدفع عند اللقاء.', { screen: 'myPosts' }, undefined, 10 * 60000);
+    }
+  });
+}

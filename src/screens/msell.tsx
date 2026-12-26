@@ -25,6 +25,8 @@ import { PostBody } from './postbody';
 import { firstName } from '../data/market';
 import { countdown } from '../i18n';
 import { needLogin, openSell } from '../core/loginGate';
+import { UserAvatar } from '../ui/UserAvatar';
+import { useAlertsRead } from '../core/useAlertsRead';
 
 /** After rating, My posts opens on "Sold". */
 export const postsSeg: { next: 'active' | 'hold' | 'sold' | null } = { next: null };
@@ -63,6 +65,7 @@ export function MyPost2({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  useAlertsRead({ itemId: params.itemId });
   const it = db.items.find((x) => x.id === params.itemId);
   const title = useTitle(it?.title);
   const [fix, setFix] = useState(false);
@@ -242,7 +245,7 @@ export function WhoBought2({ params }: ScreenProps) {
   };
   const row = (id: string, name: string, sub: string) => (
     <Pressable key={id} onPress={() => app.push('soldPrice', { itemId: it.id, buyerId: id })} style={({ pressed }) => ({ flexDirection: L.row, alignItems: 'center', gap: 14, padding: 14, borderRadius: 12, backgroundColor: pressed ? C.selBg : C.card, borderWidth: 1, borderColor: C.border })}>
-      <Pressable disabled={id === 'other'} onPress={() => app.push('sellerProfile', { userId: id })} hitSlop={6} accessibilityLabel={L.t('cViewProfile')}><Avatar name={name} /></Pressable>
+      <Pressable disabled={id === 'other'} onPress={() => app.push('sellerProfile', { userId: id })} hitSlop={6} accessibilityLabel={L.t('cViewProfile')}><UserAvatar userId={id === 'other' ? undefined : id} name={name} /></Pressable>
       <View style={{ flex: 1 }}>
         <Pressable disabled={id === 'other'} onPress={() => app.push('sellerProfile', { userId: id })} hitSlop={4} style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start' }}><T size={16} w="s" color={id === 'other' ? C.ink : C.primary}>{name}</T></Pressable>
         {sub ? <T size={13} color={C.sub}>{sub}</T> : null}

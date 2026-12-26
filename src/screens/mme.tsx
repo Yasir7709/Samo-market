@@ -32,6 +32,8 @@ import { LangChips } from './me';
 import { RateBox } from './msell';
 import type { ScreenProps } from './registry';
 import { AreaSheet, ItemRow } from './shared';
+import { UserAvatar } from '../ui/UserAvatar';
+import { joinIso } from '../data/alerts';
 
 function Row({ icon, title, sub, onPress }: { icon: IconName; title: string; sub?: string; onPress: () => void }) {
   const L = useL();
@@ -121,7 +123,7 @@ export function Me2(_: ScreenProps) {
       <Pressable onPress={() => app.push('editProfile')}>
         <Card>
           <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>
-            <Avatar name={u.name} size={56} />
+            <UserAvatar userId={u.id} name={u.name} size={56} />
             <View style={{ flex: 1 }}>
               <T size={18} w="b">{u.name}</T>
               {u.email ? <T ltr size={14} color={C.sub}>{u.email}</T> : null}
@@ -192,6 +194,7 @@ export function SellerProfile({ params }: ScreenProps) {
   const db = useDB();
   const [looked, setLooked] = useState(!isServer());
   const [menu, setMenu] = useState(false);
+  const [reporting, setReporting] = useState(false);
   useEffect(() => {
     if (isServer()) ensureUser(params.userId).finally(() => setLooked(true));
   }, [params.userId]);
@@ -211,7 +214,7 @@ export function SellerProfile({ params }: ScreenProps) {
     <Screen header={<Header title={title} right={other ? <IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} /> : undefined} />}>
       <Card>
         <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>
-          <Avatar name={u.name} size={60} />
+          <UserAvatar userId={u.id} name={u.name} size={60} enlarge />
           <View style={{ flex: 1 }}>
             <T size={20} w="b">{firstName(u.name)}</T>
             <T size={13} color={C.sub}>{L.t('mMemberSince', { d: dateLabel(u.createdAt, L.lang) + ' ' + new Date(u.createdAt).getFullYear() })}</T>
@@ -246,7 +249,17 @@ export function SellerProfile({ params }: ScreenProps) {
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         <View style={{ gap: 10 }}>
           <Choice title={L.t('bBlockUser')} left={<Icon name="shield" />} onPress={async () => { setMenu(false); if (await blockFlow(u.id, firstName(u.name))) app.pop(); }} />
-          <Choice title={L.t('reportUser')} left={<Icon name="flag" color={C.brown} />} onPress={() => { repo.report('user', u.id, app.session.userId!, 'profile'); setMenu(false); app.toast(L.t('reportSent')); }} />
+          <Choice title={L.t('reportUser')} left={<Icon name="flag" color={C.brown} />} onPress={() => { setMenu(false); setReporting(true); }} />
+        </View>
+      </Sheet>
+      {/* Report this person: a short list of reasons (including "Bad profile photo"). */}
+      <Sheet visible={reporting} onClose={() => setReporting(false)}>
+        <T size={20} w="b" style={{ marginBottom: 10 }}>{L.t('rpReportPerson')}</T>
+        <View style={{ gap: 10 }}>
+          {(['rPhoto', 'rScam', 'rOther'] as const).map((rr) => (
+            <Choice key={rr} title={L.t(rr)} onPress={() => { repo.report('user', u.id, app.session.userId!, rr); setReporting(false); app.toast(L.t('reportSent')); }} />
+          ))}
+          <Choice title={L.t('cancel')} onPress={() => setReporting(false)} />
         </View>
       </Sheet>
     </Screen>
@@ -290,7 +303,7 @@ export function Purchases2(_: ScreenProps) {
         return (
           <View key={pu.saleId}>
             <ItemRow pic={it?.thumbs?.[0] ?? it?.photos[0] ?? pu.photo ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? pu.title} onPress={() => it && app.push('item', { itemId: it.id })}
-              line={`${seller?.name ?? pu.sellerName} · ${dateLabel(pu.at, L.lang)}`} line2={L.t('bYouPaid', { p: L.m(pu.price) })} />
+              line={joinIso(seller?.name ?? pu.sellerName, dateLabel(pu.at, L.lang))} line2={L.t('bYouPaid', { p: L.m(pu.price) })} />
             {pu.iRated ? <View style={{ marginBottom: 8 }}><T size={14} w="s" color={C.sub}>{L.t('rYouRated')}</T></View> : null}
             <Btn small v="outline" style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', marginBottom: 10 }} title={L.t('bOpen')} onPress={() => saleWindow.open(pu.saleId)} />
           </View>

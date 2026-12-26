@@ -13,8 +13,10 @@ import { DemoAccounts } from './auth';
 import { trActions, useTr } from '../core/translate';
 import { orderLine, orderPic, orderTitle } from './orders';
 import type { ScreenProps } from './registry';
+import { ProfilePhotoEditor } from './avatar';
 import { PayBalanceSheet } from './seller';
 import { AreaSheet, ItemRow } from './shared';
+import { UserAvatar } from '../ui/UserAvatar';
 
 function Row({ icon, title, sub, onPress, tone }: { icon: IconName; title: string; sub?: string; onPress: () => void; tone?: string }) {
   const L = useL();
@@ -66,7 +68,7 @@ export function Me(_: ScreenProps) {
       <Pressable onPress={() => app.push('editProfile')}>
         <Card>
           <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>
-            <Avatar name={u.name} size={56} />
+            <UserAvatar userId={u.id} name={u.name} size={56} />
             <View style={{ flex: 1 }}>
               <T size={18} w="b">{u.name}</T>
               <T ltr size={14} color={C.sub}>{'‎' + u.phone + '‎'}</T>
@@ -182,7 +184,7 @@ export function EditProfile(_: ScreenProps) {
   };
   return (
     <Screen header={<Header title={L.t('editProfile')} />} footer={<Btn title={L.t('save')} onPress={save} />}>
-      <View style={{ alignItems: 'center', marginVertical: 8 }}><Avatar name={name || '?'} size={72} /></View>
+      <ProfilePhotoEditor />
       <Field label={L.t('yourName')} value={name} onChangeText={setName} maxLength={40} />
       <Field style={{ marginTop: 14 }} label={L.t('phoneLabel')} value={phone} onChangeText={(s) => setPhone(normalizeDigits(s).replace(/[^\d ]/g, ''))} keyboardType="phone-pad" prefix="+966" dir="ltr" />
       <Field style={{ marginTop: 14 }} label={L.t('emailOptional')} value={email} onChangeText={setEmail} keyboardType="email-address" dir="ltr" />

@@ -26,6 +26,11 @@ import { blockCounts } from '../data/privacy';
 import { displayPhone, phoneSearchKey } from '../data/phone';
 import type { HideReason, Item } from '../data/types';
 import { Sheet } from '../ui/kit';
+import { UserAvatar } from '../ui/UserAvatar';
+import { ActionSheet, Act, iso } from './madminreports';
+import { adminApi } from '../data/adminActions';
+import { ActionReason, actionReasonKey, reportReasonKey, reportStatusKey } from '../data/moderation';
+import { joinIso } from '../data/alerts';
 
 const HIDE_REASONS: HideReason[] = ['not_allowed', 'misleading', 'spam', 'wrong_category', 'contact_info', 'other'];
 const reasonKey = (r: HideReason) => `hR_${r}` as 'hR_other';
@@ -181,7 +186,7 @@ export function AdminPosts(_: ScreenProps) {
         return (
           <View key={it.id} style={{ borderBottomWidth: 1, borderBottomColor: C.border, paddingBottom: 8 }}>
             <ItemRow pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })}
-              line={`${L.m(it.price)} · ${repo.user(it.sellerId)?.name ?? ''} · ${ago(it.createdAt, L.lang)}`} tag={it.moderation?.reviewRequestedAt ? L.t('hWaitsReview') : statusLabel(it, L)}
+              line={joinIso(L.m(it.price), repo.user(it.sellerId)?.name, ago(it.createdAt, L.lang))} tag={it.moderation?.reviewRequestedAt ? L.t('hWaitsReview') : statusLabel(it, L)}
               right={it.status !== 'sold' && !it.hidden ? <Btn small v="danger" title={L.t('mHidePost')} onPress={() => setHiding(it)} /> : undefined} />
             {it.hidden && it.moderation ? (
               <View style={{ marginHorizontal: 4, gap: 4 }}>
@@ -219,10 +224,10 @@ export function AdminUsers2(_: ScreenProps) {
         const t = totalSold(db, u.id);
         return (
           <Pressable key={u.id} onPress={() => app.push('adminUser', { userId: u.id })} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
-            <Avatar name={u.name} />
+            <UserAvatar userId={u.id} name={u.name} />
             <View style={{ flex: 1 }}>
-              <T size={16} w="s">{u.name}{u.suspended ? ` · ${L.t('mSuspended')}` : ''}</T>
-              <T size={13} color={C.sub}>{`${areaName(u.area, L.lang)} · ${L.t('mItemsSoldN', { n: t.count })} · ${L.m(t.total)}`}</T>
+              <T size={16} w="s">{joinIso(u.name, u.suspended && L.t('mSuspended'))}</T>
+              <T size={13} color={C.sub}>{joinIso(areaName(u.area, L.lang), L.t('mItemsSoldN', { n: t.count }), L.m(t.total))}</T>
               {counts[u.id] ? <T size={12} w={counts[u.id] >= 3 ? 'b' : 'r'} color={counts[u.id] >= 3 ? C.brown : C.sub}>{`${counts[u.id] >= 3 ? '⚠ ' : ''}${L.t('bBlockedBy', { n: counts[u.id] })}`}</T> : null}
             </View>
             <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
@@ -238,10 +243,25 @@ export function AdminUser({ params }: ScreenProps) {
   const L = useL();
   const db = useDB();
   const me = app.session.userId!;
-  const [note, setNote] = useState('');
+  const [act, setAct] = useState<Act | null>(null);
   const counts = useBlockCounts();
   const u = repo.user(params.userId);
   if (!u) return null;
+  const isMe = u.id === me;
+  // Warn, Suspend and Remove photo with a ready reason (the same window as on the report page); never on yourself.
+  const run = async (reason: ActionReason, note: string) => {
+    const a = act!;
+    setAct(null);
+    if (a === 'suspend' && !(await app.confirm({ title: L.t('rpConfirmSuspend', { n: iso(u.name) }), text: L.t(actionReasonKey(reason)), yes: L.t('mSuspend'), danger: true }))) return;
+    const res = a === 'warn' ? await adminApi.warn(me, u.id, reason, note) : a === 'suspend' ? await adminApi.suspend(me, u.id, reason, note) : await adminApi.removePhoto(me, u.id, reason, note);
+    if (res === 'file_kept') return app.toast(L.t('avFileKept'), { ms: 9000 });
+    app.toast(L.t(res === 'ok' ? 'savedChanges' : res === 'no_photo' ? 'rpNoPhoto' : res === 'not_allowed' ? 'rpNotAllowed' : 'rpFailed'));
+  };
+  const unsuspend = async () => {
+    if (!(await app.confirm({ title: L.t('mUnsuspend'), text: u.name, yes: L.t('yesConfirm') }))) return;
+    const res = await adminApi.unsuspend(me, u.id);
+    app.toast(L.t(res === 'ok' ? 'savedChanges' : 'rpFailed'));
+  };
   const posts = db.items.filter((x) => x.sellerId === u.id);
   const reports = db.reports.filter((r) => r.targetId === u.id || posts.some((p) => p.id === r.targetId));
   return (
@@ -251,16 +271,20 @@ export function AdminUser({ params }: ScreenProps) {
       {counts[u.id] ? <View style={{ backgroundColor: counts[u.id] >= 3 ? C.errBg : C.selBg, borderRadius: 10, padding: 10, marginTop: 8 }}><T size={14} w="s" color={counts[u.id] >= 3 ? C.brown : C.ink}>{counts[u.id] >= 3 ? L.t('bBlockedWarn', { n: counts[u.id] }) : L.t('bBlockedBy', { n: counts[u.id] })}</T></View> : null}
       <TotalSoldCard userId={u.id} />
       <T size={14} color={C.sub} style={{ marginTop: 8 }}>{`${L.t('mReportsN', { n: reports.length })} · ${L.t('mWarnings', { n: u.warnings?.length ?? 0 })}`}</T>
-      <Field style={{ marginTop: 10 }} value={note} onChangeText={setNote} placeholder={L.t('reasonPh')} />
-      <View style={{ flexDirection: L.row, gap: 8, marginTop: 8 }}>
-        <Btn flex small v="outline" title={L.t('mWarn')} onPress={async () => { if (!note.trim()) return app.toast(L.t('mNoteRequired')); if (await app.confirm({ title: L.t('mWarn'), text: note, yes: L.t('yesConfirm') })) { marketRepo.adminWarn(me, u.id, note.trim()); setNote(''); } }} />
-        <Btn flex small v="danger" title={u.suspended ? L.t('mUnsuspend') : L.t('mSuspend')} onPress={async () => { if (!u.suspended && !note.trim()) return app.toast(L.t('mNoteRequired')); if (await app.confirm({ title: u.suspended ? L.t('mUnsuspend') : L.t('mSuspend'), text: note, yes: L.t('yesConfirm'), danger: !u.suspended })) repo.adminSuspendUser(me, u.id, u.suspended ? null : note.trim()); }} />
-      </View>
-      {(u.warnings ?? []).map((w, i) => <T key={i} size={13} color={C.brown}>{`${dateLabel(w.at, L.lang)} · ${w.note}`}</T>)}
+      <View style={{ alignItems: 'center', marginVertical: 8 }}><UserAvatar userId={u.id} name={u.name} size={72} enlarge /></View>
+      {!isMe ? (
+        <View style={{ flexDirection: L.row, flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+          <Btn flex small v="outline" title={L.t('mWarn')} onPress={() => setAct('warn')} />
+          {u.suspended ? <Btn flex small v="outline" title={L.t('mUnsuspend')} onPress={unsuspend} /> : <Btn flex small v="danger" title={L.t('mSuspend')} onPress={() => setAct('suspend')} />}
+          {u.avatar ? <Btn flex small v="danger" title={L.t('avRemove')} onPress={() => setAct('photo')} /> : null}
+        </View>
+      ) : null}
+      {(u.warnings ?? []).map((w, i) => <T key={i} size={13} color={C.brown}>{`${iso(dateLabel(w.at, L.lang))} · ${iso(w.note)}`}</T>)}
       <T size={17} w="b" style={{ marginTop: 18, marginBottom: 6 }}>{L.t('mPosts')}</T>
       {posts.map((it) => <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('item', { itemId: it.id })} line={L.m(it.price)} tag={it.hidden ? L.t('mHidePost') : statusLabel(it, L)} />)}
       {reports.length ? <T size={17} w="b" style={{ marginTop: 18, marginBottom: 6 }}>{L.t('mReports')}</T> : null}
-      {reports.map((r) => <T key={r.id} size={14}>{`${r.reason} · ${r.status} · ${ago(r.at, L.lang)}`}</T>)}
+      {reports.map((r) => <Pressable key={r.id} onPress={() => app.push('adminReport', { reportId: r.id })}><T size={14}>{[L.t(reportReasonKey(r.reason) as any), L.t(reportStatusKey(r.status) as any), ago(r.at, L.lang)].map(iso).join(' · ')}</T></Pressable>)}
+      <ActionSheet act={act} lang={(u.lang as any) ?? 'ar'} name={u.name} onClose={() => setAct(null)} onDone={run} />
     </Screen>
   );
 }
@@ -283,7 +307,7 @@ export function AdminReports2(_: ScreenProps) {
         return (
           <Card key={r.id} style={{ marginBottom: 10 }}>
             <View style={{ flexDirection: L.row, gap: 10, alignItems: 'center' }}>
-              {it ? <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={52} h={52} radius={8} /> : <Avatar name={who?.name ?? '?'} />}
+              {it ? <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={52} h={52} radius={8} /> : <UserAvatar userId={who?.id} name={who?.name ?? '?'} />}
               <View style={{ flex: 1 }}>
                 <T size={15} w="s">{it ? it.title[L.lang] ?? it.title.en ?? it.title.ar : who?.name}</T>
                 <T size={13} color={C.sub}>{`${L.t((['rScam', 'rWrong', 'rBanned', 'rBlocked', 'rOther'] as const).find((x) => x === r.reason) ?? 'rOther')} · ${repo.user(r.by)?.name ?? ''} · ${ago(r.at, L.lang)}`}</T>
@@ -319,7 +343,7 @@ export function AdminInterest(_: ScreenProps) {
       {list.length ? list.map((x) => (
         <View key={x.id} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}>
           <T size={16} w="b">{x.name}</T>
-          <T size={14} color={C.sub}>{`${x.type} · ${areaName(x.area as any, L.lang)} · ${repo.user(x.userId)?.name ?? ''}`}</T>
+          <T size={14} color={C.sub}>{joinIso(x.type, areaName(x.area as any, L.lang), repo.user(x.userId)?.name)}</T>
           <T size={12} color={C.sub}>{dateLabel(x.at, L.lang)}</T>
         </View>
       )) : <Empty text={L.t('noneHere')} icon="store" />}

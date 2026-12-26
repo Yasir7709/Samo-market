@@ -15,6 +15,7 @@ import { C } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Btn, Card, Empty, Field, Header, Screen, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
+import { joinIso } from '../data/alerts';
 
 const mb = (b: number) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(2)} GB` : `${Math.round(b / 1048576)} MB`);
 
@@ -63,7 +64,7 @@ export function AdminDeny(_: ScreenProps) {
       {!list ? <ActivityIndicator color={C.primary} /> : list.length ? list.map((x) => (
         <Card key={x.sale_id} style={{ marginBottom: 10, gap: 8 }}>
           <T size={15} w="s" auto>{L.t('adDenyText', { t: x.post_title })}</T>
-          <T size={13} color={C.sub}>{`${repo.user(x.buyer_id)?.name ?? ''} → ${repo.user(x.seller_id)?.name ?? ''} · ${dateLabel(new Date(x.requested_at).getTime(), L.lang)}`}</T>
+          <T size={13} color={C.sub}>{`${joinIso(repo.user(x.buyer_id)?.name)} → ${joinIso(repo.user(x.seller_id)?.name)} · ${joinIso(dateLabel(new Date(x.requested_at).getTime(), L.lang))}`}</T>
           <View style={{ flexDirection: L.row, gap: 8 }}>
             <Btn flex small v="outline" title={L.t('adDenyKeep')} onPress={() => decide(x.sale_id, false)} />
             <Btn flex small v="danger" title={L.t('adDenyRemove')} onPress={() => decide(x.sale_id, true)} />
@@ -137,7 +138,7 @@ export function AdminWords({ params }: ScreenProps) {
                 <T size={15} w="s" auto>{p.title}</T>
                 <T size={12} color={C.sub}>{L.t(p.status === 'hold' ? 'onHold' : 'active')}</T>
               </Pressable>
-              {hiddenIds.includes(p.id) ? <T size={13} w="s" color={C.sub}>{L.t('wHidden')}</T>
+              {hiddenIds.includes(p.id) ? <T size={13} w="s" color={C.sub}>{L.t('wHiddenDone')}</T>
                 : <Btn small v="danger" title={L.t('wHide')} onPress={() => hide(p.id, p.title)} />}
             </View>
           ))}

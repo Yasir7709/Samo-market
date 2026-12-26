@@ -62,9 +62,9 @@ export const textOf = (s: string): Text => (isArabic(s) ? { orig: 'ar', ar: s } 
 export const itemName = (x: Item, lang: Lang) => x.title[lang] ?? x.title.en ?? x.title.ar ?? '';
 export const findStore = (d: DB, id: string) => d.stores.find((x) => x.id === id);
 
-export function notify(d: DB, userId: string, text: L10n, link?: Notice['link']) {
+export function notify(d: DB, userId: string, text: L10n, link?: Notice['link'], kind?: string) {
   if (isServer()) return; // the server writes the real alerts
-  d.notices.push({ id: uid('n'), userId, text, at: clockNow(), link });
+  d.notices.push({ id: uid('n'), userId, text, at: clockNow(), link, ...(kind ? { kind } : {}) });
   if (d.notices.length > 300) d.notices = d.notices.slice(-300);
 }
 export function notifyAdmins(d: DB, text: L10n, link: Notice['link'] = { screen: 'adminHome' }) {

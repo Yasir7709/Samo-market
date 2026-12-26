@@ -29,7 +29,7 @@ function BarberCard({ st, name, next, selected, onPress }: { st?: Staff; name: s
   const L = useL();
   return (
     <Pressable onPress={onPress} accessibilityRole="radio" accessibilityState={{ checked: selected }} style={{ width: 124, minHeight: 138, padding: 10, borderRadius: 14, borderWidth: selected ? 2 : 1, borderColor: selected ? C.primary : C.border, backgroundColor: selected ? C.selBg : C.card, alignItems: 'center', gap: 6 }}>
-      {st?.photo ? <Pic pic={st.photo} w={52} h={52} radius={26} /> : <Avatar name={st ? name : '★'} size={52} bg={st ? C.ink : C.primary} />}
+      {st?.photo ? <Pic pic={st.photo} w={52} h={52} radius={26} /> : <Avatar name={st ? name : '★'} size={52} bg={st ? undefined : C.primary} color={st ? undefined : C.onPrimary} />}
       <T size={15} w="b" center>{name}</T>
       <T size={12} color={next ? C.primary : C.sub} center lh={16}>{next || L.t('noFreeSoon')}</T>
     </Pressable>

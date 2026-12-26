@@ -15,8 +15,8 @@
       "infoPlist": {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleAllowMixedLocalizations": true,
-        "NSCameraUsageDescription": "Village Marketplace uses the camera so you can take photos of the items you sell and send photos in chats.",
-        "NSPhotoLibraryUsageDescription": "Village Marketplace uses your photos so you can add pictures of the items you sell and send photos in chats.",
+        "NSCameraUsageDescription": "Village Marketplace uses the camera so you can take photos of the items you sell, send photos in chats and support messages, and take a profile photo if you want one.",
+        "NSPhotoLibraryUsageDescription": "Village Marketplace uses your photos so you can add pictures of the items you sell, send photos in chats and support messages, and choose a profile photo if you want one.",
         "ITSAppUsesNonExemptEncryption": false,
         "UIDesignRequiresCompatibility": true
       },
@@ -192,8 +192,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Village Marketplace uses your photos so you can add pictures of the items you sell and send photos in chats.",
-          "cameraPermission": "Village Marketplace uses the camera so you can take photos of the items you sell and send photos in chats.",
+          "photosPermission": "Village Marketplace uses your photos so you can add pictures of the items you sell, send photos in chats and support messages, and choose a profile photo if you want one.",
+          "cameraPermission": "Village Marketplace uses the camera so you can take photos of the items you sell, send photos in chats and support messages, and take a profile photo if you want one.",
           "microphonePermission": false
         }
       ],

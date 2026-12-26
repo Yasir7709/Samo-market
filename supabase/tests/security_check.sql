@@ -1704,6 +1704,173 @@ begin
     delete from auth.users where id in (s2, b3);
   end;
 
+  -- =========================== Profile photos, Admin reports and better alerts ===========================
+  declare
+    px uuid := gen_random_uuid(); py uuid := gen_random_uuid(); pz2 uuid := gen_random_uuid(); qp uuid := gen_random_uuid();
+    f1 text; f2 text; fy text; cx uuid; cr uuid; txt text; nr int;
+  begin
+    update public.settings set value = 'false' where key = 'phone_required';
+    insert into auth.users (id, email, raw_user_meta_data) values
+      (px, 'test-px@example.invalid', '{"first_name":"Photo","area":"rsi","terms_version":"2026-12-26-v3"}'),
+      (py, 'test-py@example.invalid', '{"first_name":"ياسر","area":"rsi","terms_version":"2026-12-26-v3"}'),
+      (pz2, 'test-pz@example.invalid', '{"first_name":"Zed","area":"rsi","terms_version":"2026-12-26-v3"}');
+    f1 := px::text || '/avatar-' || gen_random_uuid()::text || '.jpg';
+    f2 := px::text || '/avatar-' || gen_random_uuid()::text || '.jpg';
+    fy := py::text || '/avatar-' || gen_random_uuid()::text || '.jpg';
+    insert into storage.objects (bucket_id, name, owner) values ('post-photos', f1, px), ('post-photos', f2, px), ('post-photos', fy, py);
+    -- PH1. Only my own photo, only a file in my own folder; never another person's file, a web link or a missing file.
+    perform set_config('request.jwt.claims', json_build_object('sub', px, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.set_my_avatar(f1) = 'ok' then ok := ok + 1; else bad := bad || 'PH1 could not set my own photo'::text; end if;
+    if public.set_my_avatar(fy) = 'bad_path' then ok := ok + 1; else bad := bad || 'PH1 set another person''s file as my photo'::text; end if;
+    if public.set_my_avatar('https://example.com/x.jpg') = 'bad_path' and public.set_my_avatar(px::text || '/../' || py::text || '/x.jpg') = 'bad_path' then ok := ok + 1; else bad := bad || 'PH1 a web link or a strange path was accepted'::text; end if;
+    if public.set_my_avatar(px::text || '/avatar-' || gen_random_uuid()::text || '.jpg') = 'missing_file' then ok := ok + 1; else bad := bad || 'PH1 a photo that was never uploaded was accepted'::text; end if;
+    begin update public.profiles set avatar_path = fy where id = px; bad := bad || 'PH1 the photo field could be changed directly'::text;
+    exception when others then ok := ok + 1; end;
+    begin update public.profiles set avatar_path = f2 where id = py; bad := bad || 'PH1 changed another person''s photo'::text;
+    exception when others then ok := ok + 1; end;
+    reset role;
+    if (select avatar_path from public.profiles where id = px) = f1 and (select avatar_path from public.profiles where id = py) is null then ok := ok + 1; else bad := bad || 'PH1 the photos are not what they should be'::text; end if;
+    -- PH2. Everyone can see it (visitors too); people who blocked each other cannot; a suspended person's photo is not shown.
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    set local role anon;
+    if (select count(*) from public.public_avatars(array[px]) x where x.avatar_path = f1) = 1 and public.public_profile(px) ->> 'avatar_path' = f1 then ok := ok + 1; else bad := bad || 'PH2 a visitor cannot see the photo'::text; end if;
+    begin perform public.set_my_avatar(f1); bad := bad || 'PH2 a visitor called set_my_avatar'::text;
+    exception when others then ok := ok + 1; end;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', pz2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if (select avatar_path from public.profiles where id = px) = f1 then ok := ok + 1; else bad := bad || 'PH2 a user cannot see the photo'::text; end if;
+    perform public.block_user(px);
+    select count(*) into n from public.profiles where id = px;
+    if n = 0 and (select count(*) from public.public_avatars(array[px])) = 0 and public.public_profile(px) ->> 'avatar_path' is null then ok := ok + 1; else bad := bad || 'PH2 a blocked person''s photo is visible'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', px, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if (select count(*) from public.public_avatars(array[pz2])) = 0 then ok := ok + 1; else bad := bad || 'PH2 the blocker''s photo is visible to the blocked person'::text; end if;
+    reset role;
+    delete from public.blocks where blocker_id = pz2;
+    -- PH3. At most 10 changes a day; a suspended person cannot add or change a photo (removing still works).
+    insert into public.avatar_changes (user_id) select px from generate_series(1, 9);
+    perform set_config('request.jwt.claims', json_build_object('sub', px, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.set_my_avatar(f2) = 'too_many' then ok := ok + 1; else bad := bad || 'PH3 more than 10 photo changes a day'::text; end if;
+    reset role;
+    delete from public.avatar_changes where user_id = px;
+    update public.private_profiles set suspended_at = now() where user_id = px;
+    perform set_config('request.jwt.claims', json_build_object('sub', px, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.set_my_avatar(f2) = 'suspended' then ok := ok + 1; else bad := bad || 'PH3 a suspended person changed the photo'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    set local role anon;
+    if (select count(*) from public.public_avatars(array[px])) = 0 then ok := ok + 1; else bad := bad || 'PH3 a suspended person''s photo is shown'::text; end if;
+    reset role;
+    update public.private_profiles set suspended_at = null where user_id = px;
+    -- PH4. Admin removes a photo with a reason: the person gets a notice and it is in the Admin log; a user cannot; Admin
+    -- cannot remove, warn or suspend himself.
+    perform set_config('request.jwt.claims', json_build_object('sub', pz2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.admin_remove_avatar(px, 'behaviour', '') = 'not_allowed' then ok := ok + 1; else bad := bad || 'PH4 a user removed a photo'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.admin_remove_avatar(px, 'other', '') = 'bad_reason' then ok := ok + 1; else bad := bad || 'PH4 "Other" without text was accepted'::text; end if;
+    if public.admin_remove_avatar(px, 'behaviour', 'Not a real photo') = 'ok' and public.admin_remove_avatar(px, 'behaviour', '') = 'no_photo' then ok := ok + 1; else bad := bad || 'PH4 Admin could not remove the photo'::text; end if;
+    if public.admin_remove_avatar(adm, 'behaviour', '') = 'not_allowed' and public.admin_warn_user(adm, 'behaviour', '') = 'not_allowed'
+       and public.admin_suspend_user(adm, 'scam', '') = 'not_allowed' and public.admin_warn(adm, 'self warning') = 'not_allowed' then ok := ok + 1; else bad := bad || 'PH4 Admin could act on himself'::text; end if;
+    reset role;
+    if (select avatar_path from public.profiles where id = px) is null
+       and exists (select 1 from public.notifications where user_id = px and kind = 'photo_removed' and link -> 'params' ->> 'reason' = 'behaviour')
+       and exists (select 1 from public.admin_actions where action = 'remove_avatar' and target_id = px) then ok := ok + 1; else bad := bad || 'PH4 no notice or Admin log for a removed photo'::text; end if;
+    -- PH4b. The removed photo's file: a normal user cannot delete it (nothing is deleted); the Admin can (really deleted).
+    perform set_config('request.jwt.claims', json_build_object('sub', pz2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    delete from storage.objects where bucket_id = 'post-photos' and name = f1;
+    get diagnostics nr = row_count;
+    reset role;
+    if nr = 0 and exists (select 1 from storage.objects where bucket_id = 'post-photos' and name = f1) then ok := ok + 1; else bad := bad || 'PH4b a normal user deleted another person''s photo file'::text; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    delete from storage.objects where bucket_id = 'post-photos' and name = f1;
+    get diagnostics nr = row_count;
+    reset role;
+    if nr = 1 and not exists (select 1 from storage.objects where bucket_id = 'post-photos' and name = f1) then ok := ok + 1; else bad := bad || 'PH4b Admin could not delete the removed photo file (it stays online)'::text; end if;
+    -- A1. Warn and suspend with a ready reason: only Admin; the text never says who reported.
+    perform set_config('request.jwt.claims', json_build_object('sub', pz2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.admin_warn_user(px, 'behaviour', '') = 'not_allowed' and public.admin_suspend_user(px, 'scam', '') = 'not_allowed' then ok := ok + 1; else bad := bad || 'A1 a user warned or suspended someone'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.admin_warn_user(px, 'nonsense', '') = 'bad_reason' and public.admin_warn_user(px, 'behaviour', '') = 'ok' then ok := ok + 1; else bad := bad || 'A1 the warning reasons are not checked'::text; end if;
+    if public.admin_suspend_user(px, 'scam', 'Fake items') = 'ok' then ok := ok + 1; else bad := bad || 'A1 Admin could not suspend with a reason'::text; end if;
+    if public.admin_suspend(px, null) = 'ok' then ok := ok + 1; else bad := bad || 'A1 Admin could not unsuspend'::text; end if;
+    reset role;
+    select text_en into txt from public.notifications where user_id = px and kind = 'warning' order by created_at desc limit 1;
+    if txt like 'Warning about your account: We received a report about your messages.%' and txt not like '%Zed%'
+       and exists (select 1 from public.notifications where user_id = px and kind = 'suspended')
+       and (select suspended_at from public.private_profiles where user_id = px) is null
+       and (select jsonb_array_length(warnings) from public.private_profiles where user_id = px) >= 1 then ok := ok + 1; else bad := bad || 'A1 the warning or suspension notice is wrong'::text; end if;
+    -- M1. Opening a chat marks only my own alerts of that chat as read; offensive messages never appear in an alert.
+    perform set_config('request.jwt.claims', json_build_object('sub', px, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.publish_post(qp, 'Lamp for sale', '', 20, 'good', null, 'home', 'rsi', false, '[]'::jsonb);
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', py, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    cx := public.open_chat(qp, gen_random_uuid());
+    insert into public.messages (id, chat_id, body) values (gen_random_uuid(), cx, 'Is it still available?');
+    insert into public.messages (id, chat_id, body) values (gen_random_uuid(), cx, 'this is shit');
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', px, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.messages (id, chat_id, body) values (gen_random_uuid(), cx, 'Yes');
+    reset role;
+    select count(*) into nr from public.notifications where user_id = px and link -> 'params' ->> 'chatId' = cx::text and read_at is null;
+    if nr = 2 and not exists (select 1 from public.notifications where (text_en ~* 'shit' or text_ar ~* 'shit') and user_id = px)
+       and exists (select 1 from public.notifications where user_id = px and text_en like '%sent a message%' and text_ar like '%أرسل رسالة%') then ok := ok + 1; else bad := bad || 'M1 an offensive message appeared in an alert'::text; end if;
+    if exists (select 1 from public.notifications where user_id = px and kind = 'message' and text_ar like chr(8296) || 'ياسر' || chr(8297) || ': %' and link -> 'params' ->> 'from' = py::text) then ok := ok + 1; else bad := bad || 'M1 the name in the alert is not kept apart (isolates) or the sender is missing'::text; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', px, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.mark_chat_read(cx);
+    reset role;
+    if (select count(*) from public.notifications where user_id = px and link -> 'params' ->> 'chatId' = cx::text and read_at is null) = 0
+       and (select count(*) from public.notifications where user_id = py and link -> 'params' ->> 'chatId' = cx::text and read_at is null) = 1 then ok := ok + 1; else bad := bad || 'M1 mark_chat_read changed someone else''s alerts (or not mine)'::text; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', pz2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.mark_chat_read(cx);
+    reset role;
+    if (select count(*) from public.notifications where user_id = py and link -> 'params' ->> 'chatId' = cx::text and read_at is null) = 1 then ok := ok + 1; else bad := bad || 'M1 a stranger marked someone''s chat alerts as read'::text; end if;
+    -- R1. Admin reads a reported chat only (recorded), sees who wrote what and which messages are offensive.
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin perform public.admin_read_chat_v2(cx); bad := bad || 'R1 Admin read a chat that was not reported'::text;
+    exception when others then ok := ok + 1; end;
+    reset role;
+    insert into public.reports (reporter_id, kind, target_id, chat_id, reason) values (px, 'user', py, cx, 'rPhoto') returning id into cr;
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    select count(*) into n from public.admin_read_chat_v2(cx) x where x.flagged and x.sender_id = py;
+    if n = 1 then ok := ok + 1; else bad := bad || 'R1 Admin does not see which message is offensive'::text; end if;
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', pz2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin perform public.admin_read_chat_v2(cx); bad := bad || 'R1 a user read a reported chat'::text;
+    exception when others then ok := ok + 1; end;
+    select count(*) into n from public.reports where id = cr;
+    if n = 0 then ok := ok + 1; else bad := bad || 'R1 someone else read a report (and who sent it)'::text; end if;
+    reset role;
+    -- PH5. Deleting the account removes the photo with the profile.
+    perform set_config('request.jwt.claims', json_build_object('sub', py, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    if public.set_my_avatar(fy) = 'ok' then ok := ok + 1; else bad := bad || 'PH5 could not set the photo'::text; end if;
+    perform public.delete_my_account();
+    reset role;
+    if not exists (select 1 from public.profiles where id = py) and not exists (select 1 from public.profiles where avatar_path = fy) then ok := ok + 1; else bad := bad || 'PH5 the photo stayed after deleting the account'::text; end if;
+    delete from auth.users where id in (px, pz2);
+  end;
+
   if array_length(bad, 1) is null then
     raise exception 'ALL % SECURITY CHECKS PASSED. Nothing was saved (this red box is how the test undoes itself).', ok;
   else
