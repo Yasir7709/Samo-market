@@ -19,13 +19,15 @@ import { playChime } from './sound';
 import { isServer } from '../data/mode';
 import { TERMS_VERSION } from '../terms';
 import { PHONE_REQUIRED } from '../config/server';
-import { netHooks, setNet, useNet } from '../data/server/sync';
+import { lastProblem, netHooks, setNet, useNet } from '../data/server/sync';
 import { backOnline, signInProvider } from '../data/server/auth';
 import { myProfileMissing } from '../data/server/actions';
 import { alertsApi, noticeKind, prefsOf } from '../data/privacy';
 import { chatUnread, myChats } from '../screens/chat';
 import { Badge } from '../screens/alertsui';
 import { onPushTap, registerPush } from './push';
+import { purchaseApi, saleWindow } from '../data/purchases';
+import { BuyerSaleHost } from '../screens/buyersale';
 import { ActivityIndicator } from 'react-native';
 
 let keyN = 0;
@@ -138,6 +140,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
         routes.push({ key: rk(), name: scr, params });
       }
       setStack(routes);
+      // Web preview only: ?openSale=<sale id> shows the buyer's window (for checking its look).
+      if (q && q.get('openSale')) setTimeout(() => saleWindow.open(q.get('openSale')!), 800);
     })();
   }, []);
 
@@ -277,7 +281,17 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   useEffect(() => {
     if (!session) return;
     const L = makeL(session.lang);
-    netHooks.onError = (k) => toast(L.t(k === 'offline' ? 'sOffline' : k === 'taken' ? 'heldForOther' : k === 'not_available' ? 'sNotAvailable' : k === 'blocked' ? 'sBlocked' : k === 'suspended' ? 'sSuspended' : k === 'too_fast' ? 'sTooFast' : k === 'missing_setup' ? 'sMissingSetup' : k === 'not_allowed' ? 'sNotAllowed' : 'sError'));
+    // Plain reasons: "Check the connection" only when the internet or server can't be reached; a refused action says why
+    // (account paused, profile not finished); anything unknown says "Something went wrong. Try again or contact us" with a code.
+    netHooks.onError = (k) => {
+      const me = session.userId ? repo.user(session.userId) : undefined;
+      const unfinished = !!me && (!me.name?.trim() || (PHONE_REQUIRED && !me.phone) || !me.termsVersion);
+      const kk = String(k);
+      if (kk === 'other') return toast(lastProblem.code ? L.t('eOtherCode', { c: lastProblem.code }) : L.t('eOther'));
+      if (kk === 'not_allowed' && me?.suspended) return toast(L.t('eSuspended'));
+      if (kk === 'not_allowed' && unfinished) return toast(L.t('eProfile'));
+      toast(L.t(kk === 'offline' ? 'eOffline' : kk === 'taken' ? 'heldForOther' : kk === 'not_available' ? 'sNotAvailable' : kk === 'blocked' ? 'sBlocked' : kk === 'suspended' ? 'eSuspended' : kk === 'too_fast' ? 'sTooFast' : kk === 'too_many' ? 'eTooMany' : kk === 'direct_too_many' ? 'dTooMany' : kk === 'contact_info' ? 'pNoContact' : kk === 'missing_setup' ? 'sMissingSetup' : kk === 'not_allowed' ? 'sNotAllowed' : 'eOther'));
+    };
   }, [session?.lang, toast]);
   useEffect(() => {
     const h = setInterval(() => {
@@ -335,6 +349,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   }, []);
   const openLink = useCallback((link?: { screen: string; params?: Record<string, string> }) => {
     if (!link || !session) return;
+    // "You bought …": opens the buyer's window for that sale (several sales: one at a time).
+    if (link.screen === 'purchases' && link.params?.saleId) { purchaseApi.refresh().catch(() => {}); return saleWindow.open(link.params.saleId); }
     const tabs = tabsFor(session.role, myStore, open).map((t) => t.id);
     if (tabs.includes(link.screen)) return resetTo(link.screen);
     if (link.screen === 'storeHome') return open ? resetTo(firstTab('store')) : push('comingSoon');
@@ -409,6 +425,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
             ) : null}
           </Pressable>
         ) : null}
+        <BuyerSaleHost />
         {confirmReq ? <ConfirmSheet req={confirmReq} onDone={(ok) => { confirmReq.resolve(ok); setConfirmReq(null); }} /> : null}
         {payReq ? <TestPaySheet req={payReq} onDone={(ok, card) => { payReq.resolve(ok ? card : false); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}
         <DoneBar label={L.t('done')} rtl={L.rtl} />
@@ -436,7 +453,7 @@ function MainTabs() {
   const cur = tabs.find((t) => t.id === app.tab) ?? tabs[0];
   const Comp = SCREENS[cur.id];
   // Red number on Chats: chats with an unread message (not ones deleted from my list, not with someone blocked).
-  const unread = app.session.userId ? myChats(db, app.session.userId).filter((c) => chatUnread(c, app.session.userId!)).length : 0;
+  const unread = app.session.userId ? myChats(db, app.session.userId).filter((c) => chatUnread(c, app.session.userId!, db)).length : 0;
   const newOrders = store ? db.orders.filter((o) => o.storeId === store.id && o.status === 'new' && o.kind !== 'block').length : 0;
   const badge = (id: string) => (id === 'chats' && unread) || (id === 'storeOrders' && newOrders);
 

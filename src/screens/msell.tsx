@@ -1,6 +1,6 @@
 /**
  * My posts (Active, On hold, Sold) and removing a post: "Who bought it?" (people who messaged + "Someone else",
- * small "Didn't sell, remove") → "How much did you sell it for?" (filled in) → "Nice sale!" with a small animation.
+ * small "I didn't sell it, remove it") → "How much did you sell it for?" (filled in) → "Nice sale!" with a small animation.
  * No fees and no buyer approval. The seller can correct their own sold price later; both can rate each other.
  */
 import { hasContactInfo } from '../data/contact';
@@ -19,6 +19,7 @@ import { sharePost } from './mpost';
 import type { ScreenProps } from './registry';
 import { ItemRow, statusLabel } from './shared';
 import { useCancelHold } from './chat';
+import { PostBody } from './postbody';
 import { firstName } from '../data/market';
 import { countdown } from '../i18n';
 
@@ -72,32 +73,31 @@ export function MyPost2({ params }: ScreenProps) {
   const open = it.status === 'active' || it.status === 'hold';
   // Hidden by Admin: the reason and Admin's message; the seller edits and asks for a review (only Admin can show it again).
   const adminHidden = !!it.hidden && it.hiddenBy === 'admin';
-  const removePost = async () => {
-    if (await app.confirm({ title: L.t('removePostQ'), text: L.t('removePostText'), yes: L.t('yesRemove'), danger: true })) {
-      repo.removeItem(it.id);
-      app.pop();
-    }
-  };
+  // Right after posting: "Your post is live", with Edit and Done (Done opens My posts; Back never returns to the form).
+  const justPosted = params.justPosted === '1';
   return (
-    <Screen header={<Header title={title} sub={statusLabel(it, L) ?? ''} />} footer={adminHidden && open ? (
+    <Screen header={<Header title={justPosted ? '' : L.t('pManage')} sub={justPosted ? undefined : statusLabel(it, L) ?? ''} onBack={justPosted ? () => app.resetTo('myPosts') : undefined} />} footer={adminHidden && open ? (
       <View style={{ flexDirection: L.row, gap: 10 }}>
         <Btn flex v="outline" icon="edit" title={L.t('hEditReview')} onPress={() => app.push('postEdit', { itemId: it.id, askReview: '1' })} />
-        <Btn flex v="danger" title={L.t('mRemovePost')} onPress={removePost} />
       </View>
     ) : open ? (
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: L.row, gap: 10 }}>
-          <Btn flex v="outline" icon="edit" title={L.t('edit')} onPress={() => app.push('postEdit', { itemId: it.id })} />
-          <Btn flex title={L.t('mRemovePost')} onPress={() => app.push('whoBought', { itemId: it.id })} />
+          <Btn flex v="outline" icon="edit" title={L.t('pEdit')} onPress={() => app.push('postEdit', { itemId: it.id })} />
+          {justPosted
+            ? <Btn flex title={L.t('pDone')} onPress={() => app.resetTo('myPosts')} />
+            : <Btn flex title={L.t('pSold')} onPress={() => app.push('whoBought', { itemId: it.id })} />}
         </View>
         <Btn v="ghost" icon="send" title={L.t('shShare')} onPress={() => sharePost(it, L)} />
       </View>
     ) : null}>
-      <Pressable onPress={() => app.viewPhotos(it.photos)}><Pic pic={it.photos[0]} w="100%" h={220} radius={12} /></Pressable>
-      <View style={{ flexDirection: L.row, alignItems: 'baseline', gap: 8, marginTop: 10 }}>
-        <T size={22} w="b" color={C.primary}>{L.m(sale ? sale.price : it.price)}</T>
-        {it.prevPrice && !sale ? <T size={15} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(it.prevPrice)}</T> : null}
-      </View>
+      {justPosted ? (
+        <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8, backgroundColor: C.selBg, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 12 }}>
+          <Icon name="check" size={18} color={C.primary} />
+          <T size={15} w="b" color={C.primary}>{L.t('pLive')}</T>
+        </View>
+      ) : null}
+      <PostBody it={it} price={sale ? sale.price : undefined} />
       {adminHidden ? (
         <View style={{ marginTop: 12, backgroundColor: '#F3E3DA', borderRadius: 12, padding: 14, gap: 6 }}>
           <View style={{ flexDirection: L.row, alignItems: 'center', gap: 8 }}><Icon name="info" color={C.brown} /><T size={18} w="b" color={C.brown}>{L.t('hHiddenTitle')}</T></View>
@@ -219,7 +219,7 @@ export function RateBox({ targetId, name, refId, after }: { targetId: string; na
   );
 }
 
-/** "Who bought it?" — people who messaged (and the one holding it), "Someone else", and a small "Didn't sell, remove". */
+/** "Who bought it?" — people who messaged (and the one holding it), "Someone else", and a small "I didn't sell it, remove it". */
 export function WhoBought2({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
@@ -248,7 +248,7 @@ export function WhoBought2({ params }: ScreenProps) {
     </Pressable>
   );
   return (
-    <Screen header={<Header title={L.t('mWhoBought')} />} footer={<LinkBtn title={L.t('mDidntSell')} onPress={remove} style={{ alignSelf: 'center' }} />}>
+    <Screen header={<Header title={L.t('mWhoBought')} />} footer={<LinkBtn title={L.t('pDidntSellRemove')} onPress={remove} style={{ alignSelf: 'center' }} />}>
       <View style={{ gap: 10 }}>
         {people.map((p) => row(p.id, repo.user(p.id)?.name ?? '', p.sub))}
         {row('other', L.t('mSomeoneElse'), '')}

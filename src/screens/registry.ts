@@ -32,6 +32,7 @@ import { Help2, MarketTerms, Me2, Privacy, Purchases2, SavedSearches, SellerProf
 import { CheckEmail, EmailAuth, ForgotPassword, NewPassword, ServerSignup, ServerWelcome } from './sauth';
 import { CompleteProfile, SignInHome } from './signin';
 import { AlertsPage, NotificationSettings } from './alertsui';
+import { SaleClaim } from './buyersale';
 import { AddPhone, ServerEditProfile } from './sprofile';
 import { AdminTicket, AdminTickets, ContactUs, MyTickets, NewTicket, TicketThread } from './mcontact';
 import { BlockedUsers, HelpPage, PrivacyPage, TermsPage, TermsUpdate } from './mprivacy';
@@ -56,7 +57,7 @@ const BASE: Record<string, React.ComponentType<ScreenProps>> = {
 const MARKET: Record<string, React.ComponentType<ScreenProps>> = {
   home: MarketHome, postEdit: PostEdit2, myPosts: MyPosts2, myPost: MyPost2, whoBought: WhoBought2, soldPrice: SoldPrice2, niceSale: NiceSale,
   me: Me2, sellerProfile: SellerProfile, savedSearches: SavedSearches, purchases: Purchases2, help: Help2, terms: MarketTerms, privacy: Privacy, comingSoon: ComingSoon,
-  notices: AlertsPage, notifSettings: NotificationSettings, completeProfile: CompleteProfile,
+  notices: AlertsPage, notifSettings: NotificationSettings, completeProfile: CompleteProfile, saleClaim: SaleClaim,
   adminDash: AdminDash2, adminPosts: AdminPosts, adminUsers: AdminUsers2, adminUser: AdminUser, adminReports: AdminReports2, adminInterest: AdminInterest, adminSettings: AdminSettings,
 };
 /** Real accounts (server mode): email and password instead of demo accounts and the 123456 code. */

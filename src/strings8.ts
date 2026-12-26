@@ -39,7 +39,7 @@ export const S8 = {
   // ---- states ----
   sLoading: { en: 'Loading…', ar: 'جارٍ التحميل…' },
   sOffline: { en: 'No internet connection. You can still see what was loaded.', ar: 'لا يوجد اتصال بالإنترنت. ما زال بإمكانك رؤية ما تم تحميله.' },
-  sError: { en: 'Something went wrong. Please try again.', ar: 'حدث خطأ. يرجى المحاولة مرة أخرى.' },
+  sError: { en: 'Something went wrong. Try again or contact us.', ar: 'حدث خطأ. حاول مرة أخرى أو تواصل معنا.' },
   sTryAgain: { en: 'Try again', ar: 'حاول مرة أخرى' },
   sNotAvailable: { en: 'This item is no longer available.', ar: 'هذا الغرض لم يعد متوفرًا.' },
   sBlocked: { en: 'You cannot contact this person.', ar: 'لا يمكنك التواصل مع هذا الشخص.' },

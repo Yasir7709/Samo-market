@@ -7,7 +7,7 @@ import { detectLang, useTranslated } from '../core/translate';
 import { isArabic, repo, useDB } from '../data/repo';
 import type { Chat, DB, Message } from '../data/types';
 import { isServer } from '../data/mode';
-import { adminReadChat, refreshChat, reportError } from '../data/server/sync';
+import { adminReadChat, ensurePost, refreshChat, reportError } from '../data/server/sync';
 import { sb } from '../data/server/client';
 import { blockedWith, canMessage, chatApi, chatStateOf, hiddenForMe, sellerSuspended } from '../data/privacy';
 import { hasPhone } from '../data/contact';
@@ -19,24 +19,50 @@ import { C, F, PAD } from '../theme';
 import { Icon } from '../ui/Icon';
 import { closeOnTap, dismissThen, useKbInset } from '../ui/keyboard';
 import { ActivityIndicator } from 'react-native';
-import { Btn, Choice, Chip, ChipRow, Empty, Header, IconBtn, Pic, Screen, Sheet, T, useInterval } from '../ui/kit';
+import { Avatar, Btn, Choice, Chip, ChipRow, Empty, Header, IconBtn, Pic, Screen, Sheet, T, useInterval } from '../ui/kit';
 import { marketRepo, quickQuestions } from '../data/market';
 import { TrLink, useTitle } from './bits';
 import type { ScreenProps } from './registry';
 import { PhotoSheet } from './shared';
 
-/** Unread = the newest message is from the other person and I have not opened the chat since. */
-export function chatUnread(c: Chat, me: string) {
-  const last = c.messages[c.messages.length - 1];
-  return !!last && last.from !== me && (c.readBy[me] ?? 0) < last.at;
+/** Hours and minutes left, like "1:42". */
+export function hm(msLeft: number) {
+  const m = Math.max(0, Math.ceil(msLeft / 60000));
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 }
-/** Chats shown in my list: with messages (or a hold), not deleted from my list, not with someone blocked. */
+/** The hold of this chat's buyer on its item (with "Buy" or an accepted offer), while it lasts. */
+export function chatHold(db: DB, c: Chat) {
+  if (c.kind === 'direct') return undefined;
+  const it = db.items.find((x) => x.id === c.itemId);
+  return it && it.status === 'hold' && it.hold && it.hold.buyerId === c.buyerId && it.hold.until > clockNow() ? it.hold : undefined;
+}
+/** Unread = the newest message is from the other person and I have not opened the chat since;
+ *  for the seller, a new hold also counts as unread until the chat is opened. */
+export function chatUnread(c: Chat, me: string, db?: DB) {
+  const last = c.messages[c.messages.length - 1];
+  if (last && last.from !== me && (c.readBy[me] ?? 0) < last.at) return true;
+  const h = db ? chatHold(db, c) : undefined;
+  return !!h && c.sellerId === me && (h.startedAt ?? 0) > (c.readBy[me] ?? 0);
+}
+/** Chats shown in my list: with messages (or a hold), not deleted from my list, not with someone blocked.
+ *  A held item's chat is always shown (also with no messages) and goes to the top. */
 export function myChats(db: DB, me: string) {
   const blocked = db.users.find((u) => u.id === me)?.blocked ?? [];
   return db.chats
-    .filter((c) => (c.buyerId === me || c.sellerId === me) && (c.messages.length || db.items.find((x) => x.id === c.itemId)?.hold?.buyerId === c.buyerId))
-    .filter((c) => !hiddenForMe(c, me))
+    .filter((c) => (c.buyerId === me || c.sellerId === me) && (c.messages.length || !!chatHold(db, c)))
+    .filter((c) => !hiddenForMe(c, me) || !!chatHold(db, c))
     .filter((c) => !blocked.includes(c.buyerId === me ? c.sellerId : c.buyerId));
+}
+
+/** A small box in place of the item photo (paused, gone, or still loading): never an empty box. */
+function NoPic({ icon, loading }: { icon?: 'pause' | 'gone'; loading?: boolean }) {
+  return (
+    <View style={{ width: 60, height: 60, borderRadius: 10, backgroundColor: loading ? '#EFEBE3' : C.tab, alignItems: 'center', justifyContent: 'center' }}>
+      {icon === 'pause' ? (
+        <View style={{ flexDirection: 'row', gap: 5 }}><View style={{ width: 6, height: 20, borderRadius: 2, backgroundColor: C.sub }} /><View style={{ width: 6, height: 20, borderRadius: 2, backgroundColor: C.sub }} /></View>
+      ) : icon === 'gone' ? <Icon name="info" size={24} color={C.sub} /> : null}
+    </View>
+  );
 }
 
 function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
@@ -44,27 +70,50 @@ function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
   const L = useL();
   const db = useDB();
   const me = app.session.userId!;
+  const direct = c.kind === 'direct';
+  const st = chatStateOf(db, c);
   // A closed chat (the item was removed) shows no item photo, title or price, for both people.
-  const it = closed ? undefined : db.items.find((x) => x.id === c.itemId);
+  const it = closed || direct ? undefined : db.items.find((x) => x.id === c.itemId);
   const title = useTitle(it?.title);
-  const other = repo.user(c.buyerId === me ? c.sellerId : c.buyerId);
+  const otherId = c.buyerId === me ? c.sellerId : c.buyerId;
+  const other = repo.user(otherId);
+  const otherName = other?.name || (otherId === 'deleted' ? L.t('sDeletedUser') : L.t('bUser'));
   const last = c.messages[c.messages.length - 1];
-  const unread = chatUnread(c, me);
+  const unread = chatUnread(c, me, db);
+  const hold = chatHold(db, c);
+  const iSell = c.sellerId === me;
+  // Server: a post not loaded yet is fetched; meanwhile a light placeholder (never an empty box or a missing title).
+  const [looked, setLooked] = useState(!isServer());
+  useEffect(() => {
+    if (!isServer() || direct || closed || it || st === 'paused' || !c.itemId) { setLooked(true); return; }
+    ensurePost(c.itemId).finally(() => setLooked(true));
+  }, [c.itemId, !!it, st]);
+  const paused = !direct && !closed && !it && st === 'paused';
+  const loading = !direct && !closed && !it && !paused && !looked;
+  const gone = !direct && !closed && !it && !paused && looked;
   const preview = last ? (last.text.length > 70 ? last.text.slice(0, 68).trimEnd() + '…' : last.text || (last.offer ? L.t('mOfferX', { p: L.m(last.offer.amount) }) : L.t('photo'))) : '';
+  const left = hold ? hm(hold.until - clockNow()) : '';
   return (
-    <Pressable onPress={() => app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
-      {closed ? (
+    <Pressable onPress={() => app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
+      {direct || (hold && iSell) ? (
+        <Avatar name={otherName} size={60} bg={hold ? C.primary : C.ink} />
+      ) : closed ? (
         <View style={{ width: 60, height: 60, borderRadius: 10, backgroundColor: C.tab, alignItems: 'center', justifyContent: 'center' }}><Icon name="chat" size={24} color={C.sub} /></View>
-      ) : <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={60} h={60} radius={10} />}
+      ) : paused ? <NoPic icon="pause" /> : loading ? <NoPic loading /> : gone ? <NoPic icon="gone" /> : <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={60} h={60} radius={10} />}
       <View style={{ flex: 1 }}>
-        <T size={16} w={unread ? 'b' : 's'}>
-          {other?.name || ((c.buyerId === me ? c.sellerId : c.buyerId) === 'deleted' ? L.t('sDeletedUser') : L.t('bUser'))}
-        </T>
-        <T size={13} color={C.sub}>
-          {closed ? L.t('shGone') : title}
-        </T>
+        <T size={16} w={unread ? 'b' : 's'}>{otherName}</T>
+        {direct ? <T size={13} color={C.sub}>{L.t('dDirect')}</T>
+          : closed || gone ? <T size={13} color={C.sub}>{L.t('shGone')}</T>
+          : paused ? <T size={13} color={C.sub}>{L.t('lNotNow')}</T>
+          : loading ? <View style={{ height: 12, width: '60%', borderRadius: 6, backgroundColor: '#EFEBE3', marginVertical: 4 }} />
+          : <T size={13} color={C.sub} auto>{title}</T>}
+        {hold ? (
+          <View style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: C.primary, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2, marginTop: 3 }}>
+            <T size={12} w="b" color={C.white}>{iSell ? L.t('hHoldFor', { n: firstName(other?.name) || L.t('bUser'), t: left }) : L.t('hYouHold', { t: left })}</T>
+          </View>
+        ) : null}
         {preview ? (
-          <T size={14} color={unread ? C.ink : C.sub} w={unread ? 's' : 'r'}>
+          <T size={14} color={unread ? C.ink : C.sub} w={unread ? 's' : 'r'} auto>
             {preview}
           </T>
         ) : null}
@@ -86,7 +135,11 @@ export function Chats(_: ScreenProps) {
   const db = useDB();
   const app = useApp();
   const me = app.session.userId!;
-  const list = myChats(db, me).sort((a, b) => (b.messages[b.messages.length - 1]?.at ?? 0) - (a.messages[a.messages.length - 1]?.at ?? 0));
+  const [, tick] = useState(0);
+  useInterval(() => tick((n) => n + 1), 15000); // the time left on holds stays right
+  // Held items first (the seller sees them at once), then the newest.
+  const lastAt = (c: Chat) => Math.max(c.messages[c.messages.length - 1]?.at ?? 0, chatHold(db, c)?.startedAt ?? 0);
+  const list = myChats(db, me).sort((a, b) => (chatHold(db, b) ? 1 : 0) - (chatHold(db, a) ? 1 : 0) || lastAt(b) - lastAt(a));
   // Chats of removed items move to "Closed chats" (old messages stay readable). Chats of sold items do not change.
   const open = list.filter((c) => chatStateOf(db, c) !== 'closed');
   const closed = list.filter((c) => chatStateOf(db, c) === 'closed');
@@ -214,6 +267,11 @@ export function ChatThread({ params }: ScreenProps) {
     })();
     return () => { live = false; };
   }, [params.chatId, myBlocks, st]);
+  // Opening the chat counts a new hold as seen (it was unread until opened).
+  const holdStart = c ? chatHold(db, c)?.startedAt ?? 0 : 0;
+  useEffect(() => {
+    if (c && !readOnly && holdStart && (c.readBy[me] ?? 0) < holdStart) chatApi.markRead(c.id, me);
+  }, [holdStart]);
   useEffect(() => {
     if (c && !readOnly) repo.markRead(c.id, me);
     setTimeout(() => sv.current?.scrollToEnd({ animated: false }), 50);
@@ -221,7 +279,8 @@ export function ChatThread({ params }: ScreenProps) {
   useEffect(() => {
     if (kb.shown) setTimeout(() => sv.current?.scrollToEnd({ animated: true }), 80);
   }, [kb.shown]);
-  const it0 = c ? db.items.find((x) => x.id === c.itemId) : undefined;
+  const direct = c?.kind === 'direct';
+  const it0 = c && !direct ? db.items.find((x) => x.id === c.itemId) : undefined;
   // A post Admin hid (or of a suspended seller) is not shown to the buyer: no title, photo or price.
   // A removed post's chat is closed for both people and shows no item at all.
   const it = it0 && st !== 'closed' && (it0.sellerId === app.session.userId || !((it0.hidden && it0.hiddenBy === 'admin') || sellerSuspended(db, it0.sellerId))) ? it0 : undefined;
@@ -254,12 +313,18 @@ export function ChatThread({ params }: ScreenProps) {
     setAttach([]);
     if (first) maybeAskPush(app.confirm, L);
   };
-  const onHold = it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
+  const onHold = !direct && it?.status === 'hold' && it.hold?.buyerId === c.buyerId;
   const iSell = c.sellerId === me;
   const agreed = onHold && it?.offer && it.offer.buyerId === c.buyerId ? it.offer.price : null;
   const holdLine = onHold ? (iSell ? `${L.t('hHeldBy', { n: firstName(repo.user(c.buyerId)?.name) || L.t('bUser') })} · ${L.t('hLeft', { t: countdown(it!.hold!.until - clockNow()) })}` : `${L.t('onHold')} · ${countdown(it!.hold!.until - clockNow())}`) : it?.status === 'sold' ? L.t('sold') : null;
-  const quick = unsentQuick(quickQuestions(it, c.buyerId === me, !!onHold), c, me).map((x) => L.tr(x));
-  const canOffer = canSend && c.buyerId === me && it?.status === 'active';
+  // A direct message has no offers, hold, item card or item quick replies.
+  const quick = direct ? [] : unsentQuick(quickQuestions(it, c.buyerId === me, !!onHold), c, me).map((x) => L.tr(x));
+  const canOffer = !direct && canSend && c.buyerId === me && it?.status === 'active';
+  // One small centred line where the hold started: "Ahmed put this on hold for 2 hours".
+  const holdInfo = onHold && it?.hold ? it.hold : undefined;
+  const mins = db.settings.holdMinutes;
+  const holdLen = mins % 60 === 0 ? L.t('hours', { n: mins / 60 }) : L.t('mins', { n: mins });
+  const holderName = firstName(repo.user(c.buyerId)?.name) || L.t('bUser');
   const rtlText = /[؀-ۿ]/.test(text) || (!text && L.rtl);
   const can = !!text.trim() || attach.length > 0;
   const stopText = st === 'paused' ? L.t('cPaused') : st === 'closed' ? L.t('cClosed') : L.t('bCantSend');
@@ -267,7 +332,7 @@ export function ChatThread({ params }: ScreenProps) {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} {...closeOnTap}>
       <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
-        <Header title={otherName} onTitlePress={canOpenProfile && !readOnly ? openProfile : undefined} titleLabel={L.t('cViewProfile')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
+        <Header title={otherName} sub={direct ? L.t('dDirect') : undefined} onTitlePress={canOpenProfile && !readOnly ? openProfile : undefined} titleLabel={L.t('cViewProfile')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (
           <Pressable onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', marginHorizontal: PAD, padding: 10, backgroundColor: C.card, borderRadius: 12 }}>
             <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={48} h={48} radius={8} />
@@ -292,7 +357,13 @@ export function ChatThread({ params }: ScreenProps) {
           </View>
         ) : null}
         <ScrollView ref={sv} style={{ flex: 1 }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
-          {messages.map((m) => (m.offer ? <OfferBubble key={m.id} m={m} mine={m.from === me} chatId={c.id} open={canSend} fromName={m.from === me ? '' : otherName} onName={canOpenProfile && !readOnly ? openProfile : undefined} /> : <Bubble key={m.id} m={m} mine={m.from === me} chatId={c.id} />))}
+          {messages.map((m, i) => (
+            <React.Fragment key={m.id}>
+              {holdInfo && holdInfo.startedAt && holdInfo.startedAt <= m.at && (i === 0 || messages[i - 1].at < holdInfo.startedAt) ? <HoldLine text={L.t('hPutOnHold', { n: holderName, h: holdLen })} /> : null}
+              {m.offer ? <OfferBubble m={m} mine={m.from === me} chatId={c.id} open={canSend} fromName={m.from === me ? '' : otherName} onName={canOpenProfile && !readOnly ? openProfile : undefined} /> : <Bubble m={m} mine={m.from === me} chatId={c.id} />}
+            </React.Fragment>
+          ))}
+          {holdInfo && (!messages.length || (holdInfo.startedAt ?? 0) > messages[messages.length - 1].at) ? <HoldLine text={L.t('hPutOnHold', { n: holderName, h: holdLen })} /> : null}
         </ScrollView>
         {readOnly ? <View style={{ padding: 14, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 14) }}><T size={14} w="s" color={C.sub} center>{L.t('mReadOnly')}</T></View> : null}
         {!readOnly && !ready ? (
@@ -385,6 +456,15 @@ export function ChatThread({ params }: ScreenProps) {
 }
 
 export const _s = Screen;
+
+/** One small centred line inside the chat (not a message). */
+function HoldLine({ text }: { text: string }) {
+  return (
+    <View style={{ alignSelf: 'center', backgroundColor: C.selBg, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4, marginVertical: 2, maxWidth: '90%' }}>
+      <T size={13} w="s" color={C.primary} center>{text}</T>
+    </View>
+  );
+}
 
 
 /** An offer in the chat (about 80% of the screen wide): the other person taps Accept, Decline or Other price.

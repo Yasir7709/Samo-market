@@ -182,7 +182,7 @@ export function totalSold(d: DB, userId: string) {
 /** Quick questions in chat, fitting the item's status. */
 export function quickQuestions(it: Item | undefined, iAmBuyer: boolean, onHoldForMe: boolean): L10n[] {
   if (!it || it.status === 'sold') return [];
-  if (!iAmBuyer) return [{ en: 'Yes, it is still available.', ar: 'نعم، ما زال متوفرًا.' }, { en: 'When can you come?', ar: 'متى تستطيع الحضور؟' }];
+  if (!iAmBuyer) return it.status === 'hold' ? [{ en: 'When can you come?', ar: 'متى تستطيع الحضور؟' }] : [{ en: 'Yes, it is still available.', ar: 'نعم، ما زال متوفرًا.' }, { en: 'When can you come?', ar: 'متى تستطيع الحضور؟' }];
   if (onHoldForMe) return [{ en: "I'm on my way", ar: 'أنا في الطريق' }, { en: 'Where are you?', ar: 'أين أنت؟' }, { en: 'Can we change the time?', ar: 'هل يمكن تغيير الوقت؟' }];
   return [{ en: 'Is it still available?', ar: 'هل ما زال متوفرًا؟' }, { en: 'Is there any problem with it?', ar: 'هل فيه أي مشكلة؟' }, { en: 'Where can we meet?', ar: 'أين يمكن أن نلتقي؟' }, { en: 'Can you do a better price?', ar: 'هل يمكن تخفيض السعر؟' }];
 }

@@ -14,7 +14,8 @@ import { isServer } from '../data/mode';
 import { deleteAccount } from '../data/server/actions';
 import { signOut } from '../data/server/auth';
 import { ensureUser, loadAll, useNet } from '../data/server/sync';
-import { blockedWith } from '../data/privacy';
+import { blockedWith, canDirect, chatApi } from '../data/privacy';
+import { purchasesOf, saleWindow } from '../data/purchases';
 import { useBlockFlow } from './mprivacy';
 import { ActivityIndicator } from 'react-native';
 import { areaName, dateLabel } from '../i18n';
@@ -214,6 +215,14 @@ export function SellerProfile({ params }: ScreenProps) {
         </View>
         <T size={12} color={C.sub} style={{ marginTop: 8 }}>{L.t('pOnlyChat')}</T>
       </Card>
+      {other && canDirect(db, app.session.userId, u.id) ? (
+        <Btn style={{ marginTop: 12 }} icon="chat" title={L.t('dMessage')} onPress={() => {
+          const r = chatApi.openDirect(app.session.userId!, u.id);
+          if (r === 'too_many') return app.toast(L.t('dTooMany'));
+          if (!r) return app.toast(L.t('sNotAvailable'));
+          app.push('chat', { chatId: r });
+        }} />
+      ) : null}
       {mine ? <TotalSoldCard userId={u.id} /> : null}
       {reviews.length ? (
         <>
@@ -221,7 +230,7 @@ export function SellerProfile({ params }: ScreenProps) {
           {reviews.map((rv) => (
             <View key={rv.id} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.border }}>
               <Stars value={rv.stars} size={16} />
-              {(rv.text.en ?? rv.text.ar ?? '').trim() ? <T size={14} color={C.ink} style={{ marginTop: 2 }}>{rv.text[L.lang] ?? rv.text.en ?? rv.text.ar ?? ''}</T> : null}
+              {(rv.text.en ?? rv.text.ar ?? '').trim() ? <T size={14} color={C.ink} style={{ marginTop: 2 }} auto>{rv.text[L.lang] ?? rv.text.en ?? rv.text.ar ?? ''}</T> : null}
               <T size={12} color={C.sub}>{dateLabel(rv.at, L.lang)}</T>
             </View>
           ))}
@@ -260,22 +269,25 @@ export function SavedSearches(_: ScreenProps) {
   );
 }
 
-/** My purchases: what I bought (the seller's sold price is never shown to the buyer); rate the seller. */
+/** My purchases: the price the seller entered (only the buyer, the seller and Admin see it; never the seller's total).
+ *  "Rate or check the price" opens the same window as after the sale (rate, "Wrong price?", "I didn't buy this"). */
 export function Purchases2(_: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
   const me = app.session.userId!;
-  const mine = db.sales.filter((s) => s.buyerId === me);
+  const list = purchasesOf(db, me);
   return (
     <Screen header={<Header title={L.t('mMyPurchases')} />}>
-      {mine.length ? mine.map((s) => {
-        const it = db.items.find((x) => x.id === s.itemId);
-        const seller = repo.user(s.sellerId);
+      {list.length ? list.map((pu) => {
+        const it = db.items.find((x) => x.id === pu.itemId);
+        const seller = repo.user(pu.sellerId);
         return (
-          <View key={s.id}>
-            <ItemRow pic={it?.thumbs?.[0] ?? it?.photos[0] ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? ''} onPress={() => it && app.push('item', { itemId: it.id })} line={`${seller?.name ?? ''} · ${dateLabel(s.at, L.lang)}`} />
-            {seller ? <RateBox targetId={seller.id} name={seller.name} refId={s.id} after="buyer" /> : null}
+          <View key={pu.saleId}>
+            <ItemRow pic={it?.thumbs?.[0] ?? it?.photos[0] ?? pu.photo ?? ''} title={it?.title[L.lang] ?? it?.title.en ?? it?.title.ar ?? pu.title} onPress={() => it && app.push('item', { itemId: it.id })}
+              line={`${seller?.name ?? pu.sellerName} · ${dateLabel(pu.at, L.lang)}`} line2={L.t('bYouPaid', { p: L.m(pu.price) })} />
+            {pu.iRated ? <View style={{ marginBottom: 8 }}><T size={14} w="s" color={C.sub}>{L.t('rYouRated')}</T></View> : null}
+            <Btn small v="outline" style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', marginBottom: 10 }} title={L.t('bOpen')} onPress={() => saleWindow.open(pu.saleId)} />
           </View>
         );
       }) : <Empty text={L.t('noneHere')} icon="tag" />}

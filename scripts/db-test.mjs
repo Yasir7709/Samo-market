@@ -147,6 +147,10 @@ if (left.rows[0].n === 0) pass('the security check left nothing behind'); else f
   const cols = await up.query(`select count(*)::int n from information_schema.columns where table_schema = 'public' and table_name = 'chats' and column_name in ('buyer_hidden_at', 'seller_hidden_at')`);
   const tabs = await up.query(`select count(*)::int n from information_schema.tables where table_schema = 'public' and table_name in ('push_tokens', 'notification_prefs')`);
   if (cols.rows[0].n === 2 && tabs.rows[0].n === 2) pass('upgrade: the new chat columns were added to the existing chats table, and the push tables exist'); else fail('upgrade: new columns or tables missing');
+  const kinds = await up.query(`select (select count(*) from public.chats where kind = 'post')::int p, (select count(*) from public.chats)::int a, (select count(*) from public.sales where buyer_prompt)::int bp, (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'sale_claims')::int sc, (select value #>> '{}' from public.settings where key = 'direct_chats_per_day') dl`);
+  const kk = kinds.rows[0];
+  if (kk.p === kk.a && kk.bp === 0 && kk.sc === 1 && kk.dl === '10') pass('upgrade: existing chats stay "post" chats (old closed chats never become direct), sales made before do not open the buyer window, sale_claims exists, direct_chats_per_day = 10');
+  else fail('upgrade: new chat type / sale columns wrong: ' + JSON.stringify(kk));
   const sett = await up.query(`select count(*)::int n from public.settings where key in ('profile_required', 'push_enabled')`);
   if (sett.rows[0].n === 2) pass('upgrade: the new settings were added (profile_required on, push_enabled off)'); else fail('upgrade: new settings missing');
   try { await up.exec(check); fail('security check on the upgraded database did not finish'); } catch (e) {

@@ -68,7 +68,7 @@ create table if not exists public.settings (
   updated_by uuid references auth.users(id) on delete set null
 );
 insert into public.settings (key, value) values
-  ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('last_checks', '0'), ('phone_required', 'true'), ('sms_verification', 'false'), ('profile_required', 'true'), ('push_enabled', 'false')
+  ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('last_checks', '0'), ('phone_required', 'true'), ('sms_verification', 'false'), ('profile_required', 'true'), ('push_enabled', 'false'), ('direct_chats_per_day', '10')
 on conflict (key) do nothing;
 
 -- ---------------------------------------------------------------- people
@@ -198,6 +198,13 @@ create table if not exists public.chats (
 -- Databases made with an earlier version of this file get the new columns too (nothing is deleted).
 alter table public.chats add column if not exists buyer_hidden_at timestamptz;
 alter table public.chats add column if not exists seller_hidden_at timestamptz;
+-- 'post' = about a post; 'direct' = a direct message from a profile (no post). Existing chats are all 'post'.
+alter table public.chats add column if not exists kind text not null default 'post';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'chats_kind_check') then
+    alter table public.chats add constraint chats_kind_check check (kind in ('post', 'direct'));
+  end if;
+end $$;
 
 create table if not exists public.offers (
   id uuid primary key,
@@ -255,6 +262,11 @@ create table if not exists public.sale_prices (
   history jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.sales add column if not exists buyer_prompt boolean not null default false; -- false for sales made before this update
+alter table public.sales add column if not exists buyer_seen_at timestamptz;
+alter table public.sales add column if not exists buyer_denied_at timestamptz;
+alter table public.sales add column if not exists denied_buyer_id uuid references auth.users(id) on delete set null;
 
 create table if not exists public.ratings (
   id uuid primary key default gen_random_uuid(),
@@ -368,10 +380,14 @@ $$;
 -- Can I send in this chat? (false after a block either way, for BOTH people; it never says who blocked)
 create or replace function public.can_message(p_chat uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.chats c join public.posts p on p.id = c.post_id
+  select exists (select 1 from public.chats c left join public.posts p on p.id = c.post_id
     where c.id = p_chat and auth.uid() is not null
     and c.buyer_id is not null and c.seller_id is not null and auth.uid() in (c.buyer_id, c.seller_id)
-    and p.status <> 'removed' and p.hidden_by is distinct from 'admin'
+    and case when c.kind = 'direct'
+      -- direct message: open while neither is blocked and the other person is not suspended
+      then not public.is_suspended(case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end)
+      -- about a post: closed when the post was removed or deleted, paused while Admin hides it
+      else p.id is not null and p.status <> 'removed' and p.hidden_by is distinct from 'admin' end
     and not public.blocked_with(case when c.buyer_id = auth.uid() then c.seller_id else c.buyer_id end))
     and public.can_act();
 $$;
@@ -976,7 +992,7 @@ $$;
 -- An expired hold counts as free straight away.
 create or replace function public.place_hold(p_post uuid) returns text
 language plpgsql security definer set search_path = '' as $$
-declare p record; me uuid := auth.uid(); mins int := public.setting_int('hold_minutes', 120); u record; buyer text; hb uuid;
+declare p record; me uuid := auth.uid(); mins int := public.setting_int('hold_minutes', 120); u record; buyer text; hb uuid; cid uuid;
 begin
   if me is null then return 'login'; end if;
   if not public.can_act() then return 'suspended'; end if;
@@ -991,12 +1007,14 @@ begin
   perform public.end_hold(p_post, 'expired');
   update public.posts set status = 'hold', hold_started = now(), hold_until = now() + make_interval(mins => mins) where id = p_post;
   insert into public.holds (post_id, buyer_id, seller_id, until) values (p_post, me, p.seller_id, now() + make_interval(mins => mins));
-  insert into public.chats (post_id, buyer_id, seller_id) values (p_post, me, p.seller_id) on conflict (post_id, buyer_id) do nothing;
+  -- The chat moves to the top of both lists (and comes back if it was deleted from a list); the alert opens it.
+  insert into public.chats (post_id, buyer_id, seller_id) values (p_post, me, p.seller_id)
+  on conflict (post_id, buyer_id) do update set buyer_hidden_at = null, seller_hidden_at = null, last_at = now() returning id into cid;
   select first_name into buyer from public.profiles where id = me;
   perform public.notify_user(p.seller_id,
     format('%s put your %s on hold and will pay when you meet.', coalesce(buyer, ''), p.title),
     format('حجز %s %s وسيدفع عند اللقاء.', coalesce(buyer, ''), p.title),
-    jsonb_build_object('screen', 'myPost', 'params', jsonb_build_object('itemId', p_post)));
+    jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', cid)));
   for u in select si.user_id from public.saved_items si where si.post_id = p_post and si.user_id is distinct from me and si.user_id is distinct from p.seller_id
       and not exists (select 1 from public.blocks b where (b.blocker_id = si.user_id and b.blocked_id = p.seller_id) or (b.blocker_id = p.seller_id and b.blocked_id = si.user_id)) loop
     perform public.notify_user(u.user_id, format('%s is now on hold.', p.title), format('%s محجوز الآن.', p.title),
@@ -1087,6 +1105,7 @@ begin
     perform public.end_hold(p.id, 'expired');
     update public.posts set status = 'hold', hold_started = now(), hold_until = now() + make_interval(mins => mins) where id = p.id;
     insert into public.holds (post_id, buyer_id, seller_id, until, via_offer) values (p.id, c.buyer_id, c.seller_id, now() + make_interval(mins => mins), true);
+    update public.chats set buyer_hidden_at = null, seller_hidden_at = null, last_at = now() where id = c.id;
     -- (The accepted offer itself shows "Accepted"; no second message is written.)
     perform public.notify_user(c.buyer_id, format('Offer accepted: SAR %s. It is held for you for 2 hours.', public.sar(o.amount)), format('قُبل العرض: %s ريال. محجوز لك لمدة ساعتين.', public.sar(o.amount)),
       jsonb_build_object('screen', 'chat', 'params', jsonb_build_object('chatId', c.id)));
@@ -1165,7 +1184,7 @@ begin
        or exists (select 1 from public.holds h where h.post_id = p_post and h.buyer_id = p_buyer))) then
     return 'bad_buyer';
   end if;
-  insert into public.sales (id, post_id, seller_id, buyer_id, buyer_kind) values (p_sale, p_post, me, p_buyer, case when p_buyer is null then 'other' else 'app' end);
+  insert into public.sales (id, post_id, seller_id, buyer_id, buyer_kind, buyer_prompt) values (p_sale, p_post, me, p_buyer, case when p_buyer is null then 'other' else 'app' end, p_buyer is not null);
   insert into public.sale_prices (sale_id, seller_id, price) values (p_sale, me, round(p_price, 2));
   if p.status = 'hold' and p.hold_until > now() and public.hold_buyer_of(p_post) is distinct from p_buyer then
     perform public.notify_user(public.hold_buyer_of(p_post), format('%s was sold to someone else.', p.title), format('بيع %s لشخص آخر.', p.title));
@@ -1175,7 +1194,7 @@ begin
   update public.profiles set sold_count = sold_count + 1 where id = me;
   if p_buyer is not null then
     perform public.notify_user(p_buyer, format('You bought %s. You can rate the seller in My purchases.', p.title), format('اشتريت %s. يمكنك تقييم البائع في مشترياتي.', p.title),
-      jsonb_build_object('screen', 'purchases'));
+      jsonb_build_object('screen', 'purchases', 'params', jsonb_build_object('saleId', p_sale)));
   end if;
   for u in select si.user_id from public.saved_items si where si.post_id = p_post and si.user_id <> me and si.user_id is distinct from p_buyer
       and not exists (select 1 from public.blocks b where (b.blocker_id = si.user_id and b.blocked_id = me) or (b.blocker_id = me and b.blocked_id = si.user_id)) loop
@@ -1752,7 +1771,8 @@ end $$;
 create or replace function public.my_chat_states() returns table (chat_id uuid, state text, can_send boolean, hidden_for_me boolean)
 language sql stable security definer set search_path = '' as $$
   select c.id,
-    case when p.id is null or p.status = 'removed' then 'closed' when p.hidden_by = 'admin' then 'paused' else 'open' end,
+    case when c.kind = 'direct' then case when c.buyer_id is null or c.seller_id is null then 'closed' else 'open' end
+      when p.id is null or p.status = 'removed' then 'closed' when p.hidden_by = 'admin' then 'paused' else 'open' end,
     public.can_message(c.id),
     case when c.buyer_id = auth.uid() then c.buyer_hidden_at is not null else c.seller_hidden_at is not null end
   from public.chats c left join public.posts p on p.id = c.post_id
@@ -1850,6 +1870,159 @@ do $$
 declare f text;
 begin
   foreach f in array array['my_chat_states()', 'hide_chat(uuid)', 'register_push_token(text, text, text)', 'complete_profile(text, text, text, text)', 'my_profile_missing()'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
+
+-- =====================================================================================
+-- Direct messages from a profile: chats of their own type ('direct'), one for each two people, not about a post.
+-- (A chat whose post was deleted keeps type 'post' with an empty post_id: it stays closed and never becomes direct.)
+-- =====================================================================================
+create unique index if not exists chats_direct_pair on public.chats (least(buyer_id, seller_id), greatest(buyer_id, seller_id)) where kind = 'direct';
+create index if not exists chats_direct_starter on public.chats (buyer_id, created_at) where kind = 'direct';
+
+-- Open (or find) the direct chat with another person. Up to direct_chats_per_day new ones a day (settings).
+-- Nobody can message a blocked or suspended person, or someone who blocked them; the answer never says which.
+create or replace function public.open_direct_chat(p_other uuid, p_id uuid default null) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); cid uuid; lim int := public.setting_int('direct_chats_per_day', 10);
+begin
+  if me is null or not public.can_act() then raise exception 'not_allowed'; end if;
+  if p_other is null or p_other = me or not exists (select 1 from public.profiles where id = p_other) then raise exception 'not_available'; end if;
+  if public.blocked_with(p_other) or public.is_suspended(p_other) then raise exception 'not_available'; end if;
+  select id into cid from public.chats where kind = 'direct' and ((buyer_id = me and seller_id = p_other) or (buyer_id = p_other and seller_id = me));
+  if cid is not null then
+    -- Back into my list if I had deleted it from my list.
+    update public.chats set buyer_hidden_at = case when buyer_id = me then null else buyer_hidden_at end,
+      seller_hidden_at = case when seller_id = me then null else seller_hidden_at end where id = cid;
+    return cid;
+  end if;
+  if (select count(*) from public.chats where kind = 'direct' and buyer_id = me and created_at > now() - interval '1 day') >= lim then raise exception 'too_many'; end if;
+  insert into public.chats (id, kind, post_id, buyer_id, seller_id) values (coalesce(p_id, gen_random_uuid()), 'direct', null, me, p_other)
+  on conflict do nothing returning id into cid;
+  if cid is null then
+    select id into cid from public.chats where kind = 'direct' and ((buyer_id = me and seller_id = p_other) or (buyer_id = p_other and seller_id = me));
+  end if;
+  return cid;
+end $$;
+
+-- =====================================================================================
+-- After "Sold" to an app user: a window on the buyer's phone (price the seller entered, rate the seller,
+-- "Wrong price?" once, "I didn't buy this"). The buyer's price is kept apart and never changes the seller's
+-- price or total by itself. Only the seller, that buyer and Admin can see a sale's price.
+-- =====================================================================================
+
+create table if not exists public.sale_claims (
+  sale_id uuid primary key references public.sales(id) on delete cascade,
+  buyer_id uuid not null references auth.users(id) on delete cascade,
+  seller_id uuid not null references auth.users(id) on delete cascade,
+  claimed_price numeric(10, 2) not null check (claimed_price >= 0 and claimed_price <= 1000000),
+  answer text check (answer in ('updated', 'kept')),
+  created_at timestamptz not null default now(),
+  answered_at timestamptz
+);
+alter table public.sale_claims enable row level security;
+drop policy if exists sale_claims_people on public.sale_claims;
+create policy sale_claims_people on public.sale_claims for select to authenticated using (buyer_id = auth.uid() or seller_id = auth.uid() or public.is_admin());
+revoke all on public.sale_claims from anon, authenticated;
+grant select on public.sale_claims to authenticated;
+
+-- My purchases, with the price the seller entered (only for me), and whether the window should open.
+create or replace function public.my_purchases()
+returns table (sale_id uuid, post_id uuid, title text, photo text, price numeric, seller_id uuid, seller_name text, created_at timestamptz, prompt boolean, claimed_price numeric, claim_answer text, i_rated boolean)
+language sql stable security definer set search_path = '' as $$
+  select s.id, s.post_id, coalesce(p.title, ''), (select coalesce(ph.thumb_path, ph.path) from public.post_photos ph where ph.post_id = s.post_id order by ph.sort limit 1),
+    sp.price, s.seller_id, coalesce(pr.first_name, ''), s.created_at,
+    s.buyer_prompt and s.buyer_seen_at is null and not public.blocked_with(s.seller_id),
+    cl.claimed_price, cl.answer,
+    exists (select 1 from public.ratings r where r.sale_id = s.id and r.from_id = auth.uid())
+  from public.sales s
+  left join public.posts p on p.id = s.post_id
+  left join public.sale_prices sp on sp.sale_id = s.id
+  left join public.profiles pr on pr.id = s.seller_id
+  left join public.sale_claims cl on cl.sale_id = s.id
+  where auth.uid() is not null and s.buyer_id = auth.uid()
+  order by s.created_at desc
+  limit 200;
+$$;
+
+-- The window was shown (each sale's window opens only once).
+create or replace function public.purchase_seen(p_sale uuid) returns text
+language sql security definer set search_path = '' as $$
+  update public.sales set buyer_seen_at = coalesce(buyer_seen_at, now()) where id = p_sale and buyer_id = auth.uid();
+  select 'ok'::text;
+$$;
+
+-- "Wrong price?": the buyer's price is saved apart (once per sale); the seller decides.
+create or replace function public.claim_sale_price(p_sale uuid, p_price numeric) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s record; me uuid := auth.uid(); nm text; ok uuid;
+begin
+  if p_price is null or p_price < 0 or p_price > 1000000 then return 'bad_price'; end if;
+  select * into s from public.sales where id = p_sale;
+  if not found or me is null or s.buyer_id is distinct from me then return 'not_allowed'; end if;
+  if public.blocked_with(s.seller_id) then return 'blocked'; end if;
+  insert into public.sale_claims (sale_id, buyer_id, seller_id, claimed_price) values (p_sale, me, s.seller_id, round(p_price, 2))
+  on conflict (sale_id) do nothing returning sale_id into ok;
+  if ok is null then return 'already'; end if;
+  select first_name into nm from public.profiles where id = me;
+  perform public.notify_user(s.seller_id,
+    format('%s says the price was SAR %s. Update it?', coalesce(nm, ''), public.sar(round(p_price, 2))),
+    format('يقول %s إن السعر كان %s ريال. هل تريد تحديثه؟', coalesce(nm, ''), public.sar(round(p_price, 2))),
+    jsonb_build_object('screen', 'saleClaim', 'params', jsonb_build_object('saleId', p_sale)));
+  return 'ok';
+end $$;
+
+-- The seller answers: "Update" (the price and total change) or "Keep mine".
+create or replace function public.answer_sale_claim(p_sale uuid, p_update boolean) returns text
+language plpgsql security definer set search_path = '' as $$
+declare cl record; sp record;
+begin
+  select * into cl from public.sale_claims where sale_id = p_sale for update;
+  if not found or cl.seller_id is distinct from auth.uid() then return 'not_allowed'; end if;
+  if cl.answer is not null then return 'already'; end if;
+  if p_update then
+    select * into sp from public.sale_prices where sale_id = p_sale for update;
+    update public.sale_prices set history = history || jsonb_build_array(jsonb_build_object('at', now(), 'from', sp.price, 'to', cl.claimed_price, 'by', 'buyer')),
+      price = cl.claimed_price, updated_at = now() where sale_id = p_sale;
+  end if;
+  update public.sale_claims set answer = case when p_update then 'updated' else 'kept' end, answered_at = now() where sale_id = p_sale;
+  return 'ok';
+end $$;
+
+-- "I didn't buy this": the buyer is taken off this sale (it stays for the seller, as "Someone else"),
+-- the ratings of this sale are removed and both people's rating totals are corrected. The seller and Admin are told.
+create or replace function public.deny_purchase(p_sale uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s record; me uuid := auth.uid(); r record; nm text; t text;
+begin
+  select * into s from public.sales where id = p_sale for update;
+  if not found or me is null or s.buyer_id is distinct from me then return 'not_allowed'; end if;
+  for r in select to_id, stars from public.ratings where sale_id = p_sale loop
+    update public.profiles set rating_sum = greatest(0, rating_sum - r.stars), rating_count = greatest(0, rating_count - 1) where id = r.to_id;
+  end loop;
+  delete from public.ratings where sale_id = p_sale;
+  delete from public.sale_claims where sale_id = p_sale;
+  update public.sales set buyer_id = null, buyer_kind = 'other', denied_buyer_id = me, buyer_denied_at = now(), buyer_prompt = false where id = p_sale;
+  select first_name into nm from public.profiles where id = me;
+  select title into t from public.posts where id = s.post_id;
+  perform public.notify_user(s.seller_id,
+    format('%s says they did not buy %s. Your sale stays, as "Someone else".', coalesce(nm, ''), coalesce(t, '')),
+    format('يقول %s إنه لم يشترِ %s. يبقى بيعك باسم "شخص آخر".', coalesce(nm, ''), coalesce(t, '')),
+    jsonb_build_object('screen', 'myPosts'));
+  for r in select a.user_id from public.admins a loop
+    perform public.notify_user(r.user_id, 'A buyer says they did not buy an item.', 'مشترٍ يقول إنه لم يشترِ غرضًا.',
+      jsonb_build_object('screen', 'adminUser', 'params', jsonb_build_object('userId', s.seller_id)));
+  end loop;
+  return 'ok';
+end $$;
+
+-- Rights for these functions.
+do $$
+declare f text;
+begin
+  foreach f in array array['open_direct_chat(uuid, uuid)', 'my_purchases()', 'purchase_seen(uuid)', 'claim_sale_price(uuid, numeric)', 'answer_sale_claim(uuid, boolean)', 'deny_purchase(uuid)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to authenticated', f);
   end loop;

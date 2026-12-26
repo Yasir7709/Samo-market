@@ -15,7 +15,7 @@ export function TText({ t, l, size = 16, w = 'r', color, lh, store }: { t?: Text
   const r = store ? b : a;
   return (
     <View>
-      <T size={size} w={w} color={color} lh={lh}>
+      <T size={size} w={w} color={color} lh={lh} auto>
         {r.text}
       </T>
       <TrLink link={r.link} onPress={r.toggle} />

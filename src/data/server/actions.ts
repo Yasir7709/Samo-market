@@ -15,8 +15,10 @@ import { deleteMyFiles, isRemote, Progress, uploadChatPhotos, uploadPostPhotos, 
 import { ticketApi, TicketResult } from '../tickets';
 import { phoneApi } from '../phoneActions';
 import type { HideReason, TicketMsg } from '../types';
-import { apply, ensurePost, fetchPosts, loadAll, loadTickets, net, refreshChat, refreshChatStates, reportError, signedOut, sideData } from './sync';
-import { alertsApi, chatApi, prefsOf } from '../privacy';
+import { apply, ensurePost, fetchPosts, loadAll, loadPurchases, loadTickets, net, refreshChat, refreshChatStates, reportError, signedOut, sideData } from './sync';
+import { alertsApi, canDirect, chatApi, directChatWith, prefsOf } from '../privacy';
+import { purchaseApi } from '../purchases';
+import { problemCode, problemOf } from '../errors';
 import { unregisterPush } from '../../core/push';
 
 const me = () => net().me!;
@@ -45,22 +47,25 @@ const reloadPost = (id: string) => async () => {
 };
 
 // ---------------------------------------------------------------- posting (all photos, or nothing)
-export async function publishPost(sellerId: string, f: ItemForm, onProgress?: Progress): Promise<{ ok: true; id: string } | { ok: false; kind: string }> {
-  const id = uuid();
+export async function publishPost(sellerId: string, f: ItemForm, onProgress?: Progress, fixedId?: string): Promise<{ ok: true; id: string } | { ok: false; kind: string; code?: string }> {
+  // The same id on every try, so a second try can never make a second post.
+  const id = fixedId ?? uuid();
   try {
-    const photos = await uploadPostPhotos(sellerId, f.photos, onProgress);
+    let photos: { path: string; thumb: string | null }[];
+    try { photos = await uploadPostPhotos(sellerId, f.photos, onProgress); } catch (e) { const p = problemOf(e); return { ok: false, kind: p === 'offline' ? 'offline' : 'photo', code: problemCode(e) }; }
     const { error } = await sb().rpc('publish_post', {
       p_id: id, p_title: f.title.trim(), p_description: f.description ?? '', p_price: f.price, p_condition: f.condition, p_issue: f.issue ?? null,
       p_category: f.category || 'other', p_area: f.area, p_leaving_soon: f.leavingSoon, p_photos: photos,
     });
-    if (error) throw error;
+    // Already saved on an earlier try whose answer was lost: that counts as posted.
+    if (error && error.code !== '23505') throw error;
     await fetchPosts([id]);
     return { ok: true, id };
   } catch (e) {
-    return { ok: false, kind: errorKind(e) };
+    return { ok: false, kind: problemOf(e), code: problemCode(e) };
   }
 }
-export async function savePostEdit(id: string, f: ItemForm, onProgress?: Progress): Promise<{ ok: boolean; kind?: string }> {
+export async function savePostEdit(id: string, f: ItemForm, onProgress?: Progress): Promise<{ ok: boolean; kind?: string; code?: string }> {
   try {
     const old = state.db.items.find((x) => x.id === id);
     const changedPhotos = !old || old.photos.join('|') !== f.photos.join('|') || f.photos.some((p) => !isRemote(p));
@@ -83,7 +88,7 @@ export async function savePostEdit(id: string, f: ItemForm, onProgress?: Progres
     await fetchPosts([id]);
     return { ok: true };
   } catch (e) {
-    return { ok: false, kind: errorKind(e) };
+    return { ok: false, kind: problemOf(e), code: problemCode(e) };
   }
 }
 
@@ -302,6 +307,60 @@ export function installServerActions() {
   chatApi.ready = async (chatId: string) => {
     await opening.get(chatId)?.catch(() => {});
     return finalId(chatId);
+  };
+  // "Message" on a profile: a direct chat (made on the server; the first message waits for it, like a new post chat).
+  chatApi.openDirect = (userId: string, other: string) => {
+    const known = directChatWith(state.db, userId, other);
+    if (known) {
+      apply((d) => { d.chats = d.chats.map((c) => (c.id !== known.id ? c : { ...c, hiddenFor: c.hiddenFor?.filter((x) => x !== userId) })); });
+      Promise.resolve(sb().rpc('open_direct_chat', { p_other: other, p_id: known.id })).then(() => {}, () => {});
+      return known.id;
+    }
+    if (!canDirect(state.db, userId, other)) return null;
+    const id = uuid();
+    apply((d) => { d.chats = [...d.chats, { id, itemId: '', kind: 'direct', buyerId: userId, sellerId: other, messages: [], readBy: {} }]; });
+    const p = Promise.resolve(sb().rpc('open_direct_chat', { p_other: other, p_id: id })).then(async ({ data, error }) => {
+      if (error) {
+        const tooMany = String(error.message ?? '').includes('too_many');
+        apply((d) => { d.chats = d.chats.filter((c) => c.id !== id || c.messages.length); });
+        (await import('./sync')).netHooks.onError?.(tooMany ? ('direct_too_many' as any) : 'not_available');
+        return;
+      }
+      if (data && data !== id) {
+        alias.set(id, data);
+        const waiting = state.db.chats.find((c) => c.id === id)?.messages ?? [];
+        await refreshChat(data);
+        apply((d) => { d.chats = d.chats.filter((c) => c.id !== id).map((c) => (c.id === data ? { ...c, messages: [...c.messages, ...waiting.filter((w) => !c.messages.some((m) => m.id === w.id))] } : c)); });
+        waiting.forEach((w) => { if (w.state) deliver(data, w.id); });
+      }
+    });
+    opening.set(id, p);
+    p.finally(() => { opening.delete(id); refreshChatStates(true); });
+    return id;
+  };
+  // The buyer's window after "Sold" (server answers decide; the seller's price never changes by itself).
+  const pcall = async (p: PromiseLike<Res>): Promise<'ok' | 'already' | 'not_allowed' | 'offline' | 'other'> => {
+    try {
+      const { data, error } = await p;
+      if (error) throw error;
+      await loadPurchases();
+      return data === 'ok' ? 'ok' : data === 'already' ? 'already' : 'not_allowed';
+    } catch (e) {
+      return problemOf(e) === 'offline' ? 'offline' : 'other';
+    }
+  };
+  purchaseApi.seen = (saleId: string) => {
+    apply((d) => { d.purchases = (d.purchases ?? []).map((x) => (x.saleId === saleId ? { ...x, prompt: false } : x)); });
+    sb().rpc('purchase_seen', { p_sale: saleId }).then(() => {}, () => {});
+  };
+  purchaseApi.claim = (saleId: string, _me: string, price: number) => pcall(sb().rpc('claim_sale_price', { p_sale: saleId, p_price: price }));
+  purchaseApi.answer = async (saleId: string, _me: string, updatePrice: boolean) => { const r = await pcall(sb().rpc('answer_sale_claim', { p_sale: saleId, p_update: updatePrice })); await loadAll(); return r; };
+  purchaseApi.deny = async (saleId: string) => { const r = await pcall(sb().rpc('deny_purchase', { p_sale: saleId })); await loadAll(); return r; };
+  purchaseApi.refresh = () => loadPurchases();
+  chatApi.markRead = (chatId: string, userId: string) => {
+    const now = clockNow();
+    apply((d) => { d.chats = d.chats.map((c) => (c.id !== chatId ? c : { ...c, readBy: { ...c.readBy, [userId]: now } })); });
+    sb().rpc('mark_chat_read', { p_chat: chatId }).then(() => {}, () => {});
   };
   chatApi.hide = (chatId: string, userId: string) => {
     apply((d) => { d.chats = d.chats.map((c) => (c.id !== chatId ? c : { ...c, hiddenFor: [...new Set([...(c.hiddenFor ?? []), userId])] })); });

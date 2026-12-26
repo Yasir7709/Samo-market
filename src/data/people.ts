@@ -249,8 +249,10 @@ export const peopleRepo = {
       placed = x;
       x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId && !blockedWith(d, u, x.sellerId)).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} is now on hold.`, ar: `${itemName(x, 'ar')} محجوز الآن.` }, { screen: 'item', params: { itemId } }));
       const b = d.users.find((u) => u.id === buyerId);
-      notify(d, x.sellerId, { en: `${b?.name} put your ${itemName(x, 'en')} on hold and will pay cash when you meet.`, ar: `حجز ${b?.name} ${itemName(x, 'ar')} وسيدفع نقدًا عند اللقاء.` }, { screen: 'myPost', params: { itemId } });
-      if (!d.chats.find((c) => c.itemId === itemId && c.buyerId === buyerId)) d.chats.push({ id: uid('c'), itemId, buyerId, sellerId: x.sellerId, messages: [], readBy: {} });
+      let ch = d.chats.find((c) => c.itemId === itemId && c.buyerId === buyerId);
+      if (!ch) { ch = { id: uid('c'), itemId, buyerId, sellerId: x.sellerId, messages: [], readBy: {} }; d.chats.push(ch); }
+      ch.hiddenFor = undefined; // back into both lists (and to the top)
+      notify(d, x.sellerId, { en: `${b?.name} put your ${itemName(x, 'en')} on hold and will pay cash when you meet.`, ar: `حجز ${b?.name} ${itemName(x, 'ar')} وسيدفع نقدًا عند اللقاء.` }, { screen: 'chat', params: { chatId: ch.id } });
     });
     const p = placed as Item | null;
     if (p) hooks.holdPlaced?.(p);
@@ -303,9 +305,9 @@ export const peopleRepo = {
     update((d) => {
       const x = d.items.find((y) => y.id === itemId)!;
       // No fee and no buyer approval: the seller's own record of the sale (the buyer never sees the price).
-      d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: 0, fee: 0, at: clockNow(), history: [], buyerStatus: 'none' });
+      d.sales.unshift({ id, itemId, sellerId: x.sellerId, buyerId, price, feeRate: 0, fee: 0, at: clockNow(), history: [], buyerStatus: 'none', buyerPrompt: !!buyerId });
       if (x.hold && x.hold.buyerId !== buyerId) notify(d, x.hold.buyerId, { en: `${itemName(x, 'en')} was sold to someone else.`, ar: `بيع ${itemName(x, 'ar')} لشخص آخر.` });
-      if (buyerId) notify(d, buyerId, { en: `You bought ${itemName(x, 'en')}. You can rate the seller in My purchases.`, ar: `اشتريت ${itemName(x, 'ar')}. يمكنك تقييم البائع في مشترياتي.` }, { screen: 'purchases' });
+      if (buyerId) notify(d, buyerId, { en: `You bought ${itemName(x, 'en')}. You can rate the seller in My purchases.`, ar: `اشتريت ${itemName(x, 'ar')}. يمكنك تقييم البائع في مشترياتي.` }, { screen: 'purchases', params: { saleId: id } });
       x.savedBy.filter((u) => u !== buyerId && u !== x.sellerId && !blockedWith(d, u, x.sellerId)).forEach((u) => notify(d, u, { en: `${itemName(x, 'en')} was sold.`, ar: `بيع ${itemName(x, 'ar')}.` }, { screen: 'item', params: { itemId } }));
       Object.assign(x, { status: 'sold', hold: undefined, saleId: id, offer: undefined });
     });

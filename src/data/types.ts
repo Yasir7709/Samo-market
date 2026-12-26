@@ -102,6 +102,8 @@ export interface Chat {
   canSend?: boolean;
   /** People who deleted this chat from their list (a new message brings it back). */
   hiddenFor?: string[];
+  /** 'direct' = a direct message from a profile (no post). Missing = about a post. */
+  kind?: 'post' | 'direct';
 }
 
 export interface PriceChange {
@@ -127,6 +129,29 @@ export interface Sale {
   buyerStatus: 'none' | 'pending' | 'confirmed' | 'claimed' | 'kept' | 'denied' | 'auto';
   buyerClaim?: number;
   flagged?: boolean;
+  /** The buyer's window after "Sold": only for app buyers, sales made from this update on. */
+  buyerPrompt?: boolean;
+  buyerSeenAt?: number;
+  /** "I didn't buy this": the buyer who said so (the sale stays as "Someone else"). */
+  deniedBuyerId?: string;
+  /** "Wrong price?": the buyer's price, kept apart; the seller answers Update or Keep mine. */
+  claim?: { price: number; answer?: 'updated' | 'kept' };
+}
+
+/** One of my purchases, as the buyer sees it (the price the seller entered; never the seller's total). */
+export interface Purchase {
+  saleId: string;
+  itemId: string;
+  title: string;
+  photo?: string;
+  price: number;
+  sellerId: string;
+  sellerName: string;
+  at: number;
+  prompt: boolean;
+  claimedPrice?: number;
+  claimAnswer?: 'updated' | 'kept';
+  iRated: boolean;
 }
 
 /** One balance per user: + means the user owes the app, − means credit. */
@@ -538,6 +563,8 @@ export interface DB {
   tickets?: Ticket[];
   /** Saved posts that are no longer available (removed, hidden or gone): shown as "This item is no longer available". */
   savedGone?: string[];
+  /** Server: my purchases (from my_purchases()). Demo: worked out from sales. */
+  purchases?: Purchase[];
   /** Which alerts pop up (and, later, which phone notifications are sent), per person. */
   notifPrefs?: Record<string, NotifPrefs>;
   ticketNotes?: { id: string; ticketId: string; adminId: string; body: string; at: number }[]; // Admin only

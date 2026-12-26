@@ -140,7 +140,7 @@ export function ItemRow({ pic, title, line, line2, onPress, right, tag }: { pic:
     <Pressable onPress={onPress} style={({ pressed }) => ({ flexDirection: L.row, gap: 12, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border, opacity: pressed ? 0.8 : 1 })}>
       <Pic pic={pic} w={72} h={72} radius={10} />
       <View style={{ flex: 1, gap: 2 }}>
-        <T size={16} w="s">
+        <T size={16} w="s" auto>
           {title}
         </T>
         {typeof line === 'string' ? (

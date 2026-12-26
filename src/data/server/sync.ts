@@ -9,8 +9,9 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { useSyncExternalStore } from 'react';
 import { emit, scheduleSave, state, storage, textOf } from '../core';
 import { makeSeed } from '../seed';
-import type { AreaId, Chat, Condition, DB, HideReason, Item, Message, Notice, Report, Review, Sale, SavedSearch, Ticket, TicketMsg, User } from '../types';
+import type { AreaId, Chat, Condition, DB, HideReason, Item, Message, Notice, Purchase, Report, Review, Sale, SavedSearch, Ticket, TicketMsg, User } from '../types';
 import { errorKind, sb } from './client';
+import { problemCode } from '../errors';
 import { publicUrl } from './photos';
 
 // ---------------------------------------------------------------- status (loading, error, offline)
@@ -36,8 +37,11 @@ export function useNet(): NetStatus {
 }
 /** Server actions report problems here (the app shows a short message). */
 export const netHooks: { onError?: (kind: ErrKind | 'taken' | 'not_available' | 'blocked' | 'suspended') => void } = {};
+/** A short code for the last unknown problem (shown as "Code: …" so a ticket can say what happened). */
+export const lastProblem: { code: string } = { code: '' };
 export function reportError(e: any) {
   const k = errorKind(e);
+  if (k === 'other') lastProblem.code = problemCode(e);
   if (k === 'offline') setNet({ offline: true });
   netHooks.onError?.(k);
   return k;
@@ -66,6 +70,18 @@ const side = {
   /** my_chat_states(): open / closed / paused and can_message, per chat (never says why). */
   chatStates: new Map<string, { state: 'open' | 'closed' | 'paused'; canSend: boolean }>(),
 };
+/** My purchases with the price the seller entered (only mine), and which windows should open. */
+const toPurchase = (x: any): Purchase => ({
+  saleId: x.sale_id, itemId: x.post_id ?? '', title: x.title ?? '', photo: x.photo ? publicUrl(x.photo) : undefined, price: Number(x.price ?? 0), sellerId: x.seller_id,
+  sellerName: x.seller_name ?? '', at: ms(x.created_at), prompt: !!x.prompt, claimedPrice: x.claimed_price == null ? undefined : Number(x.claimed_price), claimAnswer: x.claim_answer ?? undefined, iRated: !!x.i_rated,
+});
+export async function loadPurchases(into?: DB) {
+  const r = await sb().rpc('my_purchases');
+  if (r.error) return; // a server without the new setup.sql: My purchases works as before
+  const list = ((r.data ?? []) as any[]).map(toPurchase);
+  if (into) into.purchases = list;
+  else apply((d) => { d.purchases = list; });
+}
 /** The server's chat states (open, closed, paused). Missing on a server that has not run the new setup.sql yet: then nothing changes. */
 async function fetchChatStates() {
   const r = await sb().rpc('my_chat_states');
@@ -150,13 +166,13 @@ function toChat(c: any, messages: Message[]): Chat {
   if (c.seller_id) readBy[c.seller_id] = ms(c.seller_read_at);
   const hiddenFor = [c.buyer_hidden_at ? c.buyer_id : null, c.seller_hidden_at ? c.seller_id : null].filter(Boolean) as string[];
   const st = side.chatStates.get(c.id);
-  return { id: c.id, itemId: c.post_id ?? '', buyerId: c.buyer_id ?? 'deleted', sellerId: c.seller_id ?? 'deleted', messages, readBy, hiddenFor: hiddenFor.length ? hiddenFor : undefined, state: st?.state, canSend: st?.canSend };
+  return { id: c.id, itemId: c.post_id ?? '', buyerId: c.buyer_id ?? 'deleted', sellerId: c.seller_id ?? 'deleted', messages, readBy, hiddenFor: hiddenFor.length ? hiddenFor : undefined, state: st?.state, canSend: st?.canSend, kind: c.kind === 'direct' ? 'direct' : undefined };
 }
 function toSale(s: any, price?: any): Sale {
   return {
     id: s.id, itemId: s.post_id ?? '', sellerId: s.seller_id, buyerId: s.buyer_id ?? null, price: price ? Number(price.price) : 0, feeRate: 0, fee: 0, at: ms(s.created_at),
     history: Array.isArray(price?.history) ? price.history.map((h: any) => ({ at: ms(h.at), by: 'seller' as const, from: Number(h.from), to: Number(h.to), feeFrom: 0, feeTo: 0 })) : [],
-    buyerStatus: 'none',
+    buyerStatus: 'none', buyerPrompt: !!s.buyer_prompt, buyerSeenAt: ms(s.buyer_seen_at) || undefined, deniedBuyerId: s.denied_buyer_id ?? undefined,
   };
 }
 const toReview = (r: any): Review => ({ id: r.id, target: 'user', targetId: r.to_id, byUserId: r.from_id ?? 'deleted', ref: r.sale_id, stars: r.stars, text: textOf(r.body || ' '), at: ms(r.created_at) });
@@ -314,6 +330,9 @@ export function loadAll(): Promise<void> {
       d.settings.holdMinutes = Number(set.hold_minutes ?? 120);
       const prices = new Map(priceRows.map((p) => [p.sale_id, p]));
       d.sales = salesRows.map((s) => toSale(s, prices.get(s.id)));
+      // The buyer's price ("Wrong price?"): only that seller, that buyer and Admin can read it.
+      const claims = await rows(c.from('sale_claims').select('*')).catch(() => [] as any[]);
+      d.sales = d.sales.map((x) => { const cl = claims.find((y) => y.sale_id === x.id); return cl ? { ...x, claim: { price: Number(cl.claimed_price), answer: cl.answer ?? undefined } } : x; });
       d.reviews = ratings.map(toReview);
       d.notices = notes.map(toNotice).reverse();
       d.savedSearches = searches.map(toSearch);
@@ -338,6 +357,7 @@ export function loadAll(): Promise<void> {
       // People I blocked: only their first name, for Me > Blocked users (their posts and profile stay hidden).
       blocks.forEach((b) => { if (!d.users.some((u) => u.id === b.id)) d.users.push({ id: b.id, name: b.first_name ?? '', phone: '', area: 'rsi', blocked: [], createdAt: 0 }); });
       await loadTickets(d);
+      await loadPurchases(d).catch(() => {});
 
       // Posts: mine, saved, in my chats, bought.
       const postIds = uniq([...saved.map((x) => x.post_id), ...chatsRows.map((x) => x.post_id), ...salesRows.map((x) => x.post_id)]).filter((id) => !myPosts.some((p) => p.id === id));
@@ -579,6 +599,8 @@ export function startLive() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${me}` }, (e: any) => {
       const n = toNotice(e.new);
       apply((d) => { if (!d.notices.some((x) => x.id === n.id)) d.notices.push(n); });
+      // "You bought …": load the purchase so its window can open within seconds.
+      if (n.link?.screen === 'purchases' || n.link?.screen === 'saleClaim') { loadPurchases().catch(() => {}); if (n.link?.screen === 'saleClaim') loadAll(); }
     })
     ;
   channel = ch;

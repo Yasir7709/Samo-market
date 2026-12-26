@@ -1,0 +1,67 @@
+import type { L10n } from './data/types';
+
+/** Text for: the full post after posting and "Manage post", holds in chats, direct messages, the buyer's window after "Sold",
+ *  the chat list, form checks and plain error reasons. Written by hand in both languages. */
+export const S11 = {
+  // ---- 1. after posting / managing my post ----
+  pLive: { en: 'Your post is live', ar: 'تم نشر إعلانك' },
+  pManage: { en: 'Manage post', ar: 'إدارة الإعلان' },
+  pEdit: { en: 'Edit', ar: 'تعديل' },
+  pDone: { en: 'Done', ar: 'تم' },
+  pSold: { en: 'Sold!', ar: 'تم البيع!' },
+  pPostedAgo: { en: 'Posted {t}', ar: 'نُشر {t}' },
+  pDidntSellRemove: { en: "I didn't sell it, remove it", ar: 'لم أبعه، احذف الإعلان' },
+  pRemovePost: { en: 'Remove post', ar: 'حذف الإعلان' },
+  // ---- 2. holds in chats ----
+  hHoldFor: { en: 'On hold for {n} · {t} left', ar: 'محجوز ل{n} · باقي {t}' },
+  hYouHold: { en: 'You are holding this · {t} left', ar: 'أنت حاجز هذا · باقي {t}' },
+  hPutOnHold: { en: '{n} put this on hold for {h}', ar: 'حجز {n} هذا لمدة {h}' },
+  // ---- 3. direct messages ----
+  dMessage: { en: 'Message', ar: 'مراسلة' },
+  dDirect: { en: 'Direct message', ar: 'رسالة مباشرة' },
+  dTooMany: { en: 'You can start up to 10 new direct chats a day. Try again tomorrow.', ar: 'يمكنك بدء 10 محادثات مباشرة جديدة في اليوم كحد أقصى. حاول غدًا.' },
+  // ---- 4. the buyer's window after "Sold" ----
+  bCongrats: { en: 'Congrats! You bought {i} for {p}', ar: 'مبروك! اشتريت {i} بسعر {p}' },
+  bHowWas: { en: 'How was {s}?', ar: 'كيف كان تعاملك مع {s}؟' },
+  bComment: { en: 'Comment (optional)', ar: 'تعليق (اختياري)' },
+  bSend: { en: 'Send', ar: 'إرسال' },
+  bLater: { en: 'Later', ar: 'لاحقًا' },
+  bWrongPrice: { en: 'Wrong price?', ar: 'السعر غير صحيح؟' },
+  bWhatPrice: { en: 'What price did you pay?', ar: 'كم كان السعر؟' },
+  bSendPrice: { en: 'Send this price', ar: 'إرسال هذا السعر' },
+  bPriceSent: { en: 'We told the seller. Your price: {p}.', ar: 'أخبرنا البائع. سعرك: {p}.' },
+  bPriceOnce: { en: 'You can correct the price once.', ar: 'يمكنك تصحيح السعر مرة واحدة.' },
+  bNotBought: { en: "I didn't buy this", ar: 'لم أشترِ هذا' },
+  bNotBoughtQ: { en: "You didn't buy this?", ar: 'لم تشترِ هذا؟' },
+  bNotBoughtText: { en: 'You will be taken off this sale and its ratings will be removed. The seller will be told.', ar: 'ستُزال من هذا البيع وتُحذف تقييماته، وسيتم إخبار البائع.' },
+  bYesNotBought: { en: "Yes, I didn't buy it", ar: 'نعم، لم أشترِه' },
+  bRemoved: { en: 'You were taken off this sale.', ar: 'تمت إزالتك من هذا البيع.' },
+  bYouPaid: { en: 'Price: {p}', ar: 'السعر: {p}' },
+  bOpen: { en: 'Rate or check the price', ar: 'قيّم أو تحقق من السعر' },
+  // seller: the buyer's price
+  cClaimTitle: { en: 'Price from the buyer', ar: 'السعر من المشتري' },
+  cClaimText: { en: '{n} says the price was {p}. Update it?', ar: 'يقول {n} إن السعر كان {p}. هل تريد تحديثه؟' },
+  cClaimYours: { en: 'Your price: {p}', ar: 'سعرك: {p}' },
+  cUpdate: { en: 'Update', ar: 'تحديث' },
+  cKeepMine: { en: 'Keep mine', ar: 'إبقاء سعري' },
+  cUpdated: { en: 'Price updated.', ar: 'تم تحديث السعر.' },
+  cKept: { en: 'Your price stays.', ar: 'يبقى سعرك كما هو.' },
+  cAnswered: { en: 'Already answered.', ar: 'تم الرد مسبقًا.' },
+  // ---- 5. chat list ----
+  lNotNow: { en: 'This post is not available right now', ar: 'هذا الإعلان غير متاح حاليًا' },
+  // ---- 6. form checks and plain reasons ----
+  vTitleShort: { en: 'Write a title with at least 2 letters.', ar: 'اكتب عنوانًا من حرفين على الأقل.' },
+  vTitleLong: { en: 'The title can have up to 80 letters.', ar: 'يمكن أن يصل العنوان إلى 80 حرفًا.' },
+  vDescLong: { en: 'The description can have up to 2,000 letters.', ar: 'يمكن أن يصل الوصف إلى 2,000 حرف.' },
+  vPrice: { en: 'Write a price from 0 to 1,000,000.', ar: 'اكتب سعرًا من 0 إلى 1,000,000.' },
+  vIssue: { en: 'Say what is wrong with it in 2 to 300 letters.', ar: 'اكتب المشكلة فيه من 2 إلى 300 حرف.' },
+  vPhotos: { en: 'Add 1 to 6 photos.', ar: 'أضف من صورة إلى 6 صور.' },
+  vArea: { en: 'Choose an area.', ar: 'اختر المنطقة.' },
+  eOffline: { en: "Can't reach the server. Check the connection and try again.", ar: 'تعذر الوصول إلى الخادم. تحقق من الاتصال وحاول مرة أخرى.' },
+  eTooMany: { en: 'You have done this many times today. Please try again later.', ar: 'كررت هذا كثيرًا اليوم. يرجى المحاولة لاحقًا.' },
+  eSuspended: { en: 'Your account is paused. Contact us.', ar: 'حسابك موقوف مؤقتًا. تواصل معنا.' },
+  eProfile: { en: 'Finish your profile first: first name, phone and the terms.', ar: 'أكمل ملفك أولًا: الاسم الأول والجوال والشروط.' },
+  ePhoto: { en: 'A photo could not be uploaded. Remove it or choose another, then try again.', ar: 'تعذر رفع صورة. احذفها أو اختر غيرها ثم حاول مرة أخرى.' },
+  eOther: { en: 'Something went wrong. Try again or contact us.', ar: 'حدث خطأ. حاول مرة أخرى أو تواصل معنا.' },
+  eOtherCode: { en: 'Something went wrong. Try again or contact us. Code: {c}', ar: 'حدث خطأ. حاول مرة أخرى أو تواصل معنا. الرمز: {c}' },
+} satisfies Record<string, L10n>;

@@ -581,7 +581,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(db().storeWaitlist.includes('u_user2') && db().storeInterest[0].name === 'Fresh Bakery', '"Tell me when it opens" and "I own a store" reach Admin\'s list');
     // privacy: sale amounts only for that user and Admin (pages check this)
     const src = (p) => require('fs').readFileSync(path.join(__dirname, '..', 'src', 'screens', p), 'utf8');
-    ok(/const mine = app\.session\.userId === u\.id \|\| app\.session\.role === 'admin'/.test(src('mme.tsx')) && /mine \? <TotalSoldCard/.test(src('mme.tsx')) && !/totalSold\(|TotalSoldCard/.test(src('item.tsx')) && !/sale\.price|s\.price/.test(src('mme.tsx').split('export function Purchases2')[1].split('export function Help2')[0]), 'User 2 never sees User 1\'s sold amounts (seller page shows only the number of items; purchases show no price); Admin can');
+    ok(/const mine = app\.session\.userId === u\.id \|\| app\.session\.role === 'admin'/.test(src('mme.tsx')) && /mine \? <TotalSoldCard/.test(src('mme.tsx')) && !/totalSold\(|TotalSoldCard/.test(src('item.tsx')) && !/sale\.price|s\.price/.test(src('mme.tsx').split('export function Purchases2')[1].split('export function Help2')[0]), 'User 2 never sees User 1\'s sold amounts or total (seller page shows only the number of items); Admin can');
     // old data: fees cleared, posts, sales and chats kept
     const old = JSON.parse(JSON.stringify(core.state.db));
     old.patch = 8;
@@ -822,7 +822,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     mk.marketRepo.makeOffer(ch2, 'u_user3', 20);
     ok(c2().messages.length === n0 && c2().messages.some((m) => m.text === qs[0].en) && c2().messages.filter((m) => m.offer).every((m) => m.offer.status !== 'pending'), '4) nobody can send messages or offers; old messages stay readable; the open offer is cancelled');
     ok(pv.savedGoneIds(db(), 'u_user3').includes('i_lamp') && !pv.savedGoneIds(db(), 'u_user1').includes('i_lamp'), '4) the buyer\'s saved items show "This item is no longer available" (the seller still sees the post)');
-    ok(/it\.status === 'removed' \|\|/.test(src('screens/item.tsx')) && /cClosedChats/.test(src('screens/chat.tsx')) && /closed \? L\.t\('shGone'\) : title/.test(src('screens/chat.tsx')), '4) old links show "no longer available"; the chat is in "Closed chats" with no photo, title or price');
+    ok(/it\.status === 'removed' \|\|/.test(src('screens/item.tsx')) && /cClosedChats/.test(src('screens/chat.tsx')) && /closed \|\| gone \? <T size=\{13\} color=\{C\.sub\}>\{L\.t\('shGone'\)\}/.test(src('screens/chat.tsx')), '4) old links show "no longer available"; the chat is in "Closed chats" with no photo, title or price');
     pv.chatApi.hide(ch2, 'u_user3');
     ok(pv.hiddenForMe(c2(), 'u_user3') && !pv.hiddenForMe(c2(), 'u_user1'), '4) "Delete chat from my list" removes it only from my list');
     repo.repost('i_lamp');
@@ -870,6 +870,94 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(pv.prefsOf(db(), 'u_user3').offers === false && pv.prefsOf(db(), 'u_user3').messages === true, '10) Settings > Notifications switches are saved');
     ok(pv.noticeKind({ text: { en: 'Offer: SAR 5 for Lamp' }, link: { screen: 'chat' } }) === 'offers' && pv.noticeKind({ text: { en: 'Amal: hi' }, link: { screen: 'chat' } }) === 'messages' && pv.noticeKind({ text: { en: 'We answered your ticket #1001' } }) === 'tickets' && pv.noticeKind({ text: { en: 'New post for your saved search "bike": Kids bike, SAR 120' } }) === 'savedSearches', '10) each alert belongs to one switch (Messages, Offers and holds, Saved searches, Tickets)');
     ok(/export const PUSH_ENABLED = false/.test(cfg) && /pushOn\(\)/.test(src('core/push.ts')) && /unregisterPush\(\)/.test(src('data/server/auth.ts')) && /nAskReason/.test(src('core/push.ts')), '10) push prepared and OFF: asked only after the first message or post, token removed at log out');
+  }
+
+
+  // ---------- new features: full post, holds in chats, direct messages, the buyer's window, plain errors ----------
+  repo.reset();
+  {
+    const mk = require(path.join(dir, 'data', 'market.js'));
+    const pv = require(path.join(dir, 'data', 'privacy.js'));
+    const pu = require(path.join(dir, 'data', 'purchases.js'));
+    const er = require(path.join(dir, 'data', 'errors.js'));
+    const fsx = require('fs');
+    const src = (p) => fsx.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8');
+    const chatOf = (id) => db().chats.find((c) => c.id === id);
+    // 1. after posting: the full post, "Your post is live", Edit + Done; Manage post: Edit + Sold!; Remove post on the Edit page
+    const mp = src('screens/msell.tsx').split('export function MyPost2')[1].split('function FixPriceSheet')[0];
+    ok(/resetTo\('myPosts', \{ name: 'myPost', params: \{ itemId: id, justPosted: '1' \} \}\)/.test(src('screens/mpost.tsx')) && /<PostBody/.test(mp) && /pLive/.test(mp) && /pDone/.test(mp) && /onBack=\{justPosted \? \(\) => app\.resetTo\('myPosts'\)/.test(mp), '1) after posting: the full post with "Your post is live", Edit and Done (Done and Back open My posts, never the form)');
+    ok(/pManage/.test(mp) && /pSold/.test(mp) && !/mRemovePost|pRemovePost/.test(mp) && /pRemovePost/.test(src('screens/mpost.tsx')) && /removePostQ/.test(src('screens/mpost.tsx')), '1) Manage post: Edit and "Sold!" (no Remove post there); "Remove post" is at the bottom of the Edit page, with a confirmation');
+    const pb = src('screens/postbody.tsx');
+    ok(['it.photos', 'it.title', 'cond.name', 'mWhatWrong', 'catOf', 'areaName', 'it.description', 'pPostedAgo'].every((k) => pb.includes(k)), '1) the full post shows all photos, title, price, condition, "What is wrong with it?", category, area, description and time');
+    ok(/pDidntSellRemove/.test(src('screens/msell.tsx')) && /if \(it\.hold\) people\.push/.test(src('screens/msell.tsx')), '1) "Sold!": the person holding it first, people who chatted, "Someone else", "I didn\'t sell it, remove it"');
+    // 2. holds in chats
+    const c0 = repo.openChat('i_lamp', 'u_user3');
+    pv.chatApi.hide(c0, 'u_user1');
+    pv.chatApi.hide(c0, 'u_user3');
+    const n0 = db().notices.length;
+    ok(repo.placeHold('i_lamp', 'u_user3'), '2) setup: User 3 holds the lamp with "Buy"');
+    const holdNote = db().notices.slice(n0).find((n) => n.userId === 'u_user1');
+    ok(!chatOf(c0).hiddenFor?.length && holdNote && holdNote.link.screen === 'chat' && holdNote.link.params.chatId === c0, '2) the held chat comes back into both lists, and the seller\'s hold alert opens this chat');
+    const lamp = () => db().items.find((x) => x.id === 'i_lamp');
+    ok(lamp().hold.buyerId === 'u_user3' && lamp().hold.startedAt > (chatOf(c0).readBy['u_user1'] ?? 0), '2) the hold is newer than the seller\'s last look (counted as unread until opened)');
+    pv.chatApi.markRead(c0, 'u_user1');
+    ok((chatOf(c0).readBy['u_user1'] ?? 0) >= lamp().hold.startedAt, '2) opening the chat marks the hold as seen');
+    const cs = src('screens/chat.tsx');
+    ok(/hHoldFor/.test(cs) && /hYouHold/.test(cs) && /backgroundColor: hold \? C\.selBg/.test(cs) && /chatHold\(db, b\) \? 1 : 0/.test(cs) && /hPutOnHold/.test(cs) && /HoldLine/.test(cs), '2) Chats: held chats on top with a soft olive background, the buyer\'s letter, "On hold for … · 1:42 left" / "You are holding this · …"; a centred line inside the chat');
+    repo.cancelHold('i_lamp', 'u_user1');
+    ok(lamp().status === 'active' && !lamp().hold, '2) cancelling the hold ends it at once (the badge goes away)');
+    ok(mk.quickQuestions(db().items.find((x) => x.id === 'i_bike'), false, true).every((q) => !/still available/.test(q.en)) && mk.quickQuestions(db().items.find((x) => x.id === 'i_sofa'), false, false).some((q) => /still available/.test(q.en)), '5) "Yes, it is still available." is not offered while the item is on hold (or sold)');
+    // 3. direct messages
+    const dm = pv.chatApi.openDirect('u_user2', 'u_user3');
+    ok(typeof dm === 'string' && chatOf(dm).kind === 'direct' && !chatOf(dm).itemId && pv.chatApi.openDirect('u_user3', 'u_user2') === dm, '3) "Message" on a profile opens one direct chat for the two people, whoever starts it');
+    repo.sendMessage(dm, 'u_user2', 'Hello from your profile');
+    ok(chatOf(dm).messages.length === 1 && pv.canMessage(db(), chatOf(dm), 'u_user3') && db().notices.some((n) => n.userId === 'u_user3' && n.link?.params?.chatId === dm), '3) direct messages arrive with an alert');
+    const nOff = chatOf(dm).messages.length;
+    mk.marketRepo.makeOffer(dm, 'u_user2', 50);
+    ok(chatOf(dm).messages.length === nOff && /const quick = direct \? \[\]/.test(cs) && /canOffer = !direct/.test(cs), '3) no offers, hold, item card or item quick replies in a direct chat');
+    repo.blockUser('u_user3', 'u_user2');
+    ok(!pv.canMessage(db(), chatOf(dm), 'u_user2') && !pv.canMessage(db(), chatOf(dm), 'u_user3') && pv.chatApi.openDirect('u_user2', 'u_admin') !== null && !pv.canDirect(db(), 'u_user2', 'u_user3'), '3) after a block nobody can message (and the Message button is hidden); it never says who blocked whom');
+    repo.unblockUser('u_user3', 'u_user2');
+    repo.adminSuspendUser('u_admin', 'u_user1', 'Test');
+    ok(!pv.canDirect(db(), 'u_user2', 'u_user1') && pv.chatApi.openDirect('u_user2', 'u_user1') === null, '3) nobody can message a suspended person');
+    repo.adminSuspendUser('u_admin', 'u_user1', null);
+    const extra = Array.from({ length: 11 }, (_, i) => repo.createUser(`dm${i}@example.com`, 'rsi', 'Dm' + i, '2026-12-24', '+9665999877' + String(i).padStart(2, '0')));
+    const got = extra.map((u) => pv.chatApi.openDirect('u_user2', u));
+    const started = db().chats.filter((c) => c.kind === 'direct' && c.buyerId === 'u_user2').length;
+    ok(got.includes('too_many') && started === 10 && pv.chatApi.openDirect('u_user2', 'u_user3') === dm, '3) up to 10 new direct chats a day (opening an existing one is not new); the number is in the database settings (direct_chats_per_day)');
+    const oldClosed = { id: 'c_old', itemId: '', buyerId: 'u_user2', sellerId: 'u_user1', messages: [], readBy: {} };
+    ok(pv.chatStateOf(db(), oldClosed) === 'closed', '3) an old chat whose post was deleted stays closed (it never becomes a direct chat)');
+    ok(/dMessage/.test(src('screens/mme.tsx')) && /canDirect\(db, app\.session\.userId, u\.id\)/.test(src('screens/mme.tsx')) && /dDirect/.test(cs), '3) "Message" only on other people\'s profiles (not my own, not deleted or blocked); "Direct message" in the list');
+    // 4. the buyer's window after "Sold"
+    const n1 = db().notices.length;
+    const sale = repo.recordSale('i_lamp', 'u_user3', 100);
+    const mine = () => pu.purchasesOf(db(), 'u_user3').find((x) => x.saleId === sale);
+    ok(mine() && mine().prompt && mine().price === 100 && db().notices.slice(n1).some((n) => n.userId === 'u_user3' && n.link?.screen === 'purchases' && n.link.params.saleId === sale), '4) sold to an app user: the buyer\'s window waits (price the seller entered) and the "You bought…" alert opens it');
+    pu.purchaseApi.seen(sale);
+    ok(!mine().prompt, '4) each sale\'s window opens only once (after "Later" it stays in My purchases)');
+    const totalBefore = mk.totalSold(db(), 'u_user1').total;
+    ok(await pu.purchaseApi.claim(sale, 'u_user3', 80) === 'ok' && db().sales.find((x) => x.id === sale).price === 100 && mk.totalSold(db(), 'u_user1').total === totalBefore, '4) "Wrong price?": the buyer\'s price is kept apart and never changes the seller\'s price or total by itself');
+    ok(await pu.purchaseApi.claim(sale, 'u_user3', 60) === 'already' && db().notices.some((n) => n.userId === 'u_user1' && /says the price was SAR 80\. Update it\?/.test(n.text.en) && n.link?.screen === 'saleClaim'), '4) the buyer can correct the price once; the seller gets "… says the price was SAR 80. Update it?"');
+    ok(await pu.purchaseApi.claim(sale, 'u_user2', 1) === 'not_allowed', '4) nobody else can change the price');
+    ok(await pu.purchaseApi.answer(sale, 'u_user1', true) === 'ok' && db().sales.find((x) => x.id === sale).price === 80 && mk.totalSold(db(), 'u_user1').total === totalBefore - 20, '4) "Update": the seller\'s price and total change (only then)');
+    const sale2 = repo.recordSale('i_bike', 'u_user3', 300);
+    repo.addReview('user', 'u_user3', 'u_user1', sale2, 5, 'Good');
+    repo.addReview('user', 'u_user1', 'u_user3', sale2, 4, 'Fine');
+    const ratingBefore = R.rating(db(), 'user', 'u_user1').n;
+    ok(await pu.purchaseApi.deny(sale2, 'u_user3') === 'ok', '4) "I didn\'t buy this" (after a confirmation)');
+    const s2 = db().sales.find((x) => x.id === sale2);
+    ok(s2 && s2.buyerId === null && s2.deniedBuyerId === 'u_user3' && !db().reviews.some((r) => r.ref === sale2) && R.rating(db(), 'user', 'u_user1').n === ratingBefore - 1 && !pu.purchasesOf(db(), 'u_user3').some((x) => x.saleId === sale2), '4) the buyer is taken off the sale (it stays as "Someone else"), its ratings are removed and both totals follow');
+    ok(db().notices.some((n) => n.userId === 'u_user1' && /did not buy/.test(n.text.en)) && db().notices.some((n) => db().users.find((u) => u.id === n.userId)?.admin && /did not buy/.test(n.text.en)), '4) the seller is told, and Admin can see it');
+    const sale3 = repo.recordSale('i_sofa', null, 400);
+    ok(!pu.purchasesOf(db(), 'u_user2').some((x) => x.saleId === sale3) && pu.purchasesOf(db(), 'u_user3').filter((x) => x.prompt).length === 0, '4) no window for "Someone else"');
+    ok(pu.purchasesOf(db(), 'u_user2').every((x) => !x.prompt), '4) no window for sales made before this update');
+    ok(/never while the person is typing|typing\(\)/.test(src('screens/buyersale.tsx')) && /bWrongPrice/.test(src('screens/buyersale.tsx')) && /bNotBought/.test(src('screens/buyersale.tsx')) && /saleWindow\.open\(link\.params\.saleId\)/.test(src('core/Shell.tsx')), '4) the window opens within seconds (never while typing), from the alert, one at a time');
+    // 5. direction from the text itself
+    ok(/textIsRtl/.test(src('ui/kit.tsx')) && /auto>/.test(src('screens/bits.tsx')) && / auto>/.test(cs) && /lNotNow/.test(cs) && /NoPic loading/.test(cs), '5) every preview, title and description follows its own direction; paused posts show "This post is not available right now"; a light placeholder while loading');
+    // 6. plain reasons
+    ok(er.problemOf({ message: 'new row for relation "posts" violates check constraint "posts_title_check"', code: '23514' }) === 'title' && er.problemOf(new TypeError('Network request failed')) === 'offline' && er.problemOf({ code: '42501', message: 'new row violates row-level security policy for table "posts"' }) === 'profile' && er.problemOf({ message: 'contact_info' }) === 'contact_info' && er.problemOf({ message: 'weird', code: 'XX000' }) === 'other' && /^E/.test(er.problemCode({ message: 'weird', code: 'XX000' })), '6) the title "d" is reported as "Write a title with at least 2 letters", not as a connection problem; unknown problems get a short code');
+    const pm = src('screens/mpost.tsx');
+    ok(/POST_LIMITS\.titleMin/.test(pm) && /POST_LIMITS\.descMax/.test(pm) && /POST_LIMITS\.priceMax/.test(pm) && /POST_LIMITS\.issueMax/.test(pm) && /scrollTo/.test(pm) && /postId\.current/.test(pm) && er.POST_LIMITS.titleMin === 2 && er.POST_LIMITS.titleMax === 80 && er.POST_LIMITS.descMax === 2000, '6) checked before sending with the same limits as setup.sql (photos upload only after), the message under the field with a scroll, never two posts');
   }
 
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------

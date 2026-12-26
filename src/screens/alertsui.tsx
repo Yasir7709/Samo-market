@@ -55,7 +55,7 @@ export function AlertsPage(_: ScreenProps) {
         <Pressable key={n.id} onPress={() => { alertsApi.markRead([n.id]); app.openLink(n.link); }} style={({ pressed }) => ({ flexDirection: L.row, gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border, opacity: pressed ? 0.7 : 1 })}>
           <View style={{ width: 10, paddingTop: 7 }}>{!n.readAt ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: C.primary }} /> : null}</View>
           <View style={{ flex: 1 }}>
-            <T size={15} w={n.readAt ? 'r' : 'b'} color={n.readAt ? C.sub : C.ink}>{L.tr(n.text)}</T>
+            <T size={15} w={n.readAt ? 'r' : 'b'} color={n.readAt ? C.sub : C.ink} auto>{L.tr(n.text)}</T>
             <T size={12} color={C.sub}>{`${ago(n.at, L.lang)}${!n.readAt ? ' · ' + L.t('aNew') : ''}`}</T>
           </View>
         </Pressable>

@@ -18,14 +18,18 @@ type W = 'r' | 'm' | 's' | 'b';
 const FAM: Record<W, string> = { r: F.regular, m: F.medium, s: F.semibold, b: F.bold };
 
 export function T({
-  children, size = 16, w = 'r', color = C.ink, align, style, center, lh, onPress, selectable, ltr,
+  children, size = 16, w = 'r', color = C.ink, align, style, center, lh, onPress, selectable, ltr, auto,
 }: {
   children: React.ReactNode; size?: number; w?: W; color?: string; align?: 'left' | 'right' | 'center'; style?: StyleProp<TextStyle>;
   center?: boolean; lh?: number; onPress?: () => void; selectable?: boolean; ltr?: boolean;
+  /** User text (messages, previews, titles, descriptions): the direction comes from the text itself, so an Arabic
+   *  sentence on an English screen keeps its full stop on the right side (and English on an Arabic screen too). */
+  auto?: boolean;
 }) {
   const L = useL();
   // ltr: phone numbers and codes always read left to right, even inside Arabic text.
-  const dirRtl = L.rtl && !ltr;
+  const own = auto ? textIsRtl(children) : undefined;
+  const dirRtl = own ?? (L.rtl && !ltr);
   const s = Math.max(12, size);
   return (
     <Text
@@ -43,6 +47,14 @@ export function T({
       {children}
     </Text>
   );
+}
+
+/** Right-to-left text? Decided by the first letter that has a direction (Arabic or Latin). */
+export function textIsRtl(x: React.ReactNode): boolean | undefined {
+  const str = Array.isArray(x) ? x.filter((p) => typeof p === 'string' || typeof p === 'number').join('') : typeof x === 'string' || typeof x === 'number' ? String(x) : '';
+  const m = str.match(/[\u0590-\u08FF\uFB1D-\uFEFC]|[A-Za-z\u00C0-\u024F]/);
+  if (!m) return undefined;
+  return /[\u0590-\u08FF\uFB1D-\uFEFC]/.test(m[0]);
 }
 
 // ---------- layout ----------

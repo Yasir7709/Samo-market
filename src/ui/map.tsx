@@ -140,17 +140,6 @@ export function MapPicker({ value, confirmed, onChange, onConfirm }: { value: La
     }
     setBusy(false);
   };
-  const myLocation = async () => {
-    try {
-      const Loc = await import('expo-location');
-      const perm = await Loc.requestForegroundPermissionsAsync(); // asked only on this tap
-      if (!perm.granted) return app.toast(L.t('locDenied'), { ms: 5000 });
-      const pos = await Loc.getCurrentPositionAsync({});
-      onChange({ lat: round6(pos.coords.latitude), lng: round6(pos.coords.longitude) });
-    } catch {
-      app.toast(L.t('locDenied'), { ms: 5000 });
-    }
-  };
   const fromLink = async () => {
     const p = await coordsFromAnyLink(link);
     if (p) {
@@ -166,7 +155,7 @@ export function MapPicker({ value, confirmed, onChange, onConfirm }: { value: La
       <T size={13} color={C.sub}>{L.t('mapHelp')}</T>
       <MapView value={value} onMove={onChange} height={240} />
       <T size={12} color={C.sub} ltr>{`${value.lat}, ${value.lng}`}</T>
-      <Btn small v="outline" icon="pin" title={L.t('useMyLocation')} onPress={myLocation} />
+
       <View style={{ flexDirection: L.row, gap: 8 }}>
         {input(q, setQ, L.t('searchPlace'), search)}
         <Btn small title={L.t('findBtn')} busy={busy} onPress={search} style={{ height: 46 }} />

@@ -1,0 +1,196 @@
+name: TestFlight
+
+# Runs ONLY when you press "Run workflow" on GitHub (Actions → TestFlight → Run workflow).
+# Never on a push or a pull request. The signed app is uploaded straight to App Store Connect;
+# it is never saved as an artifact or a release (the project is public).
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Which Mac to use (choose another one if GitHub has none free)'
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26
+          - macos-14
+      xcode:
+        description: 'Xcode (Apple accepts only Xcode 26 or later)'
+        type: choice
+        default: /Applications/Xcode_26.3.app
+        options:
+          - /Applications/Xcode_26.3.app
+          - /Applications/Xcode_26.2.app
+          - /Applications/Xcode_26.1.app
+          - /Applications/Xcode_26.0.app
+          - newest Xcode 26 on this Mac
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+  NODE_VERSION: '22'
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  testflight:
+    name: Build, sign and upload to TestFlight
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 180
+    steps:
+      - name: Check the four secrets (stops early, never prints them)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=""
+          [ -z "$ASC_KEY_ID" ] && missing="$missing ASC_KEY_ID"
+          [ -z "$ASC_ISSUER_ID" ] && missing="$missing ASC_ISSUER_ID"
+          [ -z "$ASC_PRIVATE_KEY" ] && missing="$missing ASC_PRIVATE_KEY"
+          [ -z "$APPLE_TEAM_ID" ] && missing="$missing APPLE_TEAM_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GitHub secret(s):$missing. Add them in Settings → Secrets and variables → Actions, then run again."
+            exit 1
+          fi
+          case "$ASC_PRIVATE_KEY" in
+            *"BEGIN PRIVATE KEY"*) echo "All four secrets are present.";;
+            *) echo "::error::ASC_PRIVATE_KEY must be the full text of the .p8 file (with the BEGIN PRIVATE KEY and END PRIVATE KEY lines)."; exit 1;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - name: Choose Xcode 26 and show the versions
+        run: |
+          echo "Xcode versions on this Mac:"
+          ls -d /Applications/Xcode*.app || true
+          want="${{ inputs.xcode }}"
+          if [ "$want" = "newest Xcode 26 on this Mac" ] || [ ! -d "$want" ]; then
+            [ "$want" != "newest Xcode 26 on this Mac" ] && echo "::warning::$want is not on this Mac; using the newest Xcode 26 instead."
+            want=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          fi
+          if [ -z "$want" ] || [ ! -d "$want" ]; then
+            echo "::error::No Xcode 26 on this Mac. Run again and choose another Mac (Apple accepts only Xcode 26 or later)."
+            exit 1
+          fi
+          sudo xcode-select -s "$want/Contents/Developer"
+          xcodebuild -version
+          major=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
+          if [ "$major" -lt 26 ]; then echo "::error::Xcode $major is too old for App Store Connect (needs 26 or later)."; exit 1; fi
+
+      - name: The TestFlight build uses the real server (no demo mode, no test accounts)
+        run: |
+          grep -q "export const DATA_MODE: 'server' | 'demo' = 'server';" src/config/server.ts || { echo "::error::DATA_MODE must be 'server' in src/config/server.ts for TestFlight."; exit 1; }
+          grep -q "export const PUSH_ENABLED = false" src/config/server.ts || { echo "::error::Push must stay OFF for this first TestFlight build."; exit 1; }
+          grep -q "apple: false" src/config/server.ts || { echo "::error::Sign in with Apple must stay OFF for this first TestFlight build."; exit 1; }
+          echo "Server mode, push OFF, Sign in with Apple OFF."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: New build number (goes up on every run)
+        run: |
+          # Minutes since 1 January 1970: always larger than the run before, also when a run is repeated.
+          BUILD_NUMBER=$(( $(date -u +%s) / 60 ))
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.ios.buildNumber=String($BUILD_NUMBER);fs.writeFileSync('app.json',JSON.stringify(j,null,2)+'\n');"
+          echo "Build number: $BUILD_NUMBER"
+
+      - name: Expo prebuild (iOS)
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Check the app (id, permissions, privacy manifest, no push / Sign in with Apple)
+        run: |
+          PLIST=$(ls ios/*/Info.plist | head -1)
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :ITSAppUsesNonExemptEncryption" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryUsageDescription" "$PLIST"
+          if /usr/libexec/PlistBuddy -c "Print :NSLocationWhenInUseUsageDescription" "$PLIST" >/dev/null 2>&1; then echo "::error::Location permission should not be there."; exit 1; fi
+          ls ios/*/PrivacyInfo.xcprivacy
+          for f in $(find ios -name "*.entitlements"); do
+            if grep -q "aps-environment\|com.apple.developer.applesignin" "$f"; then echo "::error::Push or Sign in with Apple found in $f (must stay OFF)."; exit 1; fi
+          done
+
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install
+
+      - name: Write the App Store Connect key (deleted at the end)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          KEY="$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY"
+          chmod 600 "$KEY"
+          echo "ASC_KEY_PATH=$KEY" >> "$GITHUB_ENV"
+
+      - name: Archive (Release, real server)
+        run: |
+          set -o pipefail
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          # Built without signing here; Xcode signs it in the next step with your team's App Store certificate
+          # (cloud-managed by Apple through the API key), so no test device is needed.
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/VillageMarketplace.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive | tail -n 200
+
+      - name: Sign and upload to App Store Connect (TestFlight)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/VillageMarketplace.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -n 120
+          echo "Uploaded build $BUILD_NUMBER. It appears in App Store Connect → TestFlight after Apple finishes processing (usually 5–30 minutes)."
+
+      - name: Delete the key and the signed app
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/export" "$RUNNER_TEMP/VillageMarketplace.xcarchive" "$RUNNER_TEMP/ExportOptions.plist"
+          echo "Key file and signed app removed from the build machine."

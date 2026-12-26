@@ -118,7 +118,7 @@ async function selfTest(win, base, file) {
   };
   // Marketplace first: stores are locked behind "Coming soon".
   await check('move', 'as=u_user2&lang=en', ['New near you', 'Items', 'Stores', 'Soon', 'SAR 450']);
-  await check('act', 'as=u_user1&lang=en&screen=whoBought&itemId=i_sofa', ['Who bought it?', 'Someone else', "Didn't sell, remove"]);
+  await check('act', 'as=u_user1&lang=en&screen=whoBought&itemId=i_sofa', ['Who bought it?', 'Someone else', "I didn't sell it, remove it"]);
   await check('hud', 'as=u_user1&lang=ar&tab=me', ['إجمالي المبيعات', 'لا يرى المستخدمون الآخرون هذا.']);
   await check('soon', 'as=u_user2&lang=ar&screen=comingSoon', ['المتاجر قريبًا', 'أخبرني عند الافتتاح']);
   const out = path.resolve(process.cwd(), file || 'shots/self-test.json');
