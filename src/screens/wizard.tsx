@@ -146,7 +146,7 @@ export function Wizard({ params }: ScreenProps) {
           <Card><StoreTermsBody /></Card>
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agree.terms }} onPress={() => setAgree({ fee: !agree.terms, refunds: !agree.terms, terms: !agree.terms })} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, marginTop: 14, minHeight: 54 }}>
             <View style={{ width: 28, height: 28, borderRadius: 7, borderWidth: 2, borderColor: C.primary, backgroundColor: agree.terms ? C.primary : C.card, alignItems: 'center', justifyContent: 'center' }}>
-              {agree.terms ? <Icon name="check" size={18} color={C.white} stroke={2.8} /> : null}
+              {agree.terms ? <Icon name="check" size={18} color={C.onPrimary} stroke={2.8} /> : null}
             </View>
             <View style={{ flex: 1 }}><T size={16} w="s">{L.t('agreeStoreTerms')}</T></View>
           </Pressable>

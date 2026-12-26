@@ -4,7 +4,7 @@
  * "Something went wrong. Try again or contact us" with a short code (so a ticket can say what happened).
  */
 export type Problem =
-  | 'offline' | 'contact_info' | 'too_many' | 'too_fast' | 'suspended' | 'profile' | 'photo' | 'blocked' | 'not_available'
+  | 'offline' | 'login' | 'contact_info' | 'too_many' | 'too_fast' | 'suspended' | 'profile' | 'photo' | 'blocked' | 'not_available'
   | 'title' | 'description' | 'price' | 'issue' | 'offensive' | 'other';
 
 /** A short code for an unknown problem, e.g. "E23514-TI" (database code + a hint of where). Never personal data. */
@@ -20,6 +20,7 @@ export function problemOf(e: any): Problem {
   const m = String(e?.message ?? e ?? '').toLowerCase();
   const code = String(e?.code ?? '');
   if (m.includes('network request failed') || m.includes('failed to fetch') || m.includes('networkerror') || m.includes('timeout') || m.includes('offline') || m.includes('load failed') || code === 'ECONNREFUSED') return 'offline';
+  if (loginEnded(e)) return 'login';
   if (m.includes('contact_info') || m.includes('name_contact')) return 'contact_info';
   if (m.includes('offensive')) return 'offensive';
   if (m.includes('too_many')) return 'too_many';
@@ -37,10 +38,35 @@ export function problemOf(e: any): Problem {
   return 'other';
 }
 
+/**
+ * The login has ended (expired or signed out): the person must log in again. Never shown as a photo problem.
+ * Supabase answers with 401, "JWT expired", "Invalid JWT", "Auth session missing" or a refresh-token error.
+ */
+export function loginEnded(e: any): boolean {
+  const m = String(e?.message ?? e ?? '').toLowerCase();
+  const code = String(e?.code ?? '');
+  const st = String(e?.statusCode ?? e?.status ?? '');
+  return m.includes('login_ended') || m.includes('jwt') || m.includes('auth session missing') || m.includes('not authenticated') || m.includes('refresh token')
+    || m.includes('session_not_found') || m.includes('invalid claim') || code === 'PGRST301' || code === 'PGRST303' || st === '401';
+}
+/**
+ * Why a photo upload failed: no internet, the login ended, a real problem with the photo (it could not be read or made
+ * smaller, or it is too big or not an image), or something else (shown with a code). Only the photo case says "photo".
+ */
+export function uploadProblem(e: any): 'offline' | 'login' | 'photo' | 'other' {
+  if (problemOf(e) === 'offline') return 'offline';
+  if (loginEnded(e)) return 'login';
+  const m = String(e?.message ?? e ?? '').toLowerCase();
+  const st = String(e?.statusCode ?? e?.status ?? '');
+  if (m.includes('photo_prepare') || m.includes('too_big') || m.includes('payload too large') || m.includes('mime') || m.includes('invalid image') || st === '413' || st === '415') return 'photo';
+  return 'other';
+}
+
 /** The text key for a problem (all in strings11.ts / earlier tables). */
 export function problemKey(p: Problem): string {
   switch (p) {
     case 'offline': return 'eOffline';
+    case 'login': return 'lgPost';
     case 'contact_info': return 'pNoContact';
     case 'offensive': return 'wOffensive';
     case 'too_many': return 'eTooMany';

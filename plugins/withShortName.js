@@ -4,10 +4,10 @@
  */
 const { withInfoPlist, withStringsXml } = require('expo/config-plugins');
 
-module.exports = function withShortName(config, { name, iosName }) {
+module.exports = function withShortName(config, { name }) {
   config = withInfoPlist(config, (c) => {
-    // iPhone: U+2007 between the words (a normal space is removed under the icon when the name is long).
-    c.modResults.CFBundleDisplayName = iosName || name;
+    // The same name as Android, exactly as written in app-name.json ("VillageMarket").
+    c.modResults.CFBundleDisplayName = name;
     return c;
   });
   return withStringsXml(config, (c) => {

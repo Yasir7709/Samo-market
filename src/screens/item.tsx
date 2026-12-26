@@ -215,6 +215,8 @@ export function HoldAsk({ params }: ScreenProps) {
   const holdLen = mins % 60 === 0 ? L.t('hours', { n: mins / 60 }) : L.t('mins', { n: mins });
   const mine = it.sellerId === me;
   const hold = async () => {
+    // Nobody logged in (or the login ended): the login page opens, then this page again (never an error).
+    if (needLogin(app, { name: 'pay', params: { itemId: it.id } })) return;
     if (isServer()) {
       setBusy(true);
       const ok = await (repo as any).placeHoldAsync(it.id, me);

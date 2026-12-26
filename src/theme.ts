@@ -27,6 +27,9 @@ const LIGHT = {
   noticeLine: '#E9D9A0',
   money: '#2E3524', // money summary card and banners (white text)
   onDarkSub: '#D5DACB', // second text on money / buttons
+  onPrimary: '#FFFFFF', // text and icons on olive (buttons, selected chips and circles, my chat bubbles)
+  onPrimarySub: '#D5DACB', // second text on olive (time in my chat bubbles)
+  onDanger: '#FFFFFF', // text and icons on the brown error / delete colour
   brown: '#8A3F1F', // errors and delete
   errBg: '#F8E8E0',
   errLine: '#E7C6B6',
@@ -60,6 +63,10 @@ const DARK: Palette = {
   noticeLine: '#5A4E22',
   money: '#2A3120',
   onDarkSub: '#C9CFBC',
+  // Dark mode: olive and the error colour are light here, so text and icons on them are very dark (8.6:1 and 8.9:1).
+  onPrimary: '#141A0C',
+  onPrimarySub: '#2E3A1C', // 5.9:1 on #A9BC7C
+  onDanger: '#2B1006',
   brown: '#F2A48A', // errors, readable on dark
   errBg: '#3A2219',
   errLine: '#5C3526',

@@ -61,7 +61,7 @@ export function InfoLine({ k, v, info, bold, size = 15, minus }: { k: string; v:
           </View>
           {info ? (
             <Pressable accessibilityLabel="info" onPress={() => setOpen(!open)} hitSlop={10} style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: open ? C.primary : C.tab, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="info" size={14} color={open ? C.white : C.ink} stroke={2.6} />
+              <Icon name="info" size={14} color={open ? C.onPrimary : C.ink} stroke={2.6} />
             </Pressable>
           ) : null}
         </View>

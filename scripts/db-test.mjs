@@ -105,6 +105,44 @@ try {
 const left = await db.query(`select count(*)::int as n from auth.users where email like 'test-%@example.invalid'`);
 if (left.rows[0].n === 0) pass('the security check left nothing behind'); else fail('security check left test users');
 
+// The security check on a database with real users' data and your own Admin choices: a normal new sale (buyer window
+// still to show) older than 1 hour, other hold / ask / hide times, a renamed category, a real post waiting for review and an
+// old alert with "400.00". The check must still pass, and must leave all of it exactly as it was.
+try {
+  await db.exec(`do $$
+  declare s uuid := '61111111-1111-4111-8111-111111111111'; b uuid := '62222222-2222-4222-8222-222222222222';
+    p1 uuid := '71111111-1111-4111-8111-111111111111'; p2 uuid := '72222222-2222-4222-8222-222222222222';
+  begin
+    insert into auth.users (id, email, raw_user_meta_data) values
+      (s, 'real-s@example.invalid', '{"first_name":"Real seller","area":"rsi","terms_version":"2026-12-24"}'),
+      (b, 'real-b@example.invalid', '{"first_name":"Real buyer","area":"rsi","terms_version":"2026-12-24"}');
+    insert into public.posts (id, seller_id, title, price, condition, category, area) values (p1, s, 'Real sofa', 300, 'good', 'furniture', 'rsi'), (p2, s, 'Real lamp', 20, 'good', 'home', 'rsi');
+    update public.posts set status = 'sold' where id = p1;
+    insert into public.sales (id, post_id, seller_id, buyer_id, buyer_kind, buyer_prompt, created_at) values ('81111111-1111-4111-8111-111111111111', p1, s, b, 'app', true, now() - interval '2 hours');
+    update public.posts set hidden = true, hidden_by = 'admin' where id = p2;
+    insert into public.post_moderation (post_id, seller_id, reason, message, hidden_at, review_requested_at) values (p2, s, 'other', 'Please fix', now(), now());
+    insert into public.notifications (user_id, text_en, text_ar) values (s, 'Old alert: SAR 400.00', 'تنبيه قديم');
+    update public.settings set value = '60' where key = 'hold_minutes';
+    update public.settings set value = '30' where key = 'ask_days';
+    update public.settings set value = '45' where key = 'hide_days';
+    update public.settings set value = '3' where key = 'direct_chats_per_day';
+    update public.categories set name_en = 'Other things' where id = 'other';
+  end $$;`);
+  const SNAP = `select (select string_agg(key || '=' || value::text, ',' order by key) from public.settings where key in ('hold_minutes', 'ask_days', 'hide_days', 'direct_chats_per_day')) st,
+    (select name_en from public.categories where id = 'other') cat, (select count(*) from public.sales where buyer_prompt)::int sp,
+    (select count(*) from public.post_moderation where review_requested_at is not null)::int rv, (select count(*) from public.notifications where text_en like '%400.00')::int nt`;
+  const before = (await db.query(SNAP)).rows[0];
+  try { await db.exec(check); fail('security check with real data did not finish'); } catch (e) {
+    if (/ALL \d+ SECURITY CHECKS PASSED/.test(e.message)) pass('security check with real users\' data and changed Admin settings: ' + e.message.split('.')[0]);
+    else fail('security check with real data: ' + e.message);
+  }
+  const after = (await db.query(SNAP)).rows[0];
+  if (JSON.stringify(before) === JSON.stringify(after)) pass('the security check saved nothing: real sales, settings, category names, reviews and alerts are unchanged'); else fail(`the security check changed real data: ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+  await db.exec(`update public.settings set value = '120' where key = 'hold_minutes'; update public.settings set value = '14' where key = 'ask_days';
+    update public.settings set value = '21' where key = 'hide_days'; update public.settings set value = '10' where key = 'direct_chats_per_day';
+    update public.categories set name_en = 'Other' where id = 'other'; delete from auth.users where email like 'real-%@example.invalid';`);
+} catch (e) { fail('real-data security check setup failed: ' + e.message); }
+
 // run_post_checks: one post that fails (a stand-in error, only in this local copy) never stops the others.
 try {
   await db.exec(`do $$

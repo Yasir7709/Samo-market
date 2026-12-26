@@ -17,8 +17,9 @@ import { chatPhotoUrl, ticketPhotoUrl } from './photos';
 import { picResolvers } from '../../core/pics';
 import { ensureLive, loadAll, net, setNet, signedOut, startFor } from './sync';
 import { unregisterPush } from '../../core/push';
+import { readAuthUrl } from '../authUrl';
 
-export type AuthResult = { ok: true; needsConfirm?: boolean } | { ok: false; kind: ReturnType<typeof errorKind> | 'short' | 'bad_email' | 'phone_missing' | 'phone_invalid' | 'phone_used' | 'same_password' | 'expired' | 'wrong_current' };
+export type AuthResult = { ok: true; needsConfirm?: boolean } | { ok: false; kind: ReturnType<typeof errorKind> | 'short' | 'bad_email' | 'phone_missing' | 'phone_invalid' | 'phone_used' | 'same_password' | 'expired' | 'wrong_current' | 'cancelled' | 'provider' };
 /** Supabase's password answers in plain kinds: the same password again, a weak password, or an expired code / login. */
 export function passwordError(e: any): AuthResult & { ok: false } {
   const p = passwordProblem(e);
@@ -96,23 +97,35 @@ export async function signOut() {
   signedOut();
 }
 /**
- * Apple, Google and Facebook (each OFF until it is set up in Supabase, see README "Sign in with Apple, Google, Facebook").
- * The sign-in page opens in the browser and comes back to the app (villagemarket://auth). No Apple entitlement is used.
- * After the first sign-in the person finishes a short profile page (first name, phone, area, terms, and email if missing);
- * until then the server refuses posting, messages, offers and holds.
+ * Google (ON), Facebook (OFF) and Apple on non-iPhones (see SIGN_IN_WITH in src/config/server.ts). The Client ID and
+ * secret are only in Supabase, never in the app.
+ * iPhone and Android: Google opens inside the app in the secure sign-in window (iPhone: ASWebAuthenticationSession,
+ * Android: Custom Tabs), comes back to villagemarket://auth, and the login is saved on the phone (secure storage).
+ * Closing the window: 'cancelled' (back to the login page, no message). Google or the internet failing: 'provider' /
+ * 'offline' (a clear message). After the first sign-in a short page asks only for what is still missing.
  */
 export async function signInWithProvider(provider: 'apple' | 'google' | 'facebook'): Promise<AuthResult> {
   if (provider === 'apple' && Platform.OS === 'ios') return signInWithApple();
-  const { data, error } = await sb().auth.signInWithOAuth({ provider, options: { redirectTo: redirect(), skipBrowserRedirect: Platform.OS !== 'web' } });
-  if (error) return { ok: false, kind: errorKind(error) };
-  if (data?.url && Platform.OS !== 'web') {
-    // Google opens inside the app in a secure sign-in window (not in Safari) and comes back here.
+  const fail = (e: any): AuthResult => ({ ok: false, kind: errorKind(e) === 'offline' ? 'offline' : 'provider' });
+  try {
+    const { data, error } = await sb().auth.signInWithOAuth({ provider, options: { redirectTo: redirect(), skipBrowserRedirect: Platform.OS !== 'web' } });
+    if (error) return fail(error);
+    if (Platform.OS === 'web') return { ok: true }; // the web page itself goes to Google and comes back
+    if (!data?.url) return { ok: false, kind: 'provider' };
     const WebBrowser = await import('expo-web-browser');
     const res = await WebBrowser.openAuthSessionAsync(data.url, redirect());
-    if (res.type !== 'success' || !res.url) return { ok: false, kind: 'cancelled' as any };
-    await handleAuthUrl(res.url);
+    // Closed or cancelled by the person: no message.
+    if (res.type !== 'success' || !res.url) return { ok: false, kind: 'cancelled' };
+    const r = await handleAuthUrl(res.url);
+    if (r === 'cancelled') return { ok: false, kind: 'cancelled' };
+    if (r === 'offline') return { ok: false, kind: 'offline' };
+    if (r !== 'ok') return { ok: false, kind: 'provider' };
+    // The login is saved on the phone (the app then opens the page the person wanted, e.g. Sell).
+    const { data: s } = await sb().auth.getSession();
+    return s.session?.user?.id ? { ok: true } : { ok: false, kind: 'provider' };
+  } catch (e) {
+    return fail(e);
   }
-  return { ok: true };
 }
 
 /**
@@ -204,25 +217,37 @@ export async function signInProvider(): Promise<string> {
   }
 }
 
-/** Links from emails: confirm email, reset password (and later Apple/Google). */
-export async function handleAuthUrl(url: string | null) {
-  if (!url || !(url.includes('access_token') || url.includes('code=') || url.includes('error'))) return;
-  try {
-    const hash = url.includes('#') ? url.split('#')[1] : '';
-    const query = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
-    const p = new URLSearchParams(hash || query);
-    const q = new URLSearchParams(query);
-    const type = p.get('type') ?? q.get('type');
-    if (p.get('access_token') && p.get('refresh_token')) {
-      await sb().auth.setSession({ access_token: p.get('access_token')!, refresh_token: p.get('refresh_token')! });
-    } else if (q.get('code')) {
-      await sb().auth.exchangeCodeForSession(q.get('code')!);
+/**
+ * Answers that come back to the app (villagemarket://auth…): Google sign-in, confirm email, reset password.
+ * The same answer can arrive twice (Android sends it to the window and as a link): it is used once, and both get the result.
+ */
+export type AuthUrlResult = 'ok' | 'cancelled' | 'failed' | 'offline' | 'none';
+const answered = new Map<string, Promise<AuthUrlResult>>();
+export function handleAuthUrl(url: string | null): Promise<AuthUrlResult> {
+  const a = readAuthUrl(url);
+  if (a.kind === 'none') return Promise.resolve('none');
+  if (a.kind === 'cancelled') return Promise.resolve('cancelled');
+  if (a.kind === 'failed') return Promise.resolve('failed');
+  const key = a.kind === 'tokens' ? a.refresh : a.code;
+  const known = answered.get(key);
+  if (known) return known;
+  const run = (async (): Promise<AuthUrlResult> => {
+    try {
+      const { error } = a.kind === 'tokens'
+        ? await sb().auth.setSession({ access_token: a.access, refresh_token: a.refresh })
+        : await sb().auth.exchangeCodeForSession(a.code);
+      if (error) return errorKind(error) === 'offline' ? 'offline' : 'failed';
+      if (a.type === 'recovery') setNet({ recovery: true });
+      if (a.type === 'signup' || a.type === 'email') setNet({ confirmed: true });
+      return 'ok';
+    } catch (e) {
+      // an old or used link: the person can ask for a new one
+      return errorKind(e) === 'offline' ? 'offline' : 'failed';
     }
-    if (type === 'recovery') setNet({ recovery: true });
-    if (type === 'signup' || type === 'email') setNet({ confirmed: true });
-  } catch {
-    // an old or used link: the person can ask for a new one
-  }
+  })();
+  answered.set(key, run);
+  setTimeout(() => answered.delete(key), 60000); // a used answer is forgotten after a minute
+  return run;
 }
 
 let started = false;

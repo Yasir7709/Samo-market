@@ -190,7 +190,8 @@ export function Btn({
     onPress?.();
   };
   const bg = v === 'ink' || v === 'red' ? C.primary : v === 'danger' ? C.brown : v === 'soft' ? C.tab : 'transparent';
-  const fg = v === 'ink' || v === 'red' || v === 'danger' ? C.white : v === 'outline' ? C.primary : C.ink;
+  // Text, icons and the spinner on the coloured buttons: white in Light, very dark in Dark (the colours are light there).
+  const fg = v === 'ink' || v === 'red' ? C.onPrimary : v === 'danger' ? C.onDanger : v === 'outline' ? C.primary : C.ink;
   return (
     <Pressable
       accessibilityRole="button"
@@ -478,7 +479,7 @@ export function Choice({
 export function Radio({ on }: { on: boolean }) {
   return on ? (
     <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name="check" size={16} color={C.white} stroke={2.6} />
+      <Icon name="check" size={16} color={C.onPrimary} stroke={2.6} />
     </View>
   ) : (
     <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: C.dim }} />

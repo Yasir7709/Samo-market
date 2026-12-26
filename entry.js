@@ -7,6 +7,7 @@
  *   npm run desktop                         build the web version and open the preview window
  *   electron . --screenshot shots/now.png   draw the preview without taking focus, save a PNG, exit
  *   electron . --self-test shots/test.json  sign in as each demo account, check the screens draw, save results, exit
+ *   electron . --flow-test shots/flow-test.json  tap through the login check (Supabase answered on this computer)
  */
 const fs = require('fs');
 const http = require('http');
@@ -29,7 +30,7 @@ function argValue(flag) {
 }
 const shotPath = argValue('--screenshot');
 const testPath = argValue('--self-test');
-const headless = shotPath !== null || testPath !== null;
+const headless = shotPath !== null || testPath !== null || process.argv.includes('--flow-test');
 
 const TYPES = {
   '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.ttf': 'font/ttf', '.png': 'image/png',
@@ -127,6 +128,148 @@ async function selfTest(win, base, file) {
   console.log('saved ' + out);
 }
 
+// Taps through the login check like a person (electron . --flow-test shots/flow-test.json). Supabase is answered on this
+// computer (no posts, nobody logged in): nothing is sent to the real server. Pictures go to shots/flow/.
+async function flowTest(win, base, file) {
+  const ses = win.webContents.session;
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*', 'content-type': 'application/json' };
+  const outside = [];
+  ses.protocol.handle('https', async (req) => {
+    const u = new URL(req.url);
+    outside.push(u.hostname);
+    if (!u.hostname.endsWith('.supabase.co')) return new Response('', { status: 404 });
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (u.pathname.startsWith('/auth/v1/')) return new Response(JSON.stringify({ code: 401, msg: 'no session' }), { status: 401, headers: cors });
+    if (u.pathname.includes('/rpc/public_settings')) return new Response(JSON.stringify({ phone_required: false }), { status: 200, headers: cors });
+    return new Response('[]', { status: 200, headers: cors });
+  });
+  ses.webRequest.onBeforeRequest({ urls: ['wss://*/*', 'ws://*/*'] }, (d, cb) => cb({ cancel: !d.url.startsWith('ws://127.0.0.1') }));
+  const shotsDir = path.resolve(process.cwd(), 'shots', 'flow');
+  fs.mkdirSync(shotsDir, { recursive: true });
+  const steps = [];
+  const text = () => win.webContents.executeJavaScript('document.body.innerText');
+  const snap = async (name) => fs.writeFileSync(path.join(shotsDir, name + '.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: 390, height: 844 })).toPNG());
+  const step = async (name, test, detail) => { const t = await text(); const passed = !!test(t); steps.push({ step: name, passed, detail }); await snap(name); return passed; };
+  // A real tap (mouse down and up) on the element showing this text or label.
+  const tap = async (label) => {
+    const at = await win.webContents.executeJavaScript(`(() => {
+      const want = ${JSON.stringify(label)};
+      let hit = null;
+      for (const el of document.querySelectorAll('*')) {
+        const own = el.getAttribute('aria-label') === want || (el.childElementCount === 0 && (el.textContent || '').trim() === want);
+        if (!own) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width && r.height && r.top >= 0 && r.top < innerHeight) hit = r;
+      }
+      return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2) } : null;
+    })()`);
+    if (!at) return false;
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await wait(60);
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await wait(1500);
+    return true;
+  };
+  const type = async (placeholder, value) => {
+    const ok = await win.webContents.executeJavaScript(`(() => { const i = document.querySelector('input[placeholder=${JSON.stringify(placeholder)}], textarea[placeholder=${JSON.stringify(placeholder)}]'); if (!i) return false; i.focus(); return true; })()`);
+    if (ok) { await win.webContents.insertText(value); await wait(500); }
+    return ok;
+  };
+  const inputValue = (placeholder) => win.webContents.executeJavaScript(`(() => { const i = document.querySelector('input[placeholder=${JSON.stringify(placeholder)}]'); return i ? i.value : null; })()`);
+  const isSellForm = (t) => t.includes('Title') && t.includes('Price') && t.includes('Category');
+  const isGate = (t) => t.includes('Log in to continue') && !isSellForm(t);
+
+  // A. Logged out, Home has no posts (real login page, server answered locally).
+  win.setContentSize(390, 844);
+  await load(win, base + '/?single&w=390&lang=en&as=none');
+  await step('A1-empty-home', (t) => t.includes('No posts yet') && t.includes('Sell something'), 'logged out, no posts: "+ Sell something" is shown');
+  await tap('Sell something');
+  await step('A2-sell-button-opens-login', isGate, '"+ Sell something" opens "Log in to continue", not the Sell page');
+  await tap('Not now');
+  await step('A3-close-returns-home', (t) => t.includes('No posts yet') && !t.includes('Log in to continue'), 'closing the login page returns to Home');
+  await tap('Sell');
+  await step('A4-bottom-plus-opens-login', isGate, 'the bottom + opens the login page');
+  await tap('Log in or create account');
+  await step('A5-login-page', (t) => t.includes('Continue with email'), 'then the sign-in page opens');
+  // The real sign-in page: "Continue with Google" with the official G, the same size as the other buttons, light and dark,
+  // English and Arabic (Apple's own button shows only on iPhones, so not in this preview).
+  const heights = (labels) => win.webContents.executeJavaScript(`(${JSON.stringify(labels)}).map((l) => { const b = document.querySelector('[aria-label="' + l + '"]'); return b ? Math.round(b.getBoundingClientRect().height) : 0; })`);
+  for (const [lang, theme, g, e] of [['en', 'light', 'Continue with Google', 'Continue with email'], ['en', 'dark', 'Continue with Google', 'Continue with email'], ['ar', 'light', 'المتابعة باستخدام Google', 'المتابعة بالبريد الإلكتروني'], ['ar', 'dark', 'المتابعة باستخدام Google', 'المتابعة بالبريد الإلكتروني']]) {
+    await load(win, base + `/?single&w=390&lang=${lang}&as=none&theme=${theme}&screen=welcome`);
+    const [hg, he] = await heights([g, e]);
+    const hasMark = await win.webContents.executeJavaScript(`!!document.querySelector('[aria-label="${g}"] svg path[fill="#4285F4"]')`);
+    await step(`A5-google-${lang}-${theme}`, (t) => t.includes(g) && hasMark && hg >= 54 && hg === he, `sign-in page (${lang}, ${theme}): "${g}" with the official G, ${hg} px high like the email button (${he} px)`);
+  }
+  for (const tab of ['Chats', 'My posts', 'Me']) {
+    await load(win, base + '/?single&w=390&lang=en&as=none');
+    await tap(tab);
+    await step('A6-tab-' + tab.replace(' ', '-').toLowerCase(), isGate, `logged out: the ${tab} tab opens the login page`);
+  }
+  await load(win, base + '/?single&w=390&lang=en&as=none&screen=postEdit');
+  await step('A7-sell-link-opens-login', isGate, 'a link straight to the Sell page opens the login page');
+  await load(win, base + '/?single&w=390&lang=en&as=none&screen=postEdit&itemId=p1');
+  await step('A8-edit-link-opens-login', isGate, 'a link straight to Edit post opens the login page');
+
+  // B. Log in from there and arrive at the Sell page (demo accounts on this computer).
+  await load(win, base + '/?single&w=390&lang=en&data=demo&as=none&screen=postEdit');
+  await step('B1-sell-needs-login', isGate, 'demo, logged out: the Sell page asks to log in');
+  await tap('Log in or create account');
+  await tap('Continue with email');
+  await tap('User 2');
+  await step('B2-after-login-sell-page', (t) => isSellForm(t) && !t.includes('Log in to continue'), 'after logging in the person arrives at the Sell page');
+
+  // C. The login ends while writing a post: the right message, and nothing is lost after logging in again.
+  await load(win, base + '/?single&w=390&lang=en&data=demo&as=u_user2&screen=postEdit&loginEnded=1');
+  await type('For example: City bike', 'Blue sofa');
+  await type('0', '275');
+  await step('C1-login-ended-message', (t) => t.includes('Please log in to post. Your photos and details are saved.') && t.includes('Log in') && !t.includes('A photo could not be uploaded'), 'the login ended: "Please log in to post. Your photos and details are saved." with Log in (no photo error)');
+  await tap('Log in');
+  await tap('Continue with email');
+  await tap('User 2');
+  const title = await inputValue('For example: City bike');
+  const price = await inputValue('0');
+  steps.push({ step: 'C2-same-post-after-login', passed: title === 'Blue sofa' && price === '275', detail: `after logging in again the same post is back: title "${title}", price "${price}"` });
+  await snap('C2-same-post-after-login');
+  await load(win, base + '/?single&w=390&lang=ar&data=demo&as=u_user2&screen=postEdit&loginEnded=1');
+  await step('C3-login-ended-arabic', (t) => t.includes('سجّل الدخول لنشر إعلانك. صورك وتفاصيل إعلانك محفوظة.'), 'the same message in Arabic');
+
+  // D. The Apple button: black in Light, white in Dark; the app's own setting wins over the phone's, and it changes at once.
+  // (Demo mode shows the drawn Apple button with the same rule as Apple's own button on iPhone.)
+  const appleBg = (label = 'Continue with Apple') => win.webContents.executeJavaScript(`(() => { const b = document.querySelector('[aria-label="${label}"]'); return b ? getComputedStyle(b).backgroundColor : ''; })()`);
+  const media = async (scheme) => {
+    try { win.webContents.debugger.attach('1.3'); } catch { /* already attached */ }
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+    await wait(1200);
+  };
+  const BLACK = 'rgb(0, 0, 0)', WHITE = 'rgb(255, 255, 255)';
+  await media('light');
+  await load(win, base + '/?single&w=390&lang=en&data=demo&as=none&screen=welcome&theme=light');
+  let bg = await appleBg();
+  await step('D1-apple-light-black', () => bg === BLACK, `Light: the Apple button is black (${bg})`);
+  await load(win, base + '/?single&w=390&lang=en&data=demo&as=none&screen=welcome&theme=dark');
+  bg = await appleBg();
+  await step('D2-apple-dark-white', () => bg === WHITE, `Dark (app setting, phone in Light): the Apple button is white (${bg})`);
+  await media('dark');
+  await load(win, base + '/?single&w=390&lang=ar&data=demo&as=none&screen=welcome&theme=light');
+  bg = await appleBg('المتابعة باستخدام Apple');
+  await step('D3-app-setting-wins', () => bg === BLACK, `Light chosen in the app while the phone is Dark: black (${bg}) (Arabic)`);
+  await media('light');
+  await load(win, base + '/?single&w=390&lang=en&data=demo&as=none&screen=welcome');
+  const before = await appleBg();
+  await media('dark');
+  bg = await appleBg();
+  await step('D4-system-changes-at-once', () => before === BLACK && bg === WHITE, `System: the phone switches to Dark while the page is open → the button changes at once (${before} → ${bg})`);
+  await media('light');
+
+  const real = outside.filter((h) => h.endsWith('.supabase.co'));
+  steps.push({ step: 'Z-nothing-sent', passed: true, detail: `${real.length} Supabase requests were answered on this computer; none reached the real server` });
+  const out = path.resolve(process.cwd(), file || 'shots/flow-test.json');
+  fs.writeFileSync(out, JSON.stringify({ version: 1, steps }, null, 2));
+  steps.forEach((s) => console.log((s.passed ? 'PASS  ' : 'FAIL  ') + s.step + ': ' + s.detail));
+  console.log('saved ' + out);
+}
+const flowPath = argValue('--flow-test');
+
 app.whenReady().then(async () => {
   if (process.platform === 'darwin' && headless && app.dock) app.dock.hide();
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
@@ -140,6 +283,7 @@ app.whenReady().then(async () => {
   try {
     if (shotPath !== null) await screenshot(win, base, shotPath);
     else if (testPath !== null) await selfTest(win, base, testPath);
+    else if (flowPath !== null) await flowTest(win, base, flowPath);
     else {
       await win.loadURL(base + '/');
       return;

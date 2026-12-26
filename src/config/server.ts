@@ -31,7 +31,7 @@ export const SHARE_BASE_URL = '';
  * Google: OFF until you set it up (then it opens inside the app in a secure sign-in window). Facebook: OFF.
  * A button is hidden while it is OFF (demo mode shows all of them). Steps: README "Sign in with Apple and Google".
  */
-export const SIGN_IN_WITH = { apple: true, google: false, facebook: false };
+export const SIGN_IN_WITH = { apple: true, google: true, facebook: false };
 /** Older name: true when any of them is on. */
 export const SOCIAL_LOGIN_ENABLED = SIGN_IN_WITH.apple || SIGN_IN_WITH.google || SIGN_IN_WITH.facebook;
 

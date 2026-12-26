@@ -24,6 +24,7 @@ import { useCancelHold } from './chat';
 import { PostBody } from './postbody';
 import { firstName } from '../data/market';
 import { countdown } from '../i18n';
+import { needLogin, openSell } from '../core/loginGate';
 
 /** After rating, My posts opens on "Sold". */
 export const postsSeg: { next: 'active' | 'hold' | 'sold' | null } = { next: null };
@@ -39,7 +40,7 @@ export function MyPosts2(_: ScreenProps) {
   const shown = mine.filter((x) => x.status === seg).sort((a, b) => b.createdAt - a.createdAt);
   const labels = { active: L.t('active'), hold: L.t('onHold'), sold: L.t('sold') };
   return (
-    <Screen header={<Header title={L.t('mMyPosts')} right={<Btn small icon="plus" title={L.t('mSell')} onPress={() => app.push('postEdit')} />} />}>
+    <Screen header={<Header title={L.t('mMyPosts')} right={<Btn small icon="plus" title={L.t('mSell')} onPress={() => openSell(app)} />} />}>
       <ChipRow>
         {(['active', 'hold', 'sold'] as const).map((s) => <Chip key={s} selected={seg === s} onPress={() => setSeg(s)} title={`${labels[s]} (${mine.filter((x) => x.status === s).length})`} />)}
       </ChipRow>
@@ -80,12 +81,12 @@ export function MyPost2({ params }: ScreenProps) {
   return (
     <Screen header={<Header title={justPosted ? '' : L.t('pManage')} sub={justPosted ? undefined : statusLabel(it, L) ?? ''} onBack={justPosted ? () => app.resetTo('myPosts') : undefined} />} footer={adminHidden && open ? (
       <View style={{ flexDirection: L.row, gap: 10 }}>
-        <Btn flex v="outline" icon="edit" title={L.t('hEditReview')} onPress={() => app.push('postEdit', { itemId: it.id, askReview: '1' })} />
+        <Btn flex v="outline" icon="edit" title={L.t('hEditReview')} onPress={() => openSell(app, { itemId: it.id, askReview: '1' })} />
       </View>
     ) : open ? (
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: L.row, gap: 10 }}>
-          <Btn flex v="outline" icon="edit" title={L.t('pEdit')} onPress={() => app.push('postEdit', { itemId: it.id })} />
+          <Btn flex v="outline" icon="edit" title={L.t('pEdit')} onPress={() => openSell(app, { itemId: it.id })} />
           {justPosted
             ? <Btn flex title={L.t('pDone')} onPress={() => app.resetTo('myPosts')} />
             : <Btn flex title={L.t('pSold')} onPress={() => app.push('whoBought', { itemId: it.id })} />}
@@ -306,7 +307,7 @@ export function NiceSale({ params }: ScreenProps) {
     <Screen header={<Header title="" />} footer={
       <View style={{ flexDirection: L.row, gap: 10 }}>
         <Btn flex v="outline" title={L.t('mDone')} onPress={() => app.resetTo('myPosts')} />
-        <Btn flex title={L.t('mSellAnother')} onPress={() => app.replace('postEdit')} />
+        <Btn flex title={L.t('mSellAnother')} onPress={() => { if (!needLogin(app, { name: 'postEdit' })) app.replace('postEdit'); }} />
       </View>
     }>
       <View style={{ alignItems: 'center', paddingTop: 44, gap: 12 }}>

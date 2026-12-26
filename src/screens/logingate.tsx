@@ -1,34 +1,31 @@
 /**
  * Browse without an account: visitors see Home, search, filters, a post, and the seller's first name and rating.
  * "Log in to continue" appears only for posting, messages, offers, Buy, saving, reporting and profiles.
- * After logging in, the person goes back to the same page.
+ * After logging in, the person goes to the page they wanted; closing this page returns them to where they were.
+ * The check itself is shared by every page: core/loginGate.ts (needLogin, openSell).
  */
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
-import { loginReturn } from '../core/Shell';
+import { forgetLoginReturn } from '../core/loginGate';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Btn, Header, Screen, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
 
-type App = ReturnType<typeof useApp>;
-/** true when the person must log in first (the "Log in to continue" page is opened). */
-export function needLogin(app: App, back?: { name: string; params?: Record<string, any> }): boolean {
-  if (app.session.userId) return false;
-  loginReturn.route = back ?? null;
-  app.push('loginGate');
-  return true;
-}
+export { needLogin, openSell } from '../core/loginGate';
 
 export function LoginGate(_: ScreenProps) {
   const app = useApp();
   const L = useL();
+  // Closed without logging in (Not now, Back or a swipe): nothing opens later by surprise.
+  const goingToLogin = useRef(false);
+  useEffect(() => () => { if (!goingToLogin.current) forgetLoginReturn(); }, []);
   return (
     <Screen header={<Header title="" />} footer={(
       <View style={{ gap: 10 }}>
-        <Btn title={L.t('vLogInBtn')} onPress={() => app.replace('welcome')} />
-        <Btn v="ghost" title={L.t('nNotNow')} onPress={() => { loginReturn.route = null; app.pop(); }} />
+        <Btn title={L.t('vLogInBtn')} onPress={() => { goingToLogin.current = true; app.replace('welcome'); }} />
+        <Btn v="ghost" title={L.t('nNotNow')} onPress={() => { forgetLoginReturn(); app.pop(); }} />
       </View>
     )}>
       <View style={{ alignItems: 'center', paddingTop: 40, gap: 14 }}>

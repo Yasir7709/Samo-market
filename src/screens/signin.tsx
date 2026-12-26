@@ -1,11 +1,11 @@
 /**
  * The sign-in page: app icon, "Village Marketplace", "Welcome", then full-width pill buttons of the same size, each with
- * its mark on the start side and the text centred: Continue with Apple (black), Google (white, thin border),
+ * its mark on the start side and the text centred: Continue with Apple (black in Light, white in Dark), Google (white, thin border),
  * Facebook (blue), email (olive). Below: "By continuing, you agree to our Terms of Use and Privacy Policy",
  * the language button and Contact us. Right to left in Arabic.
  *
- * Apple, Google and Facebook each have their own ON/OFF switch (SIGN_IN_WITH in src/config/server.ts), all OFF now;
- * a button is hidden while OFF. Demo mode shows all of them.
+ * Apple, Google and Facebook each have their own ON/OFF switch (SIGN_IN_WITH in src/config/server.ts): Apple ON (iPhone),
+ * Google ON (iPhone and Android), Facebook OFF; a button is hidden while OFF. Demo mode shows all of them.
  * After Apple, Google or Facebook: a short page (first name, phone, area, the 18+/Terms box, email if missing).
  */
 import React, { useEffect, useState } from 'react';
@@ -24,25 +24,33 @@ import { phoneRequired } from '../data/appSettings';
 import type { AreaId } from '../data/types';
 import { AREAS } from '../i18n';
 import { TERMS_VERSION } from '../terms';
-import { C, PAD } from '../theme';
+import { C, PAD, useTheme } from '../theme';
 import { AppleLogo, FacebookLogo, GoogleLogo, MailMark } from '../ui/BrandLogos';
 import { Btn, Choice, Field, Header, Screen, T } from '../ui/kit';
 import { PhoneField, phoneMessage } from '../ui/PhoneField';
 import { AgreeBox, LangRow } from './auth';
 import type { ScreenProps } from './registry';
+import { takeLoginReturn } from '../core/loginGate';
 
 const ICON = require('../../assets/brand/logo-256.png');
 type Provider = 'apple' | 'google' | 'facebook';
 
-/** Apple's own "Continue with Apple" button on iPhone (Apple's rules), the same size as the others; a drawn one elsewhere. */
+/**
+ * Apple's own "Continue with Apple" button on iPhone (Apple's rules), the same size as the others; a drawn one elsewhere.
+ * Apple's official styles: BLACK in Light, WHITE in Dark. It follows the app's own Light / Dark / System setting (not
+ * only the phone's) and changes at once: useTheme() redraws this page, and the new key makes Apple's button redraw too.
+ */
 function AppleBtn({ title, onPress, busy, h, onH }: { title: string; onPress: () => void; busy?: boolean; h: number; onH: (n: number) => void }) {
+  useTheme();
+  const dark = C.dark;
   if (Platform.OS === 'ios') {
     try {
       const Apple = require('expo-apple-authentication');
       return (
         <Apple.AppleAuthenticationButton
+          key={dark ? 'apple-white' : 'apple-black'}
           buttonType={Apple.AppleAuthenticationButtonType.CONTINUE}
-          buttonStyle={Apple.AppleAuthenticationButtonStyle.BLACK}
+          buttonStyle={dark ? Apple.AppleAuthenticationButtonStyle.WHITE : Apple.AppleAuthenticationButtonStyle.BLACK}
           cornerRadius={27}
           style={{ height: Math.max(54, h), width: '100%', opacity: busy ? 0.6 : 1 }}
           onPress={busy ? () => {} : onPress}
@@ -52,7 +60,8 @@ function AppleBtn({ title, onPress, busy, h, onH }: { title: string; onPress: ()
       // fall back to the drawn button
     }
   }
-  return <PillBtn title={title} bg="#000000" fg="#FFFFFF" mark={<AppleLogo size={20} />} busy={busy} onPress={onPress} h={h} onH={onH} />;
+  // The drawn button (other phones and the preview) follows the same rule: black in Light, white in Dark.
+  return <PillBtn key={dark ? 'apple-white' : 'apple-black'} title={title} bg={dark ? '#FFFFFF' : '#000000'} fg={dark ? '#000000' : '#FFFFFF'} mark={<AppleLogo size={20} color={dark ? '#000000' : '#FFFFFF'} />} busy={busy} onPress={onPress} h={h} onH={onH} />;
 }
 
 /** All buttons share the tallest height (a label that needs two lines on a small phone or with larger text makes them all taller). */
@@ -84,7 +93,8 @@ export function SignInHome(_: ScreenProps) {
     setBusy(p);
     const r = await signInWithProvider(p);
     setBusy(null);
-    if (!r.ok && (r.kind as string) !== 'cancelled') app.toast(L.t(r.kind === 'offline' ? 'eOffline' : 'eOther'));
+    // Closed by the person: back here quietly. No internet, or Google / Apple failing: a clear message.
+    if (!r.ok && r.kind !== 'cancelled') app.toast(r.kind === 'offline' ? L.t('eOffline') : L.t('siProviderFailed', { p: p === 'google' ? 'Google' : p === 'apple' ? 'Apple' : 'Facebook' }), { ms: 5000 });
   };
   return (
     <Screen pad={false} header={app.stack.length > 1 ? <Header title="" /> : undefined} footer={<View><LangRow /></View>}>
@@ -100,7 +110,8 @@ export function SignInHome(_: ScreenProps) {
             </Pressable>
           ) : null}
           {on('apple') ? <AppleBtn title={L.t('siApple')} busy={busy === 'apple'} onPress={() => go('apple')} {...eq} /> : null}
-          {on('google') ? <PillBtn title={L.t('siGoogle')} bg="#FFFFFF" fg="#1F1F1F" border="#747775" mark={<GoogleLogo size={20} />} busy={busy === 'google'} onPress={() => go('google')} {...eq} /> : null}
+          {/* Google's own button colours: light (white, #747775 border) and dark (#131314, #8E918F border), the official G. */}
+          {on('google') ? <PillBtn title={L.t('siGoogle')} bg={C.dark ? '#131314' : '#FFFFFF'} fg={C.dark ? '#E3E3E3' : '#1F1F1F'} border={C.dark ? '#8E918F' : '#747775'} mark={<GoogleLogo size={20} />} busy={busy === 'google'} onPress={() => go('google')} {...eq} /> : null}
           {on('facebook') ? <PillBtn title={L.t('siFacebook')} bg="#1877F2" fg="#FFFFFF" mark={<FacebookLogo size={22} />} busy={busy === 'facebook'} onPress={() => go('facebook')} {...eq} /> : null}
           <PillBtn title={L.t('siEmail')} bg={C.btn} fg={C.white} mark={<MailMark size={22} />} onPress={() => app.push('emailAuth')} {...eq} />
         </View>
@@ -121,8 +132,10 @@ export function SignInHome(_: ScreenProps) {
 }
 
 /**
- * After Apple, Google or Facebook: everything still needed, on one short page. Phone and email are both required;
- * nobody can post, message, make offers or hold items before this is finished (the server checks too).
+ * After Apple, Google or Facebook: only what is still missing, on one short page (the server's my_profile_missing decides):
+ * the first name and email only if the provider did not give them (Google gives both), the area, the 18+/Terms box, and
+ * the phone, which stays optional unless phone_required is on. Nobody can post, message, make offers or hold items before
+ * this is finished (the server checks too).
  */
 export function CompleteProfile({ params }: ScreenProps) {
   const app = useApp();
@@ -130,7 +143,22 @@ export function CompleteProfile({ params }: ScreenProps) {
   const demo = params.demo === '1' || !isServer();
   const me = app.session.userId ? repo.user(app.session.userId) : undefined;
   const [name, setName] = useState(me?.name ?? '');
-  const hadName = !demo && !!me?.name?.trim();
+  // What the server says is still missing (null while loading: then the account data on the phone decides).
+  const [missing, setMissing] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (demo || !app.session.userId) return;
+    let live = true;
+    (async () => {
+      const m = await myProfileMissing();
+      // The first name the provider gave (Google: the first word of the name), so it is never asked again.
+      const { data } = await Promise.resolve(sb().from('profiles').select('first_name').eq('id', app.session.userId!).maybeSingle()).catch(() => ({ data: null as any }));
+      if (!live) return;
+      if (data?.first_name?.trim()) setName((n) => n || data.first_name.trim());
+      if (m) setMissing(m);
+    })();
+    return () => { live = false; };
+  }, []);
+  const hadName = !demo && (missing ? !missing.includes('first_name') && !!name.trim() : !!me?.name?.trim());
   const [area, setArea] = useState<AreaId>(me?.area ?? app.session.area);
   const [phone, setPhone] = useState('');
   const [cc, setCc] = useState(DEFAULT_COUNTRY);
@@ -140,7 +168,7 @@ export function CompleteProfile({ params }: ScreenProps) {
   const [err, setErr] = useState('');
   const [phoneErr, setPhoneErr] = useState<'missing' | 'invalid' | 'used' | null>(null);
   const [sentTo, setSentTo] = useState('');
-  const needEmail = demo ? params.provider === 'facebook' : !me?.email;
+  const needEmail = demo ? params.provider === 'facebook' : missing ? missing.includes('email') : !me?.email;
   const nameContact = hasContactInfo(name);
   const emailOk = !needEmail || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
   const save = async () => {
@@ -154,7 +182,7 @@ export function CompleteProfile({ params }: ScreenProps) {
       if (p.e164 && repo.findUserByPhone(p.e164)) return setPhoneErr('used');
       const id = repo.createUser(email.trim() || `${params.provider ?? 'apple'}-user@example.com`, area, name.trim(), TERMS_VERSION, p.e164 ?? '');
       app.setSession({ userId: id, role: 'user', area, seen: repo.get().notices.map((n) => n.id) });
-      return app.resetTo(firstTab('user'));
+      return app.resetTo(firstTab('user'), takeLoginReturn());
     }
     setBusy(true);
     const r = await completeProfile({ firstName: name, area, phone: p.e164 ?? '', terms: TERMS_VERSION, email: needEmail ? email : undefined });

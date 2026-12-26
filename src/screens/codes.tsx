@@ -17,6 +17,7 @@ import { MIN_PASSWORD } from '../config/server';
 import { C } from '../theme';
 import { Btn, Field, Header, Notice, Screen, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
+import { takeLoginReturn } from '../core/loginGate';
 
 function CodeBoxes({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: boolean }) {
   const ref = useRef<TextInput>(null);
@@ -56,8 +57,8 @@ export function VerifyCode({ params }: ScreenProps) {
     setErr('');
     if (type === 'recovery') return app.replace('newPassword', { fromCode: '1' });
     if (type === 'email_change') { app.toast(L.t('ceDone')); return app.pop(); }
-    // Sign-up confirmed: the app opens by itself (logged in).
-    app.resetTo(firstTab('user'));
+    // Sign-up confirmed: the app opens by itself (logged in), on the page the person wanted (e.g. Sell).
+    app.resetTo(firstTab('user'), takeLoginReturn());
   };
   const resend = async () => {
     if (wait > 0) return;

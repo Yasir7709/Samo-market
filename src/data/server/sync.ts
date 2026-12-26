@@ -38,7 +38,7 @@ export function useNet(): NetStatus {
   return useSyncExternalStore((l) => { statusListeners.add(l); return () => { statusListeners.delete(l); }; }, () => status, () => status);
 }
 /** Server actions report problems here (the app shows a short message). */
-export const netHooks: { onError?: (kind: ErrKind | 'taken' | 'not_available' | 'blocked' | 'suspended') => void } = {};
+export const netHooks: { onError?: (kind: ErrKind | 'taken' | 'not_available' | 'blocked' | 'suspended' | 'login') => void } = {};
 /** A short code for the last unknown problem (shown as "Code: …" so a ticket can say what happened). */
 export const lastProblem: { code: string } = { code: '' };
 export function reportError(e: any) {

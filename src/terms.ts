@@ -4,14 +4,14 @@
  */
 import type { Lang } from './data/types';
 
-export const TERMS_VERSION = '2026-12-26';
+export const TERMS_VERSION = '2026-12-26-v3';
 
 export type TermsDoc = { title: string; updated: string; intro: string; sections: { h: string; items: string[] }[] };
 
 export const TERMS: Record<Lang, TermsDoc> = {
   ar: {
     title: 'شروط الاستخدام',
-    updated: 'آخر تحديث: 26 ديسمبر 2026 (الإصدار 2)',
+    updated: 'آخر تحديث: 26 ديسمبر 2026 (الإصدار 3)',
     intro: 'مرحبًا بك في سوق القرية. باستخدامك للتطبيق فإنك توافق على هذه الشروط.',
     sections: [
       { h: '1. عن التطبيق', items: [
@@ -31,6 +31,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
         'يُمنع الاحتيال والتحرش والإساءة وانتحال الشخصية والرسائل المزعجة والإعلانات المضللة.',
         'يُمنع ممارسة نشاط تجاري دون التراخيص النظامية اللازمة.',
         'لا نتسامح مع المحتوى المسيء أو الجنسي أو التحريضي أو التهديدي ولا مع المستخدمين المسيئين.',
+        'يبقى إعلانك وصورك ملكًا لك. وبنشرها تمنح التطبيق إذنًا بحفظها وعرضها وتغيير حجم صورها وترجمتها لتشغيل الخدمة فقط، وينتهي هذا الإذن عند حذفها.',
       ] },
       { h: '4. السلامة', items: [
         'التقِ بالطرف الآخر في مكان عام وآمن.',
@@ -69,7 +70,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
   },
   en: {
     title: 'Terms of Use',
-    updated: 'Last updated: 26 December 2026 (version 2)',
+    updated: 'Last updated: 26 December 2026 (version 3)',
     intro: 'Welcome to Village Marketplace. By using the app, you agree to these terms.',
     sections: [
       { h: '1. About the app', items: [
@@ -89,6 +90,7 @@ export const TERMS: Record<Lang, TermsDoc> = {
         'Fraud, harassment, abuse, impersonation, spam and misleading posts are not allowed.',
         'Running a business without the required licences is not allowed.',
         'We do not tolerate offensive, sexual, hateful or threatening content or abusive users.',
+        'Your posts and photos stay yours. By posting, you give the app permission to store, display, resize and translate them only to run the service. This permission ends when they are deleted.',
       ] },
       { h: '4. Safety', items: [
         'Meet in a safe public place.',

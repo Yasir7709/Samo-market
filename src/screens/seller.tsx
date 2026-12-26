@@ -13,6 +13,7 @@ import { CATS } from './home';
 import type { ScreenProps } from './registry';
 import { PhotoGrid } from '../ui/photos';
 import { AreaSheet, BALANCE_METHODS, ItemRow, PayMethods, PhotoSheet, statusLabel } from './shared';
+import { openSell } from '../core/loginGate';
 
 const feeOf = (price: number, rate: number) => (isNaN(price) || price <= 0 ? 0 : round2((price * rate) / 100));
 export const titleOf = (t: any, lang: 'en' | 'ar') => t?.[lang] ?? t?.en ?? t?.ar ?? '';
@@ -29,7 +30,7 @@ export function FeeLine({ price }: { price: number }) {
           <T size={14} color={C.sub}>{L.t('feeLine', { r: L.pct(rate), p: L.m(feeOf(price, rate)) })}</T>
         </View>
         <Pressable accessibilityLabel="info" onPress={() => setInfo(!info)} hitSlop={10} style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: info ? C.primary : C.ink, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="info" size={18} color={C.white} stroke={2.6} />
+          <Icon name="info" size={18} color={info ? C.onPrimary : C.bg} stroke={2.6} />
         </Pressable>
       </View>
       {info ? <View style={{ backgroundColor: C.notice, borderRadius: 10, padding: 12, marginTop: 8 }}><T size={14} lh={22}>{L.t('feeInfo')}</T></View> : null}
@@ -170,7 +171,7 @@ export function MyPost({ params }: ScreenProps) {
     </View>
   ) : (
     <View style={{ flexDirection: L.row, gap: 12 }}>
-      <Btn flex v="outline" icon="edit" title={L.t('edit')} onPress={() => app.push('postEdit', { itemId: it.id })} />
+      <Btn flex v="outline" icon="edit" title={L.t('edit')} onPress={() => openSell(app, { itemId: it.id })} />
       <Btn flex title={L.t('closePost')} onPress={() => app.push('whoBought', { itemId: it.id })} />
     </View>
   );

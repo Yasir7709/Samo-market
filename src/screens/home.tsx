@@ -96,7 +96,7 @@ export function Home(_: ScreenProps) {
         </View>
         {tab === 'items' ? (
           <Pressable accessibilityLabel={L.t('filters')} onPress={() => setFOpen(true)} style={{ width: 52, height: 52, borderRadius: R.field, backgroundColor: active ? C.primary : C.card, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="sliders" size={22} color={active ? C.white : C.ink} />
+            <Icon name="sliders" size={22} color={active ? C.onPrimary : C.ink} />
           </Pressable>
         ) : null}
       </View>
@@ -233,7 +233,7 @@ function StoreCard({ s }: { s: Store }) {
             </T>
           </View>
           <View style={{ backgroundColor: open ? C.primary : C.tab, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 3 }}>
-            <T size={13} w="s" color={open ? C.white : C.sub} center>
+            <T size={13} w="s" color={open ? C.onPrimary : C.sub} center>
               {open ? L.t('open') : storeAccepting(s) ? L.t('closed') : L.t('tempClosed')}
             </T>
           </View>

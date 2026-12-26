@@ -19,6 +19,12 @@ declare
   n int; t text; ok int := 0; bad text[] := '{}'; r text; j jsonb;
 begin
   update public.settings set value = 'true' where key = 'phone_required'; -- the older checks below test "phone required"
+  -- Real users' data and your own Admin choices never change the result: the settings and the category name the checks
+  -- rely on are set here for the test only (everything is undone at the end, so your real values stay as they are),
+  -- and every count below looks only at rows this script makes.
+  insert into public.settings (key, value) values ('hold_minutes', '120'), ('ask_days', '14'), ('hide_days', '21'), ('direct_chats_per_day', '10')
+  on conflict (key) do update set value = excluded.value;
+  update public.categories set name_en = 'Other' where id = 'other';
   -- ---------- pretend people (as the database owner) ----------
   insert into auth.users (id, email, raw_user_meta_data) values
     (ua, 'test-a@example.invalid', '{"terms_version":"2026-12-24","first_name":"Amal","area":"rsi","lang":"ar","phone":"0599999001"}'),
@@ -581,7 +587,8 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
   j := public.admin_stats(null);
-  if (j ->> 'review_posts')::int = 1 then ok := ok + 1; else bad := bad || 'post not waiting for review'::text; end if;
+  -- (real posts waiting for review may also be counted, so only "at least one" here, and the test post itself below)
+  if (j ->> 'review_posts')::int >= 1 and exists (select 1 from public.post_moderation m where m.post_id = pe and m.review_requested_at is not null) then ok := ok + 1; else bad := bad || 'post not waiting for review'::text; end if;
   perform public.admin_hide_post(pe, false);
   select count(*) into n from public.admin_block_counts() x where x.user_id = ud and x.blocked_by = 1;
   if n = 1 then ok := ok + 1; else bad := bad || 'Admin block counts wrong'::text; end if;
@@ -739,8 +746,8 @@ begin
   if n = 1 then ok := ok + 1; else bad := bad || 'P6 Admin cannot read the closing note'::text; end if;
   reset role;
   -- 13. Prices in alerts look like "SAR 400", never "SAR 400.00".
-  select count(*) into n from public.notifications where text_en like 'Offer: SAR 400 for%';
-  if n >= 1 and not exists (select 1 from public.notifications where text_en ~ '[0-9][.]00') then ok := ok + 1; else bad := bad || 'P13 alert prices look like 400.00'::text; end if;
+  select count(*) into n from public.notifications where text_en like 'Offer: SAR 400 for%' and user_id in (ua, ub, uc, ud, ue, uf, adm);
+  if n >= 1 and not exists (select 1 from public.notifications where text_en ~ '[0-9][.]00' and user_id in (ua, ub, uc, ud, ue, uf, adm)) then ok := ok + 1; else bad := bad || 'P13 alert prices look like 400.00'::text; end if;
   -- 8. Sign-up with contact details in the first name is refused.
   begin insert into auth.users (id, email, raw_user_meta_data) values (gen_random_uuid(), 'test-x7@example.invalid', '{"first_name":"0599999070","phone":"0599999071"}'); bad := bad || 'P8 sign-up with a phone in the first name'::text;
   exception when others then ok := ok + 1; end;
@@ -1141,7 +1148,7 @@ begin
   -- =========================== Direct messages, holds in chats, the buyer's window ===========================
   declare
     dm uuid; dm2 uuid; pk uuid := gen_random_uuid(); pk2 uuid := gen_random_uuid(); pk3 uuid := gen_random_uuid(); chk uuid; chk2 uuid;
-    sk uuid := gen_random_uuid(); sk2 uuid := gen_random_uuid(); sk3 uuid := gen_random_uuid(); oldc uuid; lnk jsonb; b2 boolean; nn numeric; rs int; rc int;
+    sk uuid := gen_random_uuid(); sk2 uuid := gen_random_uuid(); sk3 uuid := gen_random_uuid(); sk_old uuid := gen_random_uuid(); oldc uuid; lnk jsonb; b2 boolean; nn numeric; rs int; rc int;
   begin
     -- D1. A messages B from B's profile; B opening it gives the same chat (one per pair, whoever starts).
     perform set_config('request.jwt.claims', json_build_object('sub', ua, 'role', 'authenticated')::text, true);
@@ -1306,8 +1313,12 @@ begin
     reset role;
     select count(*) into n from public.sales where id = sk3 and buyer_prompt = false;
     if n = 1 then ok := ok + 1; else bad := bad || 'S1 a window for "Someone else"'::text; end if;
-    select count(*) into n from public.sales where buyer_prompt and created_at < now() - interval '1 hour';
-    if n = 0 then ok := ok + 1; else bad := bad || 'S1 sales from before the update would open a window'::text; end if;
+    -- Sales from before the update never open the window: the column is NOT NULL with default false, and a sale written
+    -- without it (as old sales were) gets false. Only a test row made here is looked at (real sales never count).
+    select count(*) into n from information_schema.columns
+      where table_schema = 'public' and table_name = 'sales' and column_name = 'buyer_prompt' and is_nullable = 'NO' and column_default = 'false';
+    insert into public.sales (id, post_id, seller_id, buyer_id) values (sk_old, null, ua, ub);
+    if n = 1 and (select buyer_prompt from public.sales where id = sk_old) = false then ok := ok + 1; else bad := bad || 'S1 sales from before the update would open a window'::text; end if;
     -- S2. "Wrong price?": saved apart, once; the seller's price and total do not change until the seller says "Update".
     perform set_config('request.jwt.claims', json_build_object('sub', ub, 'role', 'authenticated')::text, true);
     set local role authenticated;

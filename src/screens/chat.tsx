@@ -192,11 +192,11 @@ function Bubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string
           </View>
         ) : null}
         {shown ? (
-          <T size={16} color={mine ? C.white : C.ink} align={shownArabic ? 'right' : 'left'} style={{ writingDirection: shownArabic ? 'rtl' : 'ltr', paddingHorizontal: 4 }}>
+          <T size={16} color={mine ? C.onPrimary : C.ink} align={shownArabic ? 'right' : 'left'} style={{ writingDirection: shownArabic ? 'rtl' : 'ltr', paddingHorizontal: 4 }}>
             {shown}
           </T>
         ) : null}
-        <T size={12} color={mine ? C.onDarkSub : C.sub} align={L.rtl ? 'left' : 'right'}>
+        <T size={12} color={mine ? C.onPrimarySub : C.sub} align={L.rtl ? 'left' : 'right'}>
           {timeLabel(clockOf(m.at), L.lang)}
         </T>
       </View>
@@ -430,7 +430,7 @@ export function ChatThread({ params }: ScreenProps) {
             }}
           />
           <Pressable accessibilityLabel={L.t('send')} onPress={() => send(text)} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: can ? C.primary : C.tab, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="send" size={22} color={can ? C.white : C.sub} rtl={L.rtl} />
+            <Icon name="send" size={22} color={can ? C.onPrimary : C.sub} rtl={L.rtl} />
           </Pressable>
         </View>
         </>

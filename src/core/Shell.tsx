@@ -32,10 +32,12 @@ import { onPushTap, registerPush, setAppBadge } from './push';
 import { purchaseApi, saleWindow } from '../data/purchases';
 import { BuyerSaleHost } from '../screens/buyersale';
 import { ActivityIndicator } from 'react-native';
+import { loginReturn, needLogin, openSell, takeLoginReturn } from './loginGate';
+import { forgetEndedLogin } from '../data/server/session';
 
 let keyN = 0;
-/** Where to go back after "Log in to continue". */
-export const loginReturn: { route: { name: string; params?: Record<string, any> } | null } = { route: null };
+/** Where to go back after "Log in to continue" (kept in core/loginGate.ts, shared by every page). */
+export { loginReturn };
 const rk = () => `r${++keyN}`;
 const DEFAULT: Session = { userId: null, role: 'user', lang: 'en', area: 'rsi', demo: !isServer(), sound: true, seen: [] };
 
@@ -160,10 +162,19 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     const me = id ? repo.user(id) : undefined;
     setSession({ userId: id, role, demo: false, area: me?.area ?? session.area, seen: id ? repo.get().notices.map((n) => n.id) : [] });
     setTab(firstTab(role));
-    // Visitors browse Home, search and posts without an account; after logging in they go back to the same page.
-    const back = loginReturn.route;
-    loginReturn.route = null;
-    setStack(id ? [{ key: rk(), name: 'main' }, ...(back ? [{ key: rk(), name: back.name, params: back.params }] : [])] : [{ key: rk(), name: 'main' }]);
+    // Visitors browse Home, search and posts without an account; after logging in they go back to the page they wanted
+    // (for "Sell": the Sell page).
+    if (id) {
+      const back = takeLoginReturn();
+      setStack([{ key: rk(), name: 'main' }, ...(back ? [{ key: rk(), name: back.name, params: back.params }] : [])]);
+    } else if (loginReturn.route) {
+      // "Log in" was tapped on a post whose login ended: the login page opens, and the post comes back after login.
+      setStack([{ key: rk(), name: 'main' }, { key: rk(), name: 'welcome' }]);
+    } else {
+      // The login ended by itself while a post was being written: the form stays open with everything in it
+      // (it says "Please log in to post" with a Log in button). Otherwise back to Home.
+      setStack((st) => (st.some((r) => r.name === 'postEdit') ? st : [{ key: rk(), name: 'main' }]));
+    }
   }, [server, netSt.me, netSt.admin, netSt.phase, !!session]);
   // A shared post link (villagemarket://p/<id>, also used by the share page's "Open in app") opens the post.
   useEffect(() => {
@@ -302,6 +313,15 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
       const me = session.userId ? repo.user(session.userId) : undefined;
       const unfinished = !!me && (!me.name?.trim() || (phoneRequired() && !me.phone) || !me.termsVersion);
       const kk = String(k);
+      // The login ended while sending a chat photo: log in again, then the same chat opens.
+      if (kk === 'login') {
+        return toast(L.t('lgChatPhoto'), { ms: 8000, action: { label: L.t('lgLogIn'), onPress: () => {
+          const top = topRoute.current;
+          loginReturn.route = top && top.name !== 'main' ? { name: top.name, params: top.params } : null;
+          loginReturn.just = null;
+          forgetEndedLogin();
+        } } });
+      }
       if (kk === 'other') return toast(lastProblem.code ? L.t('eOtherCode', { c: lastProblem.code }) : L.t('eOther'));
       if (kk === 'not_allowed' && me?.suspended) return toast(L.t('eSuspended'));
       if (kk === 'not_allowed' && unfinished) return toast(L.t('eProfile'));
@@ -407,7 +427,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
         {storeMode && (!online || !myStore!.sounds || !session.sound || newOrders > 0) ? (
           <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: insets.top, height: 34, justifyContent: 'center', alignItems: 'center', zIndex: 80, backgroundColor: C.bg }}>
             <Pressable onPress={() => { const first = db.orders.find((o) => o.storeId === myStore!.id && o.status === 'new' && o.kind === 'order' && !o.openedAt); if (first) push('storeOrder', { orderId: first.id }); }} style={{ backgroundColor: !online ? C.brown : newOrders ? C.primary : C.notice, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 4, maxWidth: '92%' }}>
-              <T size={13} w="s" color={!online || newOrders ? C.white : C.ink} center>
+              <T size={13} w="s" color={!online ? C.onDanger : newOrders ? C.onPrimary : C.ink} center>
                 {!online ? L.t('offlineWarn') : newOrders && myStore!.sounds && session.sound ? L.t('newOrderTop') : L.t('soundOffWarn')}
               </T>
             </Pressable>
@@ -415,8 +435,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
         ) : null}
         {!online && !storeMode ? (
           <View pointerEvents="none" style={{ position: 'absolute', left: PAD - 4, right: PAD - 4, top: insets.top + 6, zIndex: 85, backgroundColor: C.brown, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, flexDirection: L.row, alignItems: 'center', gap: 8 }}>
-            <Icon name="wifiOff" size={18} color={C.white} />
-            <View style={{ flex: 1 }}><T size={13} w="s" color={C.white}>{L.t('offlineBanner')}</T></View>
+            <Icon name="wifiOff" size={18} color={C.onDanger} />
+            <View style={{ flex: 1 }}><T size={13} w="s" color={C.onDanger}>{L.t('offlineBanner')}</T></View>
           </View>
         ) : null}
         {toasts.length ? (
@@ -501,9 +521,9 @@ function MainTabs() {
               const on = t.id === cur.id;
               return (
                 <Pressable key={t.id} onPress={() => app.setTab(t.id)} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 12, borderRadius: 10, backgroundColor: on ? C.primary : 'transparent' }}>
-                  <Icon name={t.icon} size={24} color={C.white} />
+                  <Icon name={t.icon} size={24} color={on ? C.onPrimary : C.white} />
                   <View style={{ flex: 1 }}>
-                    <T size={16} w={on ? 'b' : 'm'} color={C.white}>
+                    <T size={16} w={on ? 'b' : 'm'} color={on ? C.onPrimary : C.white}>
                       {L.tr(t.title)}
                     </T>
                   </View>
@@ -526,7 +546,7 @@ function MainTabs() {
           if (t.plus) {
             return (
               <View key={t.id} style={{ flex: 1, alignItems: 'center' }}>
-                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => (app.session.userId ? app.push(t.plus!) : app.push('loginGate'))} style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center' }}>
+                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => (t.plus === 'postEdit' ? openSell(app) : !needLogin(app, { name: t.plus! }) && app.push(t.plus!))} style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center' }}>
                   <Icon name="plus" size={26} color={C.white} stroke={2.4} />
                 </Pressable>
               </View>
@@ -534,7 +554,7 @@ function MainTabs() {
           }
           const on = t.id === cur.id;
           return (
-            <Pressable key={t.id} onPress={() => (app.session.userId || t.id === 'home' ? app.setTab(t.id) : app.push('loginGate'))} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
+            <Pressable key={t.id} onPress={() => (app.session.userId || t.id === 'home' ? app.setTab(t.id) : needLogin(app))} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
               <View>
                 <Icon name={t.icon} size={23} color={on ? C.primary : C.sub} />
                 {t.id === 'chats' ? <Badge n={unread} style={{ position: 'absolute', top: -6, [L.rtl ? 'left' : 'right']: -12 }} /> : badge(t.id) ? <View style={{ position: 'absolute', top: -2, right: -6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.brown }} /> : null}
@@ -572,7 +592,7 @@ function TestPaySheet({ req, onDone }: { req: PayRequest; onDone: (ok: boolean, 
             </T>
           </View>
           <View style={{ backgroundColor: C.brown, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 2 }}>
-            <T size={13} w="b" color={C.white} center>
+            <T size={13} w="b" color={C.onDanger} center>
               {L.t('test')}
             </T>
           </View>

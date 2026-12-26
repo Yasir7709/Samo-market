@@ -20,6 +20,14 @@ export const S13 = {
   pwChanged: { en: 'Your password was changed.', ar: 'تم تغيير كلمة المرور.' },
   pwShow: { en: 'Show password', ar: 'إظهار كلمة المرور' },
   pwHide: { en: 'Hide password', ar: 'إخفاء كلمة المرور' },
+  // The login ended while writing a post, editing it or sending a chat photo (nothing is lost).
+  lgPost: { en: 'Please log in to post. Your photos and details are saved.', ar: 'سجّل الدخول لنشر إعلانك. صورك وتفاصيل إعلانك محفوظة.' },
+  lgEdit: { en: 'Please log in to save your changes. Your photos and details are saved.', ar: 'سجّل الدخول لحفظ تعديلاتك. صورك وتفاصيل إعلانك محفوظة.' },
+  lgChatPhoto: { en: 'Please log in again to send this photo.', ar: 'سجّل الدخول مرة أخرى لإرسال هذه الصورة.' },
+  lgLogIn: { en: 'Log in', ar: 'تسجيل الدخول' },
+  eNoInternet: { en: 'No internet connection. Your photos and details are saved. Try again when you are online.', ar: 'لا يوجد اتصال بالإنترنت. صورك وتفاصيل إعلانك محفوظة. حاول مرة أخرى عند الاتصال.' },
+  // Google (or Apple) sign-in did not work (closing the window shows nothing).
+  siProviderFailed: { en: 'Signing in with {p} did not work. Try again, or continue with email.', ar: 'تعذّر تسجيل الدخول باستخدام {p}. حاول مرة أخرى أو تابع بالبريد الإلكتروني.' },
   // Admin: visible posts that already have a word just added to the list.
   wFoundTitle: { en: 'Visible posts that already have “{w}”', ar: 'إعلانات ظاهرة تحتوي “{w}”' },
   wFoundNone: { en: 'No visible post has “{w}”.', ar: 'لا يوجد إعلان ظاهر يحتوي “{w}”.' },

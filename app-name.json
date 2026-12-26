@@ -1,5 +1,5 @@
 {
-  "_about": "The short name under the app icon (the only place to change it, e.g. to \"Village Souq\"). Write a normal space: on the iPhone it becomes U+2007 by itself (app.config.js), because the iPhone removes normal spaces from long names. The full name \"Village Marketplace\" inside the app and the App Store name are not changed here.",
-  "en": "Village Market",
+  "_about": "The short name under the app icon, the same on iPhone and Android (the only place to change it). Keep it one word with no space, so the iPhone shows it in full (\"Village Market\" was cut to \"Village Mar...\"). The full name \"Village Marketplace\" / \"سوق القرية\" inside the app, in emails, on the website and in the App Store is not changed here.",
+  "en": "VillageMarket",
   "ar": "سوق القرية"
 }

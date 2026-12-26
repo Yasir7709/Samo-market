@@ -23,6 +23,7 @@ import type { ScreenProps } from './registry';
 import { AreaSheet, statusLabel } from './shared';
 import { StoresSoon } from './msoon';
 import { BellBtn } from './alertsui';
+import { openSell } from '../core/loginGate';
 
 export function MarketHome(props: ScreenProps) {
   const app = useApp();
@@ -127,7 +128,7 @@ function ListState({ search, filtered }: { search: SearchState; filtered: boolea
     return (
       <View style={{ alignItems: 'center' }}>
         <Empty text={L.t('sNothingYet')} icon="tag" />
-        <Btn v="outline" icon="plus" title={L.t('mPostTitle')} onPress={() => app.push('postEdit')} />
+        <Btn v="outline" icon="plus" title={L.t('mPostTitle')} onPress={() => openSell(app)} />
       </View>
     );
   }
@@ -186,7 +187,7 @@ function ItemsBrowse({ f, setF, search }: { f: Filters; setF: (f: Filters) => vo
           {f.q ? <Pressable onPress={() => set({ q: '' })} hitSlop={10}><Icon name="x" size={18} color={C.sub} /></Pressable> : null}
         </View>
         <Pressable accessibilityLabel={L.t('filters')} onPress={() => setFOpen(true)} style={{ width: 52, height: 52, borderRadius: R.field, backgroundColor: tags.length ? C.primary : C.card, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="sliders" size={22} color={tags.length ? C.white : C.ink} />
+          <Icon name="sliders" size={22} color={tags.length ? C.onPrimary : C.ink} />
         </Pressable>
         <BellBtn size={52} />
       </View>
@@ -205,7 +206,7 @@ function ItemsBrowse({ f, setF, search }: { f: Filters; setF: (f: Filters) => vo
         {[{ id: '', name: { en: L.t('mAll'), ar: L.t('mAll') }, emoji: '✦' }, ...cats].map((c) => (
           <Pressable key={c.id || 'all'} onPress={() => set({ cat: f.cat === c.id ? '' : c.id })} style={{ width: 76, alignItems: 'center', gap: 4, transform: L.rtl ? [{ scaleX: -1 }] : undefined }}>
             <View style={{ width: 60, height: 60, borderRadius: 30, backgroundColor: f.cat === c.id ? C.primary : C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: f.cat === c.id ? C.primary : C.border }}>
-              <T size={26} center lh={32} color={f.cat === c.id ? C.white : C.ink}>{c.emoji}</T>
+              <T size={26} center lh={32} color={f.cat === c.id ? C.onPrimary : C.ink}>{c.emoji}</T>
             </View>
             <T size={12} w={f.cat === c.id ? 'b' : 's'} center lh={15}>{L.tr(c.name)}</T>
           </Pressable>
@@ -332,7 +333,7 @@ export function ItemCard({ it, showArea }: { it: Item; showArea?: boolean }) {
       <View>
         <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w="100%" h={w} radius={12} />
         {label ? <Label text={label} style={{ position: 'absolute', top: 10, [L.start]: 10 } as any} /> : null}
-        {bad ? <View style={{ position: 'absolute', bottom: 8, [L.start]: 8, backgroundColor: C.brown, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2 } as any}><T size={12} w="b" color={C.white}>{L.tr(condOf(it.condition).name)}</T></View> : null}
+        {bad ? <View style={{ position: 'absolute', bottom: 8, [L.start]: 8, backgroundColor: C.brown, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2 } as any}><T size={12} w="b" color={C.onDanger}>{L.tr(condOf(it.condition).name)}</T></View> : null}
       </View>
       <View style={{ flexDirection: L.row, alignItems: 'baseline', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
         <T size={17} w="b" color={C.primary}>{L.m(it.price)}</T>

@@ -240,7 +240,7 @@ export function OrderDetail({ params }: ScreenProps) {
           {flow.map((f, i) => (
             <View key={f} style={{ flexDirection: L.row, alignItems: 'center', gap: 12, minHeight: 40 }}>
               <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: i <= step ? C.primary : C.card, borderWidth: i <= step ? 0 : 1.5, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
-                {i <= step ? <Icon name="check" size={16} color={C.white} stroke={2.6} /> : null}
+                {i <= step ? <Icon name="check" size={16} color={C.onPrimary} stroke={2.6} /> : null}
               </View>
               <T size={16} w={i === step ? 'b' : 'r'} color={i <= step ? C.ink : C.sub}>
                 {o.kind === 'booking' && f === 'accepted' ? L.t('bookingConfirmed') : L.tr(STATUS_NAMES[f])}

@@ -24,6 +24,8 @@ import { PhotoGrid } from '../ui/photos';
 import { titleOf } from './seller';
 import type { ScreenProps } from './registry';
 import { AreaSheet, PhotoSheet } from './shared';
+import { clearKeptPost, keepPost, keptPost, loginReturn } from '../core/loginGate';
+import { forgetEndedLogin } from '../data/server/session';
 
 /** The text shared for a post: title, price and area, then the link on its own line (only when SHARE_BASE_URL is set).
  *  Never a name, phone number or email, and never the photo. */
@@ -48,23 +50,50 @@ export async function sharePost(it: Item, L: ReturnType<typeof useL>) {
   }
 }
 
-export function PostEdit2({ params }: ScreenProps) {
+/**
+ * The Sell page. It never opens for someone who is not logged in: the login page opens instead, and after logging in
+ * or signing up the person comes back here (core/loginGate.ts). Closing the login page returns them to where they were.
+ */
+export function PostEdit2(props: ScreenProps) {
+  const app = useApp();
+  // Decided when the page opens: a login that ends while writing keeps the form open (it then asks to log in).
+  const [allowed] = useState(() => !!app.session.userId);
+  useEffect(() => {
+    if (allowed) return;
+    loginReturn.route = { name: 'postEdit', params: props.params };
+    loginReturn.just = null;
+    app.replace('loginGate');
+  }, []);
+  return allowed ? <PostEditForm {...props} /> : null;
+}
+
+function PostEditForm({ params }: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
-  const me = app.session.userId!;
-  const editing = params.itemId ? db.items.find((x) => x.id === params.itemId) : undefined;
-  const draft = !editing ? db.drafts?.[me] : undefined;
-  const [photos, setPhotos] = useState<string[]>(editing?.photos ?? draft?.photos ?? []);
-  const [title, setTitle] = useState(editing ? titleOf(editing.title, editing.title.orig) : draft?.title ?? '');
-  const [price, setPrice] = useState(editing ? String(editing.price) : draft?.price ?? '');
-  const [cat, setCat] = useState<string>(editing?.category ?? draft?.category ?? '');
-  const [catTouched, setCatTouched] = useState(!!editing || !!draft?.category);
-  const [cond, setCond] = useState<Condition | ''>(editing?.condition ?? draft?.condition ?? '');
-  const [issue, setIssue] = useState(editing?.issue ?? draft?.issue ?? '');
-  const [desc, setDesc] = useState(editing ? titleOf(editing.description, editing.description.orig).trim() : draft?.description ?? '');
-  const [area, setArea] = useState<AreaId>(editing?.area ?? draft?.area ?? app.session.area);
-  const [leaving, setLeaving] = useState(editing?.leavingSoon ?? draft?.leavingSoon ?? false);
+  // The person who opened the form (kept even if the login ends while writing).
+  const [me] = useState(() => app.session.userId!);
+  const editId = params.itemId ? String(params.itemId) : undefined;
+  const keyOf = editId ?? 'new';
+  // The post being edited, as it was when the form opened (still known if the login ends meanwhile).
+  const startItem = useRef(editId ? db.items.find((x) => x.id === editId) : undefined);
+  const editing = (editId ? db.items.find((x) => x.id === editId) : undefined) ?? startItem.current;
+  const draft = !editId ? db.drafts?.[me] : undefined;
+  // A post kept while the person logged in again: everything comes back as it was (photos and every field).
+  const kept = useRef(keptPost(keyOf, me)).current as any;
+  const [photos, setPhotos] = useState<string[]>(kept?.photos ?? editing?.photos ?? draft?.photos ?? []);
+  const [title, setTitle] = useState(kept?.title ?? (editing ? titleOf(editing.title, editing.title.orig) : draft?.title ?? ''));
+  const [price, setPrice] = useState(kept?.price ?? (editing ? String(editing.price) : draft?.price ?? ''));
+  const [cat, setCat] = useState<string>(kept?.category ?? editing?.category ?? draft?.category ?? '');
+  const [catTouched, setCatTouched] = useState(!!kept?.category || !!editing || !!draft?.category);
+  const [cond, setCond] = useState<Condition | ''>(kept?.condition ?? editing?.condition ?? draft?.condition ?? '');
+  const [issue, setIssue] = useState(kept?.issue ?? editing?.issue ?? draft?.issue ?? '');
+  const [desc, setDesc] = useState(kept?.description ?? (editing ? titleOf(editing.description, editing.description.orig).trim() : draft?.description ?? ''));
+  const [area, setArea] = useState<AreaId>(kept?.area ?? editing?.area ?? draft?.area ?? app.session.area);
+  const [leaving, setLeaving] = useState(kept?.leavingSoon ?? editing?.leavingSoon ?? draft?.leavingSoon ?? false);
+  // The login ended while writing (found when posting, or Supabase ended it): "Please log in to post" with Log in.
+  const [loginLost, setLoginLost] = useState(!!params.loginEnded);
+  const needsLogin = loginLost || (isServer() && !app.session.userId);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [areaOpen, setAreaOpen] = useState(false);
   const [tried, setTried] = useState(false);
@@ -89,13 +118,13 @@ export function PostEdit2({ params }: ScreenProps) {
   const live = useRef(snapshot);
   live.current = snapshot;
   useEffect(() => () => {
-    if (editing || posted.current) return;
+    if (editId || posted.current) return;
     const d = live.current();
     if (d.title.trim() || d.photos.length || d.price) marketRepo.saveDraft(me, d);
   }, []);
   // The text as it was when editing started (a new post: everything counts as new).
-  const startText = useRef({ title, desc, issue });
-  const isNew = (v: string, k: 'title' | 'desc' | 'issue') => !editing || v.trim() !== startText.current[k].trim();
+  const startText = useRef(editing ? { title: titleOf(editing.title, editing.title.orig), desc: titleOf(editing.description, editing.description.orig).trim(), issue: editing.issue ?? '' } : { title, desc, issue });
+  const isNew = (v: string, k: 'title' | 'desc' | 'issue') => !editId || v.trim() !== startText.current[k].trim();
   const p = parsePrice(price);
   const needsIssue = !!cond && !!condOf(cond).needsIssue;
   // The same limits as supabase/setup.sql (checked here first, for new posts and editing; photos upload only when all is right).
@@ -118,8 +147,19 @@ export function PostEdit2({ params }: ScreenProps) {
   const ok = !Object.values(errs).some(Boolean);
   // One tap posts once (a second tap while it is being sent does nothing).
   const sendingRef = useRef(false);
+  // "Log in": everything typed is kept, the login page opens, and after logging in this same form comes back.
+  const goLogin = async () => {
+    const data = snapshot();
+    keepPost({ key: keyOf, user: me, data });
+    if (!editId) marketRepo.saveDraft(me, data);
+    loginReturn.route = { name: 'postEdit', params: editId ? { itemId: editId, ...(params.askReview ? { askReview: params.askReview } : {}) } : {} };
+    loginReturn.just = null;
+    if (isServer() && app.session.userId) await forgetEndedLogin(); // the app then opens the login page
+    else app.resetTo(undefined, { name: 'welcome' });
+  };
   const submit = async () => {
     if (sendingRef.current) return;
+    if (needsLogin) { scroll.current?.scrollTo({ y: 0, animated: true }); return; }
     setTried(true);
     if (!ok) {
       // The message is shown in brown under the field; the page scrolls to the first one.
@@ -140,12 +180,15 @@ export function PostEdit2({ params }: ScreenProps) {
       setServerErr(null);
       setProg({ d: 0, n: photos.length });
       const onProgress = (d: number, n: number) => setProg({ d, n });
-      const r = editing ? await savePostEdit(editing.id, f, onProgress) : await publishPost(me, f, onProgress, postId.current);
+      const r = editId ? await savePostEdit(editId, f, onProgress) : await publishPost(me, f, onProgress, postId.current);
       setProg(null);
       if (!r.ok) {
         posted.current = false;
         const kind = (r as any).kind as Problem;
         const code = (r as any).code as string | undefined;
+        // The login ended: ask to log in (everything stays); no internet: its own message. Never a photo error.
+        if (kind === 'login') { setFailed(null); setLoginLost(true); scroll.current?.scrollTo({ y: 0, animated: true }); return; }
+        if (kind === 'offline') { setFailed(L.t('eNoInternet')); scroll.current?.scrollTo({ y: 0, animated: true }); return; }
         // A field the server refused: the message goes under that field.
         if (kind === 'title' || kind === 'price' || kind === 'issue' || kind === 'description' || kind === 'contact_info' || kind === 'offensive') {
           setServerErr({ k: kind, text: L.t(problemKey(kind) as any) });
@@ -159,15 +202,17 @@ export function PostEdit2({ params }: ScreenProps) {
         scroll.current?.scrollTo({ y: 0, animated: true });
         return;
       }
-      if (editing) {
-        if (params.askReview && editing.hidden) { marketRepo.requestReview(editing.id); app.toast(L.t('hReviewAsked')); } else app.toast(L.t('savedChanges'));
+      clearKeptPost(keyOf);
+      if (editId) {
+        if (params.askReview && editing?.hidden) { marketRepo.requestReview(editId); app.toast(L.t('hReviewAsked')); } else app.toast(L.t('savedChanges'));
         return app.pop();
       }
       id = (r as { id: string }).id;
     } else {
-      if (editing) {
-        repo.editItem(editing.id, f);
-        if (params.askReview && editing.hidden) { marketRepo.requestReview(editing.id); app.toast(L.t('hReviewAsked')); } else app.toast(L.t('savedChanges'));
+      clearKeptPost(keyOf);
+      if (editId) {
+        repo.editItem(editId, f);
+        if (params.askReview && editing?.hidden) { marketRepo.requestReview(editId); app.toast(L.t('hReviewAsked')); } else app.toast(L.t('savedChanges'));
         return app.pop();
       }
       id = repo.postItem(me, f);
@@ -183,18 +228,23 @@ export function PostEdit2({ params }: ScreenProps) {
   };
   const err = (k: keyof typeof errs) => (tried && errs[k] ? <T size={13} w="s" color={C.brown} style={{ marginTop: 4 }}>{errs[k]}</T> : null);
   return (
-    <Screen header={<Header title={editing ? L.t('editItem') : L.t('mPostTitle')} right={!editing ? <Btn small v="ghost" title={L.t('mSaveDraft')} onPress={() => { marketRepo.saveDraft(me, snapshot()); app.toast(L.t('mDraftSaved')); }} /> : undefined} />} footer={prog ? (
+    <Screen header={<Header title={editId ? L.t('editItem') : L.t('mPostTitle')} right={!editId ? <Btn small v="ghost" title={L.t('mSaveDraft')} onPress={() => { marketRepo.saveDraft(me, snapshot()); app.toast(L.t('mDraftSaved')); }} /> : undefined} />} footer={prog ? (
       <View style={{ gap: 8 }}>
         <T size={14} w="s" center>{prog.n && prog.d < prog.n ? L.t('sUploading', { d: Math.min(prog.d + 1, prog.n), n: prog.n }) : L.t('sPublishing')}</T>
         <View style={{ height: 8, borderRadius: 4, backgroundColor: C.tab, overflow: 'hidden' }}>
           <View style={{ height: 8, width: `${prog.n ? Math.round(((prog.d + 0.5) / (prog.n + 1)) * 100) : 90}%`, backgroundColor: C.btn }} />
         </View>
       </View>
-    ) : <Btn title={failed ? L.t('sTryAgain') : editing ? L.t('saveChanges') : L.t('mPost')} onPress={submit} />} refScroll={scroll}>
+    ) : needsLogin ? <Btn title={L.t('lgLogIn')} onPress={goLogin} /> : <Btn title={failed ? L.t('sTryAgain') : editId ? L.t('saveChanges') : L.t('mPost')} onPress={submit} />} refScroll={scroll}>
+      {needsLogin ? (
+        <View style={{ backgroundColor: C.notice, borderWidth: 1, borderColor: C.noticeLine, borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <T size={15} w="s">{L.t(editId ? 'lgEdit' : 'lgPost')}</T>
+        </View>
+      ) : null}
       {failed ? <View style={{ backgroundColor: C.errBg, borderRadius: 10, padding: 12, marginBottom: 12 }}><T size={14} w="s" color={C.brown}>{failed}</T></View> : null}
       {draft ? (
         <Notice style={{ marginBottom: 12 }} text={L.t('mDraftKept')}>
-          <Pressable onPress={() => { marketRepo.clearDraft(me); setPhotos([]); setTitle(''); setPrice(''); setCat(''); setCond(''); setIssue(''); setDesc(''); setLeaving(false); }} hitSlop={8}>
+          <Pressable onPress={() => { marketRepo.clearDraft(me); clearKeptPost(keyOf); setPhotos([]); setTitle(''); setPrice(''); setCat(''); setCond(''); setIssue(''); setDesc(''); setLeaving(false); }} hitSlop={8}>
             <T size={13} w="b" color={C.primary} style={{ marginTop: 4 }}>{L.t('mDiscard')}</T>
           </Pressable>
         </Notice>

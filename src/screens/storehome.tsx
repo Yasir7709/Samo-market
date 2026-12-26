@@ -48,7 +48,7 @@ function OpenSwitch({ s }: { s: Store }) {
       <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name={open ? 'check' : 'x'} size={20} color={open ? C.primary : C.brown} stroke={2.6} />
       </View>
-      <T size={16} w="b" color={open ? C.white : C.brown} style={{ paddingHorizontal: 6 }}>{open ? L.t('openNowSwitch') : L.t('tempClosed')}</T>
+      <T size={16} w="b" color={open ? C.onPrimary : C.brown} style={{ paddingHorizontal: 6 }}>{open ? L.t('openNowSwitch') : L.t('tempClosed')}</T>
     </Pressable>
   );
 }

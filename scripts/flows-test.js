@@ -732,7 +732,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
 
     // 7. Terms
     const terms = require(path.join(dir, 'terms.js'));
-    ok(terms.TERMS.en.sections.length === 8 && terms.TERMS.ar.sections.length === 8 && terms.TERMS.ar.title === 'شروط الاستخدام' && terms.TERMS.en.updated === 'Last updated: 26 December 2026 (version 2)' && terms.TERMS_VERSION === '2026-12-26' && terms.TERMS.en.sections[2].items.includes('We do not tolerate offensive, sexual, hateful or threatening content or abusive users.') && terms.TERMS.ar.sections[5].items.includes('نسعى إلى مراجعة البلاغات خلال 24 ساعة.') && terms.TERMS.ar.sections[7].items[3].endsWith('villagemarket.help@gmail.com'), 'Terms in both languages (8 sections), with the two new sentences in sections 3 and 6, a new date and version (everyone accepts again)');
+    ok(terms.TERMS.en.sections.length === 8 && terms.TERMS.ar.sections.length === 8 && terms.TERMS.ar.title === 'شروط الاستخدام' && terms.TERMS.en.updated === 'Last updated: 26 December 2026 (version 3)' && terms.TERMS_VERSION === '2026-12-26-v3' && terms.TERMS.en.sections[2].items.includes('We do not tolerate offensive, sexual, hateful or threatening content or abusive users.') && terms.TERMS.ar.sections[5].items.includes('نسعى إلى مراجعة البلاغات خلال 24 ساعة.') && terms.TERMS.ar.sections[7].items[3].endsWith('villagemarket.help@gmail.com'), 'Terms in both languages (8 sections), with the two new sentences in sections 3 and 6, a new date and version (everyone accepts again)');
     const allTerms = JSON.stringify(terms.TERMS) + JSON.stringify(mk.NOT_ALLOWED);
     ok(!/[Ff]ake brand|مقلدة/.test(allTerms) && require(path.join(dir, 'i18n.js')).t('rBanned', 'en') === 'Illegal item', '"Fake brands" removed everywhere; "Illegal item" stays as a report reason');
     const nu = repo.createUser('newperson@example.com', 'rsi', 'Nora', terms.TERMS_VERSION, '+966599990003');
@@ -854,7 +854,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     ok(/chatApi\.ready\(params\.chatId\)/.test(src('screens/chat.tsx')) && /cGettingReady/.test(src('screens/chat.tsx')) && /serverCan === false/.test(src('screens/chat.tsx')) && /chatApi\.ready = async/.test(src('data/server/actions.ts')), '6) first tap on Message: waits until the server made the chat (short loading); "can\'t send" only when the server says so');
     // 7. sign-in page
     const cfg = src('config/server.ts');
-    ok(/SIGN_IN_WITH = \{ apple: true, google: false, facebook: false \}/.test(cfg) && /siApple/.test(src('screens/signin.tsx')) && /siGoogle/.test(src('screens/signin.tsx')) && /siFacebook/.test(src('screens/signin.tsx')) && /siEmail/.test(src('screens/signin.tsx')) && /demo \|\| \(p === 'apple'/.test(src('screens/signin.tsx')) && /signInWithIdToken/.test(src('data/server/auth.ts')) && /openAuthSessionAsync/.test(src('data/server/auth.ts')), '7) sign-in page: Apple ON (the iPhone\'s own window, signInWithIdToken with a nonce), Google OFF until set up (in-app secure window), Facebook OFF, plus email');
+    ok(/SIGN_IN_WITH = \{ apple: true, google: true, facebook: false \}/.test(cfg) && /siApple/.test(src('screens/signin.tsx')) && /siGoogle/.test(src('screens/signin.tsx')) && /siFacebook/.test(src('screens/signin.tsx')) && /siEmail/.test(src('screens/signin.tsx')) && /demo \|\| \(p === 'apple'/.test(src('screens/signin.tsx')) && /signInWithIdToken/.test(src('data/server/auth.ts')) && /openAuthSessionAsync/.test(src('data/server/auth.ts')), '7) sign-in page: Apple ON (the iPhone\'s own window, signInWithIdToken with a nonce), Google ON (in-app secure window, iPhone and Android), Facebook OFF, plus email');
     ok(/EmailAuth/.test(src('screens/sauth.tsx')) && /CompleteProfile/.test(src('screens/signin.tsx')) && /completeProfile/.test(src('core/Shell.tsx')), '7) "Continue with email" opens Log in / Create account; after Apple, Google or Facebook the short "Finish your profile" page');
     // 8. profiles
     const prof = src('screens/mme.tsx').split('export function SellerProfile')[1].split('export function SavedSearches')[0];
@@ -1047,7 +1047,7 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     const cfg = require(path.join(root, 'app.config.js'))({ config: JSON.parse(file('app.json')).expo });
     const plug = cfg.plugins.find((p) => Array.isArray(p) && p[0] === './plugins/withShortName')[1];
     const short = JSON.parse(file('app-name.json'));
-    ok(short.en === 'Village Market' && cfg.locales.en.ios.CFBundleDisplayName === 'Village\u2007Market' && plug.iosName === 'Village\u2007Market' && cfg.locales.en.android.app_name === 'Village Market' && cfg.locales.ar.ios.CFBundleDisplayName === 'سوق القرية', '2) iPhone name "Village Market" with U+2007 (kept under the icon); Android keeps the normal space; Arabic unchanged; change it only in app-name.json');
+    ok(short.en === 'VillageMarket' && cfg.locales.en.ios.CFBundleDisplayName === 'VillageMarket' && plug.name === 'VillageMarket' && plug.iosName === undefined && cfg.locales.en.android.app_name === 'VillageMarket' && cfg.locales.ar.ios.CFBundleDisplayName === 'سوق القرية' && cfg.locales.ar.android.app_name === 'سوق القرية' && !/\u2007/.test(JSON.stringify(cfg)), '2) the name under the icon is "VillageMarket" (one word, no normal or special space) on iPhone and Android; Arabic unchanged; change it only in app-name.json');
     // 3. password rules
     const pw = require(path.join(dir, 'data', 'password.js'));
     ok(!pw.passwordOk('abc') && !pw.passwordOk('abcdefgh') && !pw.passwordOk('Abcdefgh') && !pw.passwordOk('abcdefg1') && !pw.passwordOk('ABCDEFG1') && pw.passwordOk('Village26') && !pw.passwordOk('Village٢٦'), '3) a new password needs 8+ characters, one capital, one small letter and one number 0-9 (weak ones are refused)');
@@ -1094,6 +1094,93 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     // 5. Function settings
     const rd = file('README.md');
     ok(!/Verify JWT \*\*ON\*\*/.test(rd) && /translate.*Verify JWT.*OFF/.test(rd) && /apple-auth.*Verify JWT.*OFF/.test(rd) && /loggedIn\(req\)/.test(file('supabase/functions/translate/index.ts')) && /loggedIn\(req\)/.test(file('supabase/functions/apple-auth/index.ts')), '5) README: "Verify JWT" OFF for all three functions; translate and apple-auth check the login themselves');
+  }
+
+  // ---------- small fixes after testing on a real iPhone ----------
+  {
+    const fsx = require('fs');
+    const root = path.join(__dirname, '..');
+    const file = (p) => fsx.readFileSync(path.join(root, p), 'utf8');
+    // 1. One shared login check for the Sell page.
+    const lg = require(path.join(dir, 'core', 'loginGate.js'));
+    const fake = (userId) => { const pushed = []; return { pushed, session: { userId }, push: (n, p) => pushed.push([n, p]) }; };
+    const out = fake(null);
+    lg.openSell(out);
+    ok(out.pushed.length === 1 && out.pushed[0][0] === 'loginGate' && lg.loginReturn.route && lg.loginReturn.route.name === 'postEdit', '1) logged out: "+ Sell something" (and every other Sell button) opens the login page, not the Sell page');
+    const back = lg.takeLoginReturn();
+    ok(back && back.name === 'postEdit' && lg.loginReturn.route === null && lg.takeLoginReturn()?.name === 'postEdit', '1) after logging in or signing up the Sell page opens (also when two parts of the app finish the login)');
+    lg.loginReturn.just = null;
+    const out2 = fake(null);
+    lg.needLogin(out2, { name: 'item', params: { itemId: 'x' } });
+    lg.forgetLoginReturn();
+    ok(lg.takeLoginReturn() === undefined, '1) closing the login page returns to where the person was (nothing opens later)');
+    const inn = fake('u1');
+    lg.openSell(inn, { itemId: 'p1' });
+    ok(inn.pushed.length === 1 && inn.pushed[0][0] === 'postEdit' && inn.pushed[0][1].itemId === 'p1', '1) logged in: the Sell and Edit buttons open the page directly');
+    const srcFiles = [];
+    const walk = (d) => fsx.readdirSync(d).forEach((n) => { const p = path.join(d, n); if (fsx.statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(n)) srcFiles.push(p); });
+    walk(path.join(root, 'src'));
+    const direct = srcFiles.filter((p) => !p.endsWith('loginGate.ts') && !p.endsWith('mpost.tsx') && /(push|replace)\('postEdit'/.test(fsx.readFileSync(p, 'utf8').replace(/needLogin\(app, \{ name: 'postEdit' \}\)\) app\.replace\('postEdit'\)/g, '')));
+    ok(direct.length === 0, '1) every way to open the Sell page goes through the shared check (bottom +, empty Home, My posts, sell another, edit, drafts)' + (direct.length ? ': ' + direct.join(', ') : ''));
+    const mp = file('src/screens/mpost.tsx');
+    ok(/export function PostEdit2\(props: ScreenProps\)/.test(mp) && /const \[allowed\] = useState\(\(\) => !!app\.session\.userId\)/.test(mp) && /app\.replace\('loginGate'\)/.test(mp), '1) the Sell page itself never opens for someone who is not logged in (it opens the login page)');
+    ok(/openSell\(app\)/.test(file('src/core/Shell.tsx')) && /openSell\(app\)/.test(file('src/screens/mhome.tsx')) && /needLogin\(app, \{ name: 'pay'/.test(file('src/screens/item.tsx')), '1) the bottom +, the empty Home button and Hold use the same check (message, save, report and profiles already did)');
+    // 2. The login ended while writing: the right message, nothing lost.
+    const er = require(path.join(dir, 'data', 'errors.js'));
+    ok(er.uploadProblem({ message: 'JWT expired', statusCode: '400' }) === 'login' && er.uploadProblem({ message: 'Invalid JWT' }) === 'login' && er.uploadProblem({ statusCode: '401', message: 'Unauthorized' }) === 'login'
+      && er.uploadProblem({ message: 'Network request failed' }) === 'offline' && er.uploadProblem({ message: 'photo_prepare: could not read' }) === 'photo' && er.uploadProblem({ message: 'too_big' }) === 'photo'
+      && er.uploadProblem({ statusCode: '403', message: 'new row violates row-level security policy' }) === 'other', '2) an ended login says "log in", no internet says so, and only a real photo problem says "photo"');
+    ok(er.problemOf({ message: 'JWT expired' }) === 'login' && er.problemKey('login') === 'lgPost', '2) the ended login has its own message everywhere');
+    const s13 = file('src/strings13.ts');
+    ok(s13.includes("lgPost: { en: 'Please log in to post. Your photos and details are saved.', ar: 'سجّل الدخول لنشر إعلانك. صورك وتفاصيل إعلانك محفوظة.' }"), '2) the exact message in English and Arabic');
+    lg.keepPost({ key: 'new', user: 'u1', data: { title: 'Sofa', photos: ['file:///a.jpg'] } });
+    ok(lg.keptPost('new', 'u1')?.title === 'Sofa' && lg.keptPost('new', 'u1')?.photos.length === 1 && lg.keptPost('new', 'u2') === null && lg.keptPost('p9', 'u1') === null, '2) photos and details are kept while logging in again (and never shown to another person on the same phone)');
+    lg.clearKeptPost('new');
+    ok(/kind === 'login'\) \{ setFailed\(null\); setLoginLost\(true\)/.test(mp) && /kept\?\.photos \?\? editing\?\.photos/.test(mp) && /keepPost\(\{ key: keyOf, user: me, data \}\)/.test(mp) && /eNoInternet/.test(mp), '2) posting and editing: "Please log in" with a Log in button, then the same post comes back with all photos and details');
+    const act = file('src/data/server/actions.ts');
+    ok((act.match(/await loginCheck\(\)/g) ?? []).length >= 4 && /throw new Error\('login_ended'\)/.test(act), '2) posting, editing and chat photos check the login first');
+    ok(/st\.some\(\(r\) => r\.name === 'postEdit'\) \? st/.test(file('src/core/Shell.tsx')), '2) when the login ends by itself, the post being written stays open');
+    // 4. Dark mode: dark text on light green (4.5:1 or more); Light unchanged.
+    const th = file('src/theme.ts');
+    const block = (name) => th.split(`const ${name}`)[1].split('};')[0];
+    const val = (b, k) => (b.match(new RegExp(`\\b${k}: '(#[0-9A-Fa-f]{6})'`)) ?? [])[1];
+    const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const D = block('DARK'), Lb = block('LIGHT');
+    const pairs = [['onPrimary', 'primary'], ['onPrimarySub', 'primary'], ['onDanger', 'brown']];
+    const worst = Math.min(...pairs.map(([f, b]) => ratio(val(D, f), val(D, b))));
+    ok(worst >= 4.5, `4) dark mode: text and icons on light green (and on the error colour) are very dark: lowest contrast ${worst.toFixed(1)}:1`);
+    ok(val(Lb, 'onPrimary') === '#FFFFFF' && val(Lb, 'onDanger') === '#FFFFFF' && val(Lb, 'primary') === '#5C6B3C', '4) light mode is unchanged (white on olive)');
+    const kit = file('src/ui/kit.tsx');
+    ok(/v === 'ink' \|\| v === 'red' \? C\.onPrimary : v === 'danger' \? C\.onDanger/.test(kit) && /color=\{f\.cat === c\.id \? C\.onPrimary/.test(file('src/screens/mhome.tsx')) && /mine \? C\.onPrimary/.test(file('src/screens/chat.tsx')), '4) main buttons (and their spinner), the selected "All" category, filters and my chat bubbles use the dark text in dark mode');
+    // 5. security_check.sql: real data never changes the result.
+    const sc = file('supabase/tests/security_check.sql');
+    ok(!/where buyer_prompt and created_at < now\(\)/.test(sc) && /column_name = 'buyer_prompt' and is_nullable = 'NO' and column_default = 'false'/.test(sc) && /values \(sk_old, null, ua, ub\)/.test(sc), '5) S1 checks the buyer_prompt column (NOT NULL, default false) and a test sale only, never real sales');
+  }
+
+  // ---------- text changes before the next build (privacy, terms, version) ----------
+  {
+    const fsx = require('fs');
+    const root = path.join(__dirname, '..');
+    const file = (p) => fsx.readFileSync(path.join(root, p), 'utf8');
+    const pr = require(path.join(dir, 'privacy.js')).PRIVACY;
+    const tm = require(path.join(dir, 'terms.js'));
+    ok(pr.en.sections[0].p.startsWith("Village Marketplace is run by the developer named on the app's store page, in Saudi Arabia.") && pr.ar.sections[0].p.startsWith('يدير سوق القرية المطوّر المذكور اسمه في صفحة التطبيق في متجر التطبيقات، في المملكة العربية السعودية.') && !/App Store/.test(pr.en.sections[0].p + pr.ar.sections[0].p), 'privacy 1: the new first sentence (the store page), in both languages');
+    ok(pr.en.sections[6].p.includes("in Me > Delete account. You can also ask us to delete your account by writing to the address above from your account's email.") && pr.ar.sections[6].p.includes('من أنا > حذف الحساب. ويمكنك أيضًا طلب حذف حسابك بمراسلتنا من بريد حسابك على العنوان أعلاه.'), 'privacy 7: asking us by email to delete the account, right after Me > Delete account');
+    ok(tm.TERMS.en.sections[2].items.at(-1) === 'Your posts and photos stay yours. By posting, you give the app permission to store, display, resize and translate them only to run the service. This permission ends when they are deleted.' && tm.TERMS.ar.sections[2].items.at(-1) === 'يبقى إعلانك وصورك ملكًا لك. وبنشرها تمنح التطبيق إذنًا بحفظها وعرضها وتغيير حجم صورها وترجمتها لتشغيل الخدمة فقط، وينتهي هذا الإذن عند حذفها.' && tm.TERMS.en.sections[2].items.length === 6, 'terms 3: the new last point about your posts and photos');
+    ok(tm.TERMS_VERSION === '2026-12-26-v3' && tm.TERMS.en.updated === 'Last updated: 26 December 2026 (version 3)' && tm.TERMS.ar.updated === 'آخر تحديث: 26 ديسمبر 2026 (الإصدار 3)' && tm.TERMS_VERSION.length <= 20, 'version 3, and TERMS_VERSION = 2026-12-26-v3 (fits the database, everyone accepts once)');
+    // The website shows exactly the same text as the app (every heading, paragraph and point, in order, both languages).
+    const textsOf = (html) => [...html.matchAll(/<(h1|h2|p|li)[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2].replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim());
+    const site = (name) => { const h = file('web/site/' + name + '.html'); const [ar, en] = h.split(/<section class="col" dir="ltr"/); return { ar: textsOf(ar.split('<section class="col" dir="rtl"')[1] ?? ''), en: textsOf(en ?? '') }; };
+    const appPrivacy = (d) => [d.title, d.updated, ...d.sections.flatMap((x) => [x.h, x.p])];
+    const appTerms = (d) => [d.title, d.updated, d.intro, ...d.sections.flatMap((x) => [x.h, ...x.items])];
+    const sp = site('privacy'), st = site('terms');
+    const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    ok(same(sp.en, appPrivacy(pr.en)) && same(sp.ar, appPrivacy(pr.ar)), 'the website privacy page has exactly the app text (English ' + sp.en.length + ' parts, Arabic ' + sp.ar.length + ' parts)');
+    ok(same(st.en, appTerms(tm.TERMS.en)) && same(st.ar, appTerms(tm.TERMS.ar)), 'the website terms page has exactly the app text (English ' + st.en.length + ' parts, Arabic ' + st.ar.length + ' parts)');
+    const shown = ['web/site/index.html', 'web/site/privacy.html', 'web/site/terms.html', 'web/site/support.html', 'web/site/delete-account.html'].map(file).join(' ') + JSON.stringify(pr) + JSON.stringify(tm.TERMS);
+    ok(!/google play|android|أندرويد|جوجل بلاي/i.test(shown), 'no "Google Play" or "Android" in the privacy policy, the terms or the website');
+    ok(!/Google (deliver|send|handle)s? (the |your |push )?notifications|notifications (are )?(delivered|sent) (by|through) Google|توصل Google الإشعارات|يوصل Google الإشعارات|عبر Google الإشعارات/i.test(shown) && /Apple delivers notifications/.test(pr.en.sections[4].p), 'nobody is told that Google delivers notifications (Apple does)');
   }
 
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------

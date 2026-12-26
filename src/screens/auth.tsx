@@ -17,6 +17,7 @@ import { REFUND_RULES, TERMS } from '../strings';
 import { C, PAD } from '../theme';
 import { Btn, Choice, Field, Gap, Header, LinkBtn, Logo, Notice, Pic, Radio, Screen, SwitchRow, T } from '../ui/kit';
 import type { ScreenProps } from './registry';
+import { takeLoginReturn } from '../core/loginGate';
 
 function PhotoStrip({ pics }: { pics: string[] }) {
   const L = useL();
@@ -58,7 +59,7 @@ export function useDemoLogin() {
     const u = repo.user(id)!;
     const role: Role = mode ?? (u.admin ? 'admin' : 'user');
     app.setSession({ userId: id, role, area: u.area, seen: repo.get().notices.map((n) => n.id) });
-    app.resetTo(firstTab(role, app.session.tablet));
+    app.resetTo(firstTab(role, app.session.tablet), takeLoginReturn());
   };
 }
 
@@ -138,7 +139,7 @@ export function Otp({ params }: ScreenProps) {
     if (existing) {
       const role: Role = existing.admin ? 'admin' : 'user';
       app.setSession({ userId: existing.id, role, area: existing.area, seen: repo.get().notices.map((n) => n.id) });
-      return app.resetTo(firstTab(role));
+      return app.resetTo(firstTab(role), takeLoginReturn());
     }
     app.setSession({ pendingPhone: params.email });
     app.push('signup');
@@ -187,7 +188,7 @@ export function Signup(_: ScreenProps) {
     if (p.e164 && repo.findUserByPhone(p.e164)) return setPhoneErr('used');
     const id = repo.createUser(app.session.pendingPhone ?? 'new@example.com', area, name.trim(), TERMS_VERSION, p.e164 ?? '');
     app.setSession({ userId: id, role: 'user', area, pendingPhone: undefined, seen: repo.get().notices.map((n) => n.id) });
-    app.resetTo('home');
+    app.resetTo('home', takeLoginReturn());
   };
   return (
     <Screen header={<Header title="" />} footer={<Btn title={L.t('continue')} disabled={!agree || !name.trim() || (phoneRequired() && !phone.trim())} onPress={finish} />}>
@@ -219,7 +220,7 @@ export function AgreeBox({ on, onChange }: { on: boolean; onChange: (v: boolean)
   return (
     <View style={{ flexDirection: L.row, alignItems: 'flex-start', gap: 12 }}>
       <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => onChange(!on)} hitSlop={8} style={{ width: 26, height: 26, borderRadius: 6, borderWidth: 2, borderColor: C.primary, backgroundColor: on ? C.primary : C.card, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
-        {on ? <T size={16} w="b" color={C.white} center lh={20}>✓</T> : null}
+        {on ? <T size={16} w="b" color={C.onPrimary} center lh={20}>✓</T> : null}
       </Pressable>
       <View style={{ flex: 1 }}>
         <Pressable onPress={() => onChange(!on)}><T size={15} w="s" lh={22}>{L.t('tAgree18')}</T></Pressable>

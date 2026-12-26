@@ -70,7 +70,7 @@ export async function uploadPostPhotos(me: string, pics: string[], onProgress?: 
       continue;
     }
     const id = uuid();
-    const { full, thumb } = await preparePhoto(p);
+    const { full, thumb } = await preparePhoto(p).catch((e) => { throw Object.assign(new Error('photo_prepare: ' + String(e?.message ?? e)), { cause: e }); });
     const path = `${me}/${id}.jpg`;
     const tpath = `${me}/${id}-s.jpg`;
     await uploadFile(POST_BUCKET, path, full);
@@ -91,7 +91,7 @@ export async function uploadChatPhotos(me: string, chatId: string, msgId: string
       out.push(p.slice(5));
       continue;
     }
-    const { full } = await preparePhoto(p);
+    const { full } = await preparePhoto(p).catch((e) => { throw Object.assign(new Error('photo_prepare: ' + String(e?.message ?? e)), { cause: e }); });
     const path = `${me}/${chatId}/${msgId}-${i++}.jpg`;
     await uploadFile(CHAT_BUCKET, path, full);
     out.push(path);

@@ -15,11 +15,12 @@ import { deleteMyFiles, isRemote, Progress, uploadChatPhotos, uploadPostPhotos, 
 import { ticketApi, TicketResult } from '../tickets';
 import { phoneApi } from '../phoneActions';
 import type { HideReason, TicketMsg } from '../types';
-import { apply, ensurePost, fetchPosts, loadAll, loadPurchases, loadTickets, net, refreshChat, refreshChatStates, reportError, signedOut, sideData } from './sync';
+import { apply, ensurePost, fetchPosts, loadAll, loadPurchases, loadTickets, net, netHooks, refreshChat, refreshChatStates, reportError, signedOut, sideData } from './sync';
 import { alertsApi, canDirect, chatApi, directChatWith, prefsOf } from '../privacy';
 import { purchaseApi } from '../purchases';
 import { setServerTranslator } from '../../core/translate';
-import { problemCode, problemOf } from '../errors';
+import { problemCode, problemOf, uploadProblem } from '../errors';
+import { loginCheck } from './session';
 import { unregisterPush } from '../../core/push';
 
 const me = () => net().me!;
@@ -52,8 +53,11 @@ export async function publishPost(sellerId: string, f: ItemForm, onProgress?: Pr
   // The same id on every try, so a second try can never make a second post.
   const id = fixedId ?? uuid();
   try {
+    // The login is checked first: an ended login says "Please log in to post" (never a photo problem).
+    const lc = await loginCheck();
+    if (lc !== 'ok') return { ok: false, kind: lc };
     let photos: { path: string; thumb: string | null }[];
-    try { photos = await uploadPostPhotos(sellerId, f.photos, onProgress); } catch (e) { const p = problemOf(e); return { ok: false, kind: p === 'offline' ? 'offline' : 'photo', code: problemCode(e) }; }
+    try { photos = await uploadPostPhotos(sellerId, f.photos, onProgress); } catch (e) { return { ok: false, kind: await uploadKind(e), code: problemCode(e) }; }
     const { error } = await sb().rpc('publish_post', {
       p_id: id, p_title: f.title.trim(), p_description: f.description ?? '', p_price: f.price, p_condition: f.condition, p_issue: f.issue ?? null,
       p_category: f.category || 'other', p_area: f.area, p_leaving_soon: f.leavingSoon, p_photos: photos,
@@ -63,15 +67,31 @@ export async function publishPost(sellerId: string, f: ItemForm, onProgress?: Pr
     await fetchPosts([id]);
     return { ok: true, id };
   } catch (e) {
-    return { ok: false, kind: problemOf(e), code: problemCode(e) };
+    return { ok: false, kind: await afterFail(e), code: problemCode(e) };
   }
+}
+/** Why a photo upload failed (a refused upload with an ended login counts as "log in again"). */
+async function uploadKind(e: any): Promise<string> {
+  const k = uploadProblem(e);
+  if (k === 'other' && (await loginCheck()) === 'login') return 'login';
+  return k;
+}
+/** Any other failure: if the login ended meanwhile, say so (else the usual reason). */
+async function afterFail(e: any): Promise<string> {
+  const k = problemOf(e);
+  if ((k === 'profile' || k === 'other') && (await loginCheck()) === 'login') return 'login';
+  return k;
 }
 export async function savePostEdit(id: string, f: ItemForm, onProgress?: Progress): Promise<{ ok: boolean; kind?: string; code?: string }> {
   try {
+    const lc = await loginCheck();
+    if (lc !== 'ok') return { ok: false, kind: lc };
     const old = state.db.items.find((x) => x.id === id);
     const changedPhotos = !old || old.photos.join('|') !== f.photos.join('|') || f.photos.some((p) => !isRemote(p));
     let photos: { path: string; thumb: string | null }[] | null = null;
-    if (changedPhotos) photos = await uploadPostPhotos(me(), f.photos, onProgress);
+    if (changedPhotos) {
+      try { photos = await uploadPostPhotos(me(), f.photos, onProgress); } catch (e) { return { ok: false, kind: await uploadKind(e), code: problemCode(e) }; }
+    }
     const { error } = await sb().from('posts').update({
       title: f.title.trim(), description: f.description ?? '', price: f.price, condition: f.condition, issue: f.issue?.trim() || null,
       category: f.category || 'other', area: f.area, leaving_soon: f.leavingSoon,
@@ -89,7 +109,7 @@ export async function savePostEdit(id: string, f: ItemForm, onProgress?: Progres
     await fetchPosts([id]);
     return { ok: true };
   } catch (e) {
-    return { ok: false, kind: problemOf(e), code: problemCode(e) };
+    return { ok: false, kind: await afterFail(e), code: problemCode(e) };
   }
 }
 
@@ -111,6 +131,8 @@ async function deliver(chatId: string, msgId: string) {
     await opening.get(chatId)?.catch(() => {});
     if (!state.db.chats.some((x) => x.id === chatId)) throw new Error('not_allowed');
     const pics = m.photos ?? (m.photo ? [m.photo] : []);
+    // A photo: the login is checked first, so an ended login says "Please log in again" (not a photo problem).
+    if (pics.length && (await loginCheck()) === 'login') throw new Error('login_ended');
     const paths = pics.length ? await uploadChatPhotos(me(), chatId, msgId, pics) : [];
     const { error } = await sb().from('messages').insert({ id: msgId, chat_id: chatId, body: m.text, photos: paths });
     // Already saved earlier (the answer was lost on a bad connection): that counts as sent.
@@ -121,7 +143,8 @@ async function deliver(chatId: string, msgId: string) {
   } catch (e) {
     const k = errorKind(e);
     setMsgState(chatId, msgId, 'failed');
-    if (k !== 'offline') reportError(e);
+    if (problemOf(e) === 'login') netHooks.onError?.('login');
+    else if (k !== 'offline') reportError(e);
   } finally {
     sending.delete(msgId);
   }

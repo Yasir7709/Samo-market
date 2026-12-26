@@ -54,7 +54,7 @@ Admin → Posts → **Hide**: choose a reason, write the **Message to the user**
 Help and Terms show your new terms exactly, in both languages (numbered headings, bullets, right-to-left Arabic, tappable email). "Fake brands" is removed everywhere; "Illegal item" stays as a report reason. Sign-up has "I am 18 or older and I agree to the Terms and Privacy Policy" with a box and links; the accepted version (`2026-12-24`) and date are saved. When you change the terms, change `TERMS_VERSION` in `src/terms.ts`: everyone sees the new text and is asked again. The Privacy page is separate and says: "We ask for your phone number and email to create your account, keep the app safe and help you when you contact us. Other users cannot see them. Only you and the app admin can. All contact between users is through the app chat." (plus sold prices and reported chats).
 
 ### Done (server work and this update)
-- **Accounts:** email + password (8+ characters), stay logged in (secure storage on the phone). Check-your-email, Forgot password and New password pages ready for when email confirmation is on. Apple/Google prepared but hidden; no Apple entitlements. Profile: first name, area, language. **Delete account** deletes the account, posts, photo files (post, chat and ticket), saved data, tickets, ratings given and private data; old chats show "Deleted user".
+- **Accounts:** email + password (8+ characters), stay logged in (secure storage on the phone). Check-your-email, Forgot password and New password pages ready for when email confirmation is on. Apple and Google sign-in are ON now (see "Google sign-in turned on"). Profile: first name, area, language. **Delete account** deletes the account, posts, photo files (post, chat and ticket), saved data, tickets, ratings given and private data; old chats show "Deleted user".
 - **One-step server actions:** hold for 2 hours (only one person wins; expired holds are free at once), accept an offer, remove as sold (buyer, price, total, rating rights), correct the price, rate once, 14/21-day checks, block/unblock with clean-up, tickets, hide/show/review.
 - **Photos:** resized (about 1600 px) plus a small copy, location data dropped; upload progress and Try again; a post is published only with all its photos.
 - **Live and offline:** messages, offers, holds, item status, tickets and alerts update at once; 20 posts at a time, pull to refresh, server search in both languages; loading/empty/error/offline states; "Not sent · Try again".
@@ -86,6 +86,116 @@ Help and Terms show your new terms exactly, in both languages (numbered headings
 12. **Visitors:** `grant usage on schema public to anon` (for the sign-up phone check); visitors still have no access to any table.
 13. **Messages:** empty messages (no text and no photo) are refused; alerts show prices like "SAR 300".
 Each point has its own checks in `supabase/tests/security_check.sql` (223 checks in total) and in the app tests (245); the old faulty rules for points 1 and 7 were put back on purpose in a test copy and the checks caught them.
+
+### Privacy and terms text, version 3 (26 December 2026)
+- **Privacy policy** (`src/privacy.ts` = `web/site/privacy.html`):
+  - Section 1 now starts "Village Marketplace is run by the developer named on the app's store page, in Saudi Arabia." (Arabic: "…في صفحة التطبيق في متجر التطبيقات…").
+  - Section 7 adds, right after Me > Delete account: "You can also ask us to delete your account by writing to the address above from your account's email."
+- **Terms of use** (`src/terms.ts` = `web/site/terms.html`):
+  - Section 3 ends with the new point: "Your posts and photos stay yours…".
+  - "Last updated: 26 December 2026 (version 3)" / "آخر تحديث: 26 ديسمبر 2026 (الإصدار 3)".
+- **`TERMS_VERSION` = `2026-12-26-v3`:** everyone is asked to accept the new terms once. It is 13 characters; the database keeps up to 20, so `setup.sql` did not change.
+- The website was made again from the app text (`node scripts/make-emails-site.js`). A test checks that the website pages have exactly the same headings, paragraphs and points as the app, in both languages.
+- Tests also check that there is no "Google Play" or "Android" in the policy, the terms or the website, and that nobody is told Google delivers notifications (Apple does).
+- Pictures: `shots/r22`.
+
+### Apple button follows Light / Dark (26 December 2026)
+- Sign-in page, iPhone: Apple's own button now uses Apple's official **WHITE** style in Dark and **BLACK** in Light. It keeps the same size (54 px, shared with the other buttons), the same rounded corners, the same place and the same "Continue with Apple" text in the phone's language.
+- It follows the app's own Light / Dark / System setting (Me → Settings → Appearance), not only the phone's, and changes at once. The page redraws, and the button gets a new key so Apple's button redraws too.
+- The drawn Apple button used on other phones and in the preview follows the same rule. The Google and email buttons did not change.
+- Tested in the click-through test (`npx electron . --flow-test`, 24 steps, pictures `shots/flow/D*`):
+  - black in Light and white in Dark;
+  - the app's Light wins while the phone is Dark (in Arabic);
+  - in System mode it switches at once when the phone changes, without reopening the page.
+- `scripts/google-test.js` (33 checks) checks the iPhone button's WHITE/BLACK style, the key, the size and the corners.
+- **Not tested here:** Apple's own button on a real iPhone. The preview draws a stand-in with the same colours.
+
+### Google sign-in turned on (26 December 2026)
+`SIGN_IN_WITH` in `src/config/server.ts` is now `{ apple: true, google: true, facebook: false }`. No Client ID, Client secret or key is in the project; they are only in Supabase. `setup.sql` did not change, and nothing was run on your Supabase.
+
+- **The button:** "Continue with Google" / "المتابعة باستخدام Google" on iPhone and Android, with the official four-colour G.
+  - It uses Google's own colours: white with a grey border in light mode, #131314 with a #8E918F border in dark mode.
+  - It is the same height as the Apple and email buttons: they share one height, 54 px or taller if a label needs two lines.
+  - Right to left in Arabic.
+- **The path:**
+  1. Supabase gives the Google page.
+  2. It opens in the secure sign-in window inside the app (iPhone: ASWebAuthenticationSession; Android: Custom Tabs).
+  3. It comes back to `villagemarket://auth`.
+  4. The answer is read and the login is saved in the phone's secure storage. Android can send the same answer twice; it is used once.
+  5. The app opens the page the person wanted, including the Sell page when login was asked from there.
+- **Closing the window,** or tapping Cancel on Google's page, returns quietly to the login page.
+- **When something fails:**
+  - No internet shows the connection message.
+  - Google or Supabase failing shows "Signing in with Google did not work. Try again, or continue with email." / "تعذّر تسجيل الدخول باستخدام Google. حاول مرة أخرى أو تابع بالبريد الإلكتروني."
+- **First Google sign-in:** the short page asks only for what the server says is missing.
+  - Google already gives the first name and the email, so they are not asked.
+  - What remains: the area, the 18+/Terms box, and the phone, which stays optional.
+  - A returning person with a finished profile sees no extra page.
+- **Your steps in Supabase (once):**
+  - Authentication → Sign In / Providers → **Google** → Enable, with the Client ID and secret from Google Cloud: a "Web application" OAuth client whose redirect URI is `https://hogpituryxkzjykkrkya.supabase.co/auth/v1/callback`.
+  - Authentication → URL Configuration → Redirect URLs must include `villagemarket://auth`.
+  - In Google Cloud's OAuth consent screen, publish the app (or add testers) so every account can sign in.
+- **Tests:**
+  - `node scripts/google-test.js` (31 checks) runs the real sign-in code with stand-ins for Supabase, the phone and the window. It covers iPhone and Android, cancel, dismiss, Google's Cancel, Google errors, no internet, Google not enabled, a refused answer, the window not opening, an answer arriving twice, the code form, email links and the web preview.
+  - The click-through test now also opens the real sign-in page in light, dark, English and Arabic. It checks the official G and that the Google button is as high as the email button (pictures in `shots/flow/A5-google-*`).
+- **Not tested here:** a real Google sign-in with your Google Cloud client and Supabase project, on a real iPhone and a real Android phone. That needs the steps above and the phones.
+
+### Small fixes after testing on a real iPhone (26 December 2026)
+Nothing was run on your real Supabase, and **setup.sql did not change** (none of these fixes needed it).
+
+**1. "+ Sell something" asks for login**
+- One shared login check (`src/core/loginGate.ts`) is used by every way to open the Sell page: the bottom "+", the empty Home button, My posts, "Sell another", Edit post, drafts and links.
+- The Sell page also checks by itself: someone who is not logged in never sees it, and the login page opens instead.
+- After logging in or signing up, the person arrives at the Sell page. "Not now", Back or a swipe returns them to where they were.
+- Message, Buy / hold, save, report, profiles (where Block and Report are) and the Chats, My posts and Me tabs open the same login page when nobody is logged in.
+
+**2. The right message when the login has ended**
+- Posting, saving an edited post and sending a chat photo check the login first.
+- If the login has ended, the post page shows "Please log in to post. Your photos and details are saved." / "سجّل الدخول لنشر إعلانك. صورك وتفاصيل إعلانك محفوظة." with a **Log in** button. Editing says "Please log in to save your changes…".
+- After logging in, the same post comes back with all its photos and details. They are kept only for the same person.
+- If the login ends by itself while someone is writing, the page stays open instead of jumping to Home.
+- A chat photo shows "Please log in again to send this photo." with Log in, and the same chat opens after login.
+- No internet: "No internet connection. Your photos and details are saved. Try again when you are online."
+- The photo error now appears only for a real photo problem: the photo can't be read, is too big, or isn't an image.
+
+**3. Name under the icon:** "VillageMarket", one word, on iPhone and Android, with no normal or special space. Checked after prebuild: Info.plist, en.lproj and Android strings.
+- Arabic stays "سوق القرية".
+- "Village Marketplace" inside the app, in emails and on the website is unchanged.
+- The bundle id / package (com.villagemarketplace.app), the URL scheme (villagemarket) and the slug are unchanged.
+
+**4. Dark mode:** text and icons on light green are now very dark green (#141A0C, 8.6:1). This covers:
+- main buttons and their loading spinner;
+- the selected "All" and the other selected categories;
+- the active filter button;
+- my chat bubbles (time 5.9:1) and the Send button;
+- checkboxes and the ticks.
+
+Text on the light error colour is also dark now (8.9:1). Light mode is unchanged.
+
+**5. security_check.sql:** real data can no longer make it fail.
+- S1 now checks that the buyer_prompt column is NOT NULL with default false, and looks only at a test sale made inside the script.
+- Also fixed in the same way:
+  - the settings the checks rely on (hold time, ask/hide days, direct chats per day) and the "Other" category name are set for the test only;
+  - "post waiting for review" no longer counts real posts;
+  - the "400.00" alert check looks only at test users.
+- It still saves nothing.
+- `db-test.mjs` proves it: it adds real-looking data (a normal new sale over 1 hour old, changed settings, a renamed category, a real post waiting for review, an old "400.00" alert). The check still passes, and all that data is unchanged afterwards.
+
+**Tests**
+- `npx electron . --flow-test shots/flow-test.json` taps through the app like a person (16 steps, pictures in `shots/flow`). Supabase is answered on this computer, so nothing reaches your server. It checks:
+  - logged out with no posts: "+ Sell something" opens the login page, and "Not now" returns to Home;
+  - the bottom +, the Chats, My posts and Me tabs, and links to Sell / Edit all open the login page;
+  - logging in arrives at the Sell page;
+  - the "login ended" message appears in English and Arabic, and after logging in the same post is back ("Blue sofa", 275).
+- App tests: 375. Security check: 455. Function checks: 29. Workflow checks: 8.
+- Dark-mode pictures: `shots/r21`.
+
+**Not tested here**
+- A real ended login on your Supabase project (tested with Supabase's documented answers and on this computer).
+- Sending a chat photo with an ended login on a phone.
+- The new name under the icon on a real iPhone home screen.
+- Photos in the "login ended" test: the photo picker can't be used in the preview, so the test checks the title and price. The photos are kept the same way, by the same code.
+- If the app is closed completely while logging in again, a new post comes back from its draft, but changes to an edited post are kept only while the app stays open.
 
 ### Fixes after checking (26 December 2026)
 Nothing was run on your real Supabase in this round.
@@ -168,9 +278,7 @@ Nothing was run on your real Supabase in this round.
   - `shots/r19`: Home, sign-in, sign-up, new password, change password.
   - `shots/emails`.
 
-**Name under the icon:** `app-name.json` stays "Village Market" with a normal space. Change the name only there (for example to "Village Souq").
-- On the iPhone, `app.config.js` turns the space into U+2007 (figure space) by itself. This was checked in the final Info.plist and in en.lproj/InfoPlist.strings after prebuild.
-- Android keeps the normal space.
+**Name under the icon:** (changed again on 26 December 2026, see "Small fixes after testing on a real iPhone") it is now "VillageMarket", one word, on iPhone and Android. Change it only in `app-name.json`.
 - Arabic stays "سوق القرية".
 - The full name inside the app and the App Store name do not change.
 
@@ -204,7 +312,7 @@ Nothing was run on your real Supabase in this round. Everything below is ready; 
    - `apple-auth` ← `supabase/functions/apple-auth/index.ts`. Switch **"Verify JWT" = OFF** (the function checks the login itself).
 3. **Secrets** — Edge Functions → Secrets → add: `APNS_KEY` (full text of the APNs .p8 file), `APNS_KEY_ID`, `APPLE_TEAM_ID`, `TRANSLATOR_KEY`, `TRANSLATOR_REGION`, and (recommended) `SIWA_KEY` + `SIWA_KEY_ID` (a key with "Sign in with Apple"; if missing, the APNs key is used, which works only if that key also has Sign in with Apple ticked). Never put any of these in the app or GitHub.
 4. **Sign in with Apple** — developer.apple.com → Identifiers → `com.villagemarketplace.app` → tick **Push Notifications** and **Sign in with Apple** → Save. Keys → + → tick "Apple Push Notifications service (APNs)" and "Sign in with Apple" (choose the app id) → download the .p8 once (that is APNS_KEY / SIWA_KEY; the Key ID is shown). Supabase → Authentication → Sign In / Providers → **Apple** → Enable → "Client IDs": `com.villagemarketplace.app` → Save (no Services ID or secret needed for the iPhone's own window). Turn on automatic identity linking if your project shows the option (same verified email → one account, never a second).
-   **Google (later, hidden now)** — Google Cloud Console → APIs & Services → OAuth consent screen (External, app name, support email) → Credentials → Create OAuth client ID → **Web application** → Authorized redirect URI `https://hogpituryxkzjykkrkya.supabase.co/auth/v1/callback` → copy the Client ID and Secret → Supabase → Providers → Google → paste, Enable. Authentication → URL Configuration → Redirect URLs: `villagemarket://auth`. Then set `google: true` in `SIGN_IN_WITH` (`src/config/server.ts`) and build again. Facebook stays OFF.
+   **Google (ON since 26 December 2026; see "Google sign-in turned on")** — Google Cloud Console → APIs & Services → OAuth consent screen (External, app name, support email) → Credentials → Create OAuth client ID → **Web application** → Authorized redirect URI `https://hogpituryxkzjykkrkya.supabase.co/auth/v1/callback` → copy the Client ID and Secret → Supabase → Providers → Google → paste, Enable. Authentication → URL Configuration → Redirect URLs: `villagemarket://auth`. `google: true` is already set in `SIGN_IN_WITH` (`src/config/server.ts`). Facebook stays OFF.
 5. **Website** — on GitHub: Settings → Pages → "Deploy from a branch" → choose your branch and the folder that contains `web/site` (if Pages only offers `/` or `/docs`, copy the files of `app/web/site` into a `docs` folder at the top of the repository). The address becomes `https://yasir7709.github.io/village-marketplace/` with `logo.png`, `privacy.html`, `terms.html`, `support.html`, `delete-account.html`. Put the Privacy and Support addresses in App Store Connect (App Privacy / Support URL).
 6. **Email** —
    - Gmail: turn on 2-Step Verification for villagemarket.help@gmail.com → Google Account → Security → **App passwords** → make one for "Supabase" (16 letters).
@@ -218,7 +326,7 @@ Nothing was run on your real Supabase in this round. Everything below is ready; 
 **What changed (by part)**
 0. setup.sql only; one paste-ready file per function; service_role gets only: select on app_secrets, settings, notification_prefs, chats, blocks, notifications, posts, messages; select+delete on push_tokens; select+insert+update on post_translations, message_translations, translate_usage; select+insert+update+delete on apple_tokens.
 1. **Push on iPhone**, straight to Apple (APNs, production for TestFlight and the App Store) from `send-push`. New alerts are sent by the database through pg_net with a random secret; a failed push never stops the alert or the message (tested). The same rules as before: each phone's language, no phone numbers, emails, links or sold prices, nothing from blocked people, Settings > Notifications. The app saves the APNs token (`getDevicePushTokenAsync`), removes it at log out and when Apple rejects it; tapping a notification opens the right chat, post or window also from closed, never twice; no phone banner while the app is open (the app's own banner is used, none for the open chat); the red number on the app icon = unread alerts. A friendly page "Get told when someone messages you." after the first post or message (existing users see it once in Chats); Settings > Notifications shows On/Off with "Open iPhone Settings". Android push prepared, OFF. **Signing:** the TestFlight workflow archives without signing, signs the app ad hoc WITH the entitlements file, exports for the App Store, checks with `codesign` that `aps-environment = production` and Sign in with Apple are there (stops with a clear message if not) and only then uploads. `withNoPaidEntitlements` keeps both only when `KEEP_PAID_ENTITLEMENTS=1` (TestFlight); the SideStore build stays without them (checked with prebuild both ways).
-2. **Sign in with Apple** with the iPhone's own window (`expo-apple-authentication` + `signInWithIdToken` with a nonce; no web page, no Services ID) and Apple's own button, the same size as the others; Google opens in a secure in-app window (`expo-web-browser`), hidden until you set it up; Facebook OFF. After the first sign-in only what is missing is asked (never a name or email Apple/Google gave; private relay emails are fine). Deleting the account also cancels the Apple sign-in through `apple-auth` (the account is deleted even if Apple does not answer).
+2. **Sign in with Apple** with the iPhone's own window (`expo-apple-authentication` + `signInWithIdToken` with a nonce; no web page, no Services ID) and Apple's own button, the same size as the others; Google opens in a secure in-app window (`expo-web-browser`), ON since 26 December 2026; Facebook OFF. After the first sign-in only what is missing is asked (never a name or email Apple/Google gave; private relay emails are fine). Deleting the account also cancels the Apple sign-in through `apple-auth` (the account is deleted even if Apple does not answer).
 3. **Phone optional**: "Phone number (optional)" + "Used only for safety and support. Other users never see it." at sign-up, after Apple/Google and in the profile (add, change, remove). Same checks when a number is entered. The server rules (`can_act`, sign-up, `complete_profile`, `my_profile_missing`) and the app follow `phone_required` (read before login with `public_settings()`).
 4. **6-digit email codes** (confirm account, forgot password, change email) on a page with 6 boxes: paste and iPhone autofill, "Send again" after 60 seconds, wrong/expired messages, `verifyOtp`. Forgot password always says "If this email has an account, we sent a code" and explains Apple/Google log-in. A sign-up waiting for its code can be continued later from the sign-in page. Email templates: `supabase/emails` (pictures in `shots/emails`).
 5. **What Apple checks**: browse without an account (Home, search, filters, a post, seller first name and rating) through safe functions only; "Log in to continue" for posting, messages, offers, Buy, saving, reporting and profiles, then back to the same post. Offensive words (Arabic and English, other spellings caught, normal words pass) refused in posts, names, ratings and first messages, on the phone and on the server; later messages hidden behind "Show message"; Admin edits the list (Dashboard → Offensive words). Report and Block on every post, profile and chat; Admin gets an alert at once and sees reports older than 12 hours first. Stores, "Soon" and demo are gone from the App Store version (code kept). Delete account is a row in Me with what is deleted. Privacy manifest updated.
@@ -233,7 +341,7 @@ Nothing was run on your real Supabase in this round. Everything below is ready; 
 **Privacy text — please check these sentences against reality** (I did not change your text):
 - "Supabase stores the data in Germany": true only if your project's region is Frankfurt (eu-central-1). Check Supabase → Project Settings → General.
 - "You can … get a copy": the app has no "download my data" button; a copy is possible by writing to us. Either keep it (answer such emails) or ask me to add an export.
-- "Apple and Google handle sign-in": Google sign-in is hidden until you set it up (fine as a statement of who handles it).
+- "Apple and Google handle sign-in": both are ON (Apple on iPhone, Google on iPhone and Android).
 - "We will tell you in the app before important changes": the Terms are asked again in the app when they change; a change of the Privacy Policy alone does not show anything yet.
 
 **Not tested here (needs your server, real iPhones or GitHub's Macs)**: push delivery and badge, Sign in with Apple, Google sign-in, real email codes, the translate function with your Azure key, the TestFlight signing/upload steps, and the motion and swipe on a real iPhone. The web preview cannot open a real keyboard: the keyboard pictures use a stand-in of the same size.
@@ -270,7 +378,7 @@ Nothing was run on your real Supabase in this round. Everything below is ready; 
 4. **Removed posts ("Didn't sell"):** only the seller and Admin can read the post and its photo list (server rule). Buyers see "This item is no longer available" on the post, in Saved items and from old links. The chat closes for both people and moves to **Closed chats** with no photo, title or price; old messages stay readable; Block, Report and **Delete chat from my list** work (only your list; a new message brings it back). Putting the post back reopens the chat. Chats of sold items do not change.
 5. **Posts hidden by Admin:** all its chats are paused for BOTH people (the server refuses messages, photos and offers in `can_message`, `make_offer`, `answer_offer`). In place of the text box: "This chat is paused while we review this post. Thank you for your patience." / "تم إيقاف هذه المحادثة مؤقتًا أثناء مراجعة الإعلان. شكرًا لتفهمك." Any hold ends and open offers are cancelled; the buyers get "An item you were talking about is not available for now." (no reason, the seller is not named). Old messages stay; Block, Report and Contact us work. Show again reopens the chats.
 6. **First tap on "Message" — the real cause:** the chat page asked the server "can I send here?" before the server had finished making the new chat, got "no", and showed "can't send". Now the page waits until the chat exists (short "Getting the chat ready…"), and shows "You can't send messages in this chat" only when the server clearly answers no (never while loading or after a connection error). The first message waits for the chat and is always delivered; one chat per buyer and post (database rule).
-7. **New sign-in page:** app icon, "Village Marketplace", "Welcome", then Continue with Apple (black), Google (white, thin border), Facebook (blue) and email (olive), all the same size with the official marks; "By continuing, you agree to our Terms of Use and Privacy Policy", language and Contact us. "Continue with email" opens one page with **Log in** / **Create account** and "Forgot password?". After Apple, Google or Facebook a short **Finish your profile** page asks for first name, phone, area, the 18+/Terms box and the email if missing; the server refuses posting, messages, offers and holds until it is finished. Each provider has its own switch, `SIGN_IN_WITH` in `src/config/server.ts`, **all OFF** (hidden); demo mode shows all of them.
+7. **New sign-in page:** app icon, "Village Marketplace", "Welcome", then Continue with Apple (black), Google (white, thin border), Facebook (blue) and email (olive), all the same size with the official marks; "By continuing, you agree to our Terms of Use and Privacy Policy", language and Contact us. "Continue with email" opens one page with **Log in** / **Create account** and "Forgot password?". After Apple, Google or Facebook a short **Finish your profile** page asks for first name, phone, area, the 18+/Terms box and the email if missing; the server refuses posting, messages, offers and holds until it is finished. Each provider has its own switch, `SIGN_IN_WITH` in `src/config/server.ts`: Apple ON, Google ON, Facebook OFF (hidden); demo mode shows all of them.
 8. **Profiles:** one page for everyone: first name, member since, rating and reviews, items sold (a number), items for sale or "No items for sale". Never a phone, email or SAR amount (tested on the server). Block and Report are in the "…" menu. The seller opens the buyer's profile from the chat name, an offer, the hold and "Who bought it?". Blocked people can't open each other's profile.
 9. **Alerts inside the app:** banners for new messages, offers, holds, cancelled holds, sales, hidden posts and ticket answers; tap opens the right page; none for the chat you have open. Red numbers on the Chats tab (unread chats) and on the bell on Home (unread alerts). Alerts page: newest first, unread bold, **Mark all as read** (saved on the server). Coming back from the background reloads missed messages and alerts.
    **Live updates tested on your real Supabase:** a temporary test account (deleted straight after; you may see one "New ticket" alert for it) received its live update in under 1 second, so the server side works. **The bug was in the app:** (a) when the live connection was *closed* (for example when the login runs out while the phone sleeps, because it is not refreshed in the background) the app only reconnected on errors, never on a close, so it stayed silent until restarted; (b) reconnecting re-used the same channel name while the old one was still closing, and the Supabase library hands back that closing channel, so the reconnect could fail. Now any close or error reconnects with a fresh channel and reloads what was missed, and the connection is checked when the app comes back, when the login refreshes and every 30 seconds.
@@ -282,7 +390,7 @@ Nothing was run on your real Supabase in this round. Everything below is ready; 
 **Turn on Sign in with Apple** (needs the paid Apple Developer account, $99/year): developer.apple.com → Identifiers → a Services ID with Sign in with Apple, return URL = the Supabase callback address → Keys → a Sign in with Apple key → Supabase → Providers → Apple → Services ID, Team ID, Key ID and the key → Enable → `apple: true` → build again. It uses Apple's web sign-in page, so no entitlement is added and SideStore installs keep working.
 **Turn on push notifications:** iPhone needs the paid Apple account ($99/year) and a build with the push entitlement (so not a SideStore install with a free account) plus an EAS project id; Android needs a free Firebase project (google-services.json) — EAS can set both up (`eas credentials`). Then: Supabase → Edge Functions → deploy `send-push`; Secrets: `PUSH_WEBHOOK_SECRET` = a long random text; Database → Webhooks → on INSERT into `notifications` → the `send-push` function with header `x-push-secret` = that text; `update public.settings set value = 'true' where key = 'push_enabled';`; set `PUSH_ENABLED = true` and build again. The Expo push service is free; Supabase Edge Functions include 500,000 calls a month on the free plan.
 
-**Can't be tested on this computer (please test with two phones):** the first tap on Message on a new post, offers (accept, decline, other price), cancelling a hold from each side, rating once, removing and putting back a post, Admin hiding and showing a post, and banners/red numbers arriving within seconds — including after the phone was locked for more than an hour. Also Apple/Google/Facebook sign-in (OFF) and push (OFF). Everything else was checked here: 311 database security checks (including all the new points), the upgrade test, 278 app flow tests, and screenshots in Arabic and English on a small phone, a large phone and a tablet.
+**Can't be tested on this computer (please test with two phones):** the first tap on Message on a new post, offers (accept, decline, other price), cancelling a hold from each side, rating once, removing and putting back a post, Admin hiding and showing a post, and banners/red numbers arriving within seconds — including after the phone was locked for more than an hour. Also Apple/Google sign-in (ON now) and Facebook sign-in (OFF). Everything else was checked here: 311 database security checks (including all the new points), the upgrade test, 278 app flow tests, and screenshots in Arabic and English on a small phone, a large phone and a tablet.
 
 ### Must change before real users
 0. Note: creating a user from the Supabase dashboard (Add user / Invite) also needs a phone number now; put it in the user metadata as `{"phone":"05…"}`, or turn the rule off for a moment with `update public.settings set value = 'false' where key = 'phone_required';` (and back to `'true'` after).
@@ -404,7 +512,7 @@ Checks a–h (automatic, all pass): a) User 1 pays for Ahmed's time → User 2 c
 **Not finished / to test on a real phone:** the GitHub build run, real-phone tests (translation, keyboard bar, photo drag, map dragging, location permission, PDF picking), a real payment company and server, real document checks with government systems.
 
 #### Name under the app icon
-The icon shows **Village Market** (English phones; on the iPhone the space is U+2007 so the whole name shows) and **سوق القرية** (Arabic phones). Change it in one place: `app-name.json` (e.g. to "Village"); `app.config.js` and `plugins/withShortName.js` apply it on iPhone and Android. The full name inside the app stays **Village Marketplace**; the bundle id, package, app data and the VillageMarketplace.ipa / .apk names do not change.
+The icon shows **VillageMarket** (English phones, one word so the iPhone shows it in full) and **سوق القرية** (Arabic phones). Change it in one place: `app-name.json` (e.g. to "Village"); `app.config.js` and `plugins/withShortName.js` apply it on iPhone and Android. The full name inside the app stays **Village Marketplace**; the bundle id, package, app data and the VillageMarketplace.ipa / .apk names do not change.
 
 #### Web and desktop preview
 `npm run build` then `npm run desktop` (or serve `dist/`). Wide windows show User 1, User 2 and the Barber owner side by side sharing the same data; add `?single` for one phone, `?single&w=1024&as=u_barber&mode=store&tablet=1` for the tablet layout.
@@ -439,6 +547,8 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - Secret search: `node scripts/secret-scan.js`: no secret keys in the files or the git history.
 - Server functions: `node scripts/functions-test.js`: 29/29 (send-push token reuse, retries and safe logs; translate and apple-auth refuse a missing, wrong or expired login).
 - TestFlight upload step: `node scripts/workflow-test.js`: 8/8 (a failed upload fails the step).
-- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/i18n.ts src/privacy.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 357/357.
+- Google sign-in and the Apple button: `node scripts/google-test.js`: 33/33 (no keys, nothing sent anywhere).
+- Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 24/24 (Supabase answered on this computer).
+- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 375/375.
 - `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).
 - Web preview: `npm run build`. The three-phone preview and links with a demo account (`?as=u_user1`) or `?data=demo` use demo data; `?single&as=none` shows the real login.
