@@ -27,7 +27,7 @@ import { backOnline, signInProvider } from '../data/server/auth';
 import { myProfileMissing } from '../data/server/actions';
 import { alertsApi, noticeKind, prefsOf } from '../data/privacy';
 import { chatUnread, myChats } from '../screens/chat';
-import { Badge } from '../screens/alertsui';
+import { Badge, BADGE_RED, badgeSpot } from '../screens/alertsui';
 import { onPushTap, registerPush, setAppBadge } from './push';
 import { purchaseApi, saleWindow } from '../data/purchases';
 import { BuyerSaleHost } from '../screens/buyersale';
@@ -36,9 +36,10 @@ import { loginReturn, needLogin, openSell, takeLoginReturn } from './loginGate';
 import { forgetEndedLogin } from '../data/server/session';
 import { alertType, Banner, chatOf, nextBanner, startupBanner } from '../data/alerts';
 import { AlertBanner } from '../ui/AlertBanner';
-import { applyPreviewScene } from '../data/previewScenes';
+import { applyPreviewScene, previewBadge } from '../data/previewScenes';
 import { clockOf, timeLabel } from '../i18n';
 import type { Notice } from '../data/types';
+import { linkView, viewRole } from './adminView';
 
 let keyN = 0;
 /** Where to go back after "Log in to continue" (kept in core/loginGate.ts, shared by every page). */
@@ -164,8 +165,9 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   useEffect(() => {
     if (!server || !session || netSt.phase === 'starting') return;
     const id = netSt.me;
-    if (id === session.userId && (netSt.admin ? 'admin' : 'user') === session.role) return;
-    const role: Role = netSt.admin ? 'admin' : 'user';
+    // The Admin opens the Admin pages, unless they chose the normal app on this phone (remembered).
+    const role: Role = viewRole(netSt.admin, id, session.adminAsUser);
+    if (id === session.userId && role === session.role) return;
     const me = id ? repo.user(id) : undefined;
     setSession({ userId: id, role, demo: false, area: me?.area ?? session.area, seen: id ? repo.get().notices.map((n) => n.id) : [] });
     setTab(firstTab(role));
@@ -451,6 +453,23 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   const me = session?.userId ? db.users.find((u) => u.id === session.userId) : undefined;
   const myStore = me?.storeId ? db.stores.find((s) => s.id === me.storeId) : undefined;
   const open = storesOn(db.settings);
+  // The Admin account (in either view): the server says so (demo: the account). Never shown to other people.
+  const isAdminAccount = !!session?.userId && (server ? !!netSt.admin && netSt.me === session.userId : !!me?.admin);
+  // Switch between the Admin pages and the normal app (remembered on this phone), then open a page or a tab.
+  const switchView = useCallback((view: 'admin' | 'user', then?: { name: string; params?: Record<string, any> }, tabId?: string) => {
+    const uid = sess.current?.userId;
+    if (!uid) return;
+    const role: Role = view === 'admin' ? 'admin' : 'user';
+    setSession({ role, adminAsUser: view === 'user' ? uid : undefined });
+    setTab(tabId ?? firstTab(role));
+    setStack([{ key: rk(), name: 'main' }, ...(then ? [{ key: rk(), name: then.name, params: then.params }] : [])]);
+  }, [setSession]);
+  // Demo: an Admin who chose the normal app on this phone opens it again after logging in.
+  useEffect(() => {
+    if (server || !session?.userId || session.role !== 'admin' || session.adminAsUser !== session.userId || !me?.admin) return;
+    setSession({ role: 'user' });
+    setTab(firstTab('user'));
+  }, [server, session?.userId, session?.role]);
   const storeMode = open && session?.role === 'store' && !!myStore;
   useKeepAwake(storeMode);
   // Rings until the store opens, accepts or rejects each new order.
@@ -494,6 +513,12 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   }, []);
   const openLink = useCallback((link?: { screen: string; params?: Record<string, string> }) => {
     if (!link || !session) return;
+    // The Admin account: reports and tickets open in the Admin pages, chats and offers in the normal app.
+    const want = isAdminAccount ? linkView(link.screen) : null;
+    if (want && want !== (session.role === 'admin' ? 'admin' : 'user')) {
+      const tabsThere = tabsFor(want === 'admin' ? 'admin' : 'user', myStore, open).map((t) => t.id);
+      return switchView(want, tabsThere.includes(link.screen) ? undefined : { name: link.screen, params: link.params }, tabsThere.includes(link.screen) ? link.screen : undefined);
+    }
     // "You bought …": opens the buyer's window for that sale (several sales: one at a time).
     if (link.screen === 'purchases' && link.params?.saleId) { purchaseApi.refresh().catch(() => {}); return saleWindow.open(link.params.saleId); }
     const tabs = tabsFor(session.role, myStore, open).map((t) => t.id);
@@ -501,7 +526,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     if (link.screen === 'storeHome') return open ? resetTo(firstTab('store')) : push('comingSoon');
     if (link.screen === 'notices' && link.params?.notice) return push('adminNotice', { notice: link.params.notice === 'photo' ? 'photo_removed' : link.params.notice, reason: link.params.reason ?? '', msg: link.params.msg ?? '' });
     if (SCREENS[link.screen]) push(link.screen, link.params);
-  }, [session?.role, myStore?.id, push, resetTo, open]);
+  }, [session?.role, myStore?.id, push, resetTo, open, isAdminAccount, switchView]);
   // A tapped phone notification (only when push is ON) opens the right page.
   useEffect(() => onPushTap((l, nid) => { if (nid) alertsApi.markRead([nid]); openLink(l); }), [openLink]);
   // The red number on the app icon = unread alerts (cleared when they are read).
@@ -509,8 +534,8 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   useEffect(() => { if (session?.userId) setAppBadge(unreadAlerts); }, [unreadAlerts, session?.userId]);
 
   const ctx: AppCtx | null = useMemo(() => (session ? {
-    instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide, confirm,
-  } : null), [session, stack, tab, width, instanceId, wide]);
+    instanceId, session, setSession, stack, push, replace, pop, resetTo, tab, setTab, toast, pay, width, openLink, viewPhotos, wide, confirm, isAdminAccount, switchView,
+  } : null), [session, stack, tab, width, instanceId, wide, isAdminAccount, switchView]);
 
   const closing = useClosing(stack);
   if (!ctx || !session || (server && netSt.phase === 'starting')) return <Starting />;
@@ -613,7 +638,7 @@ function MainTabs() {
   const cur = tabs.find((t) => t.id === app.tab) ?? tabs[0];
   const Comp = SCREENS[cur.id];
   // Red number on Chats: chats with an unread message (not ones deleted from my list, not with someone blocked).
-  const unread = app.session.userId ? myChats(db, app.session.userId).filter((c) => chatUnread(c, app.session.userId!, db)).length : 0;
+  const unread = app.session.userId ? previewBadge() ?? myChats(db, app.session.userId).filter((c) => chatUnread(c, app.session.userId!, db)).length : 0;
   const newOrders = store ? db.orders.filter((o) => o.storeId === store.id && o.status === 'new' && o.kind !== 'block').length : 0;
   const badge = (id: string) => (id === 'chats' && unread) || (id === 'storeOrders' && newOrders);
 
@@ -660,7 +685,7 @@ function MainTabs() {
           if (t.plus) {
             return (
               <View key={t.id} style={{ flex: 1, alignItems: 'center' }}>
-                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => (t.plus === 'postEdit' ? openSell(app) : !needLogin(app, { name: t.plus! }) && app.push(t.plus!))} style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center' }}>
+                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => (t.plus === 'postEdit' ? openSell(app) : !needLogin(app, { name: t.plus! }) && app.push(t.plus!))} nativeID="tab-plus" style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center' }}>
                   <Icon name="plus" size={26} color={C.white} stroke={2.4} />
                 </Pressable>
               </View>
@@ -669,9 +694,9 @@ function MainTabs() {
           const on = t.id === cur.id;
           return (
             <Pressable key={t.id} onPress={() => (app.session.userId || t.id === 'home' ? app.setTab(t.id) : needLogin(app))} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
-              <View>
+              <View nativeID={`tab-icon-${t.id}`}>
                 <Icon name={t.icon} size={23} color={on ? C.primary : C.sub} />
-                {t.id === 'chats' ? <Badge n={unread} style={{ position: 'absolute', top: -6, [L.rtl ? 'left' : 'right']: -12 }} /> : badge(t.id) ? <View style={{ position: 'absolute', top: -2, right: -6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.brown }} /> : null}
+                {t.id === 'chats' ? <Badge n={unread} style={badgeSpot(23, L.rtl)} /> : badge(t.id) ? <View style={{ position: 'absolute', top: -2, [L.rtl ? 'left' : 'right']: -5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: BADGE_RED }} /> : null}
               </View>
               <T size={12} w={on ? 'b' : 'r'} color={on ? C.primary : C.sub} center lh={16}>
                 {L.tr(t.title)}

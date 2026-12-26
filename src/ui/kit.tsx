@@ -13,10 +13,16 @@ import { Art } from '../art/Art';
 import { useApp, useL } from '../core/ctx';
 import { BTN_H, C, F, PAD, R } from '../theme';
 import { Icon, IconName } from './Icon';
+import { usePageActive } from '../core/stack';
 
 // ---------- text ----------
 type W = 'r' | 'm' | 's' | 'b';
 const FAM: Record<W, string> = { r: F.regular, m: F.medium, s: F.semibold, b: F.bold };
+const PREVIEW_SCALE = (() => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !/single/.test(window.location?.search ?? '')) return 1;
+  const m = /[?&]textScale=([\d.]+)/.exec(window.location.search);
+  return m ? Math.min(2, Math.max(1, Number(m[1]))) : 1;
+})();
 
 export function T({
   children, size = 16, w = 'r', color = C.ink, align, style, center, lh, onPress, selectable, ltr, auto, lines,
@@ -33,7 +39,7 @@ export function T({
   // ltr: phone numbers and codes always read left to right, even inside Arabic text.
   const own = auto ? textIsRtl(children) : undefined;
   const dirRtl = own ?? (L.rtl && !ltr);
-  const s = Math.max(12, size);
+  const s = Math.round(Math.max(12, size) * PREVIEW_SCALE);
   return (
     <Text
       {...(Platform.OS === 'web' ? ({ dir: dirRtl ? 'rtl' : 'ltr' } as any) : null)}
@@ -43,7 +49,7 @@ export function T({
       ellipsizeMode={lines ? 'tail' : undefined}
       style={[
         {
-          fontFamily: FAM[w], fontSize: s, color, lineHeight: lh ?? Math.round(s * (L.rtl ? 1.55 : 1.4)),
+          fontFamily: FAM[w], fontSize: s, color, lineHeight: lh ? Math.round(lh * PREVIEW_SCALE) : Math.round(s * (L.rtl ? 1.55 : 1.4)),
           textAlign: center ? 'center' : align ?? L.align, writingDirection: dirRtl ? 'rtl' : 'ltr',
         },
         style,
@@ -283,7 +289,7 @@ type ScrollCtxT = { focus: (node: View | null) => void };
 const ScrollCtx = createContext<ScrollCtxT | null>(null);
 
 export function Screen({
-  children, header, footer, scroll = true, pad = true, bg = C.bg, top = true, contentStyle, refScroll, onRefresh, refreshing, onEndReached,
+  children, header, footer, scroll = true, pad = true, bg = C.bg, top = true, contentStyle, refScroll, onRefresh, refreshing, onEndReached, onScrollY,
 }: {
   children: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; scroll?: boolean; pad?: boolean; bg?: string; top?: boolean;
   contentStyle?: StyleProp<ViewStyle>; refScroll?: React.RefObject<ScrollView | null>;
@@ -291,6 +297,8 @@ export function Screen({
   onRefresh?: () => void; refreshing?: boolean;
   /** Called when the person scrolls near the end (to load the next 20). */
   onEndReached?: () => void;
+  /** The scroll position (e.g. to change the status bar when a photo scrolls away). */
+  onScrollY?: (y: number) => void;
 }) {
   const insets = useSafeAreaInsets();
   const kb = useKbInset();
@@ -326,8 +334,8 @@ export function Screen({
       contentContainerStyle={{ paddingBottom: 28 }}
       showsVerticalScrollIndicator={false}
       refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.primary} colors={[C.primary]} /> : undefined}
-      scrollEventThrottle={onEndReached ? 200 : undefined}
-      onScroll={onEndReached ? (e) => { const n = e.nativeEvent; if (n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 600) onEndReached(); } : undefined}
+      scrollEventThrottle={onScrollY ? 32 : onEndReached ? 200 : undefined}
+      onScroll={onEndReached || onScrollY ? (e) => { const n = e.nativeEvent; onScrollY?.(n.contentOffset.y); if (onEndReached && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 600) onEndReached(); } : undefined}
     >
       <View ref={content} style={[pad && { paddingHorizontal: PAD }, contentStyle]}>
         {page}
@@ -784,10 +792,12 @@ function SheetPanel({ onClose, bottom, children }: { onClose?: () => void; botto
 export function useInterval(fn: () => void, ms: number) {
   const ref = useRef(fn);
   ref.current = fn;
+  const active = usePageActive(); // a page that is closing runs no timers
   useEffect(() => {
+    if (!active) return;
     const h = setInterval(() => ref.current(), ms);
     return () => clearInterval(h);
-  }, [ms]);
+  }, [ms, active]);
 }
 
 export { C, PAD };

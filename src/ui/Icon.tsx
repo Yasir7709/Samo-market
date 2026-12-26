@@ -5,11 +5,17 @@ import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 export type IconName =
   | 'home' | 'chat' | 'plus' | 'receipt' | 'user' | 'search' | 'pin' | 'back' | 'forward' | 'down'
   | 'heart' | 'heartFill' | 'check' | 'camera' | 'image' | 'flag' | 'x' | 'info' | 'clock' | 'store'
-  | 'tag' | 'grid' | 'settings' | 'trash' | 'edit' | 'bell' | 'minus' | 'send' | 'shield' | 'chart' | 'list' | 'box' | 'sliders' | 'more' | 'phone' | 'drag' | 'globe' | 'wifiOff';
+  | 'tag' | 'priceTag' | 'grid' | 'settings' | 'trash' | 'edit' | 'bell' | 'minus' | 'send' | 'shield' | 'chart' | 'list' | 'box' | 'sliders' | 'more' | 'phone' | 'drag' | 'globe' | 'wifiOff';
 
 const P: Record<IconName, (c: string) => React.ReactNode> = {
-  home: (c) => <Path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" stroke={c} />,
-  chat: (c) => <Path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-4.5 3.5V17H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" stroke={c} />,
+  home: (c) => <Path d="M4 10.9a2 2 0 0 1 .73-1.55l6-4.9a2 2 0 0 1 2.54 0l6 4.9A2 2 0 0 1 20 10.9V19a2 2 0 0 1-2 2h-3.5v-5.5a1 1 0 0 0-1-1h-3a1 1 0 0 0-1 1V21H6a2 2 0 0 1-2-2z" stroke={c} />,
+  chat: (c) => <Path d="M6 5h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7.5l-3.9 3.1a.6.6 0 0 1-.97-.47V17H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" stroke={c} />,
+  priceTag: (c) => (
+    <>
+      <Path d="M12.6 4H18.5A1.5 1.5 0 0 1 20 5.5V11.4a2 2 0 0 1-.6 1.4l-6.6 6.6a2 2 0 0 1-2.8 0L4.6 14a2 2 0 0 1 0-2.8l6.6-6.6A2 2 0 0 1 12.6 4z" stroke={c} />
+      <Circle cx={16} cy={8} r={1.1} fill={c} stroke="none" />
+    </>
+  ),
   plus: (c) => <Path d="M12 5v14M5 12h14" stroke={c} />,
   receipt: (c) => <Path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3" stroke={c} />,
   user: (c) => (

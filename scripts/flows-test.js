@@ -1302,11 +1302,63 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     }
     ok(/if \(old && !\(await removeAndCheck\(old\)\)\) return 'file_kept';/.test(file('src/data/server/avatar.ts')) && /'file_kept'\].includes\(r\)/.test(file('src/data/adminActions.ts')) && /res === 'file_kept'.*avFileKept/.test(file('src/screens/madminreports.tsx')) && /res === 'file_kept'.*avFileKept/.test(file('src/screens/madmin.tsx')), 'A4b) if the file is still there after two tries, the Admin sees a clear message (report page and person page)');
     ok(/create policy "post photos: admin sees profile photos" on storage\.objects for select to authenticated\n  using \(bucket_id = 'post-photos' and public\.is_admin\(\) and split_part\(name, '\/', 2\) like 'avatar-%'\);/.test(file('supabase/setup.sql')) && file('supabase/setup.sql') === file('supabase/migrations/20261224000000_marketplace.sql'), 'A4b) setup.sql (and the migration copy) let the Admin see profile photo files, so deleting one really deletes it');
+    // The Admin can also use the app as a normal person.
+    {
+      const av = require(path.join(dir, 'core', 'adminView.js'));
+      ok(av.viewRole(true, 'a1', undefined) === 'admin' && av.viewRole(true, 'a1', 'a1') === 'user' && av.viewRole(true, 'a1', 'someone') === 'admin' && av.viewRole(false, 'u1', 'u1') === 'user', 'AV1/AV3) the first login opens the Admin pages; the choice "normal app" is remembered on this phone; a normal account is always the normal app');
+      ok(av.linkView('adminReports') === 'admin' && av.linkView('adminTicket') === 'admin' && av.linkView('chat') === 'user' && av.linkView('item') === 'user' && av.linkView('adminNotice') === 'user' && av.linkView('notices') === null, 'AV7) "New report" and ticket alerts open the Admin pages; chat and offer alerts open the normal app');
+      const db0 = repo.get();
+      const before = av.adminPendingCount(db0);
+      repo.report('item', db0.items[0].id, 'u_user1', 'rScam');
+      repo.report('item', db0.items[0].id, 'u_user2', 'rWrong');
+      ok(av.adminPendingCount(repo.get()) === before + (db0.reports.some((r) => r.status === 'open' && r.targetId === db0.items[0].id) ? 0 : 1), 'AV2) the number on "Admin" counts open reports (one per person or post), open tickets and posts waiting for review');
+      const seller = db0.users.find((u) => !u.admin);
+      const mk = (o) => ({ id: 'z', sellerId: seller.id, status: 'active', hidden: false, title: { en: 'x', orig: 'en' }, description: { en: '', orig: 'en' }, ...o });
+      ok(av.publicVisible(db0, mk({}), 'admin1') && !av.publicVisible(db0, mk({ hidden: true }), 'admin1') && !av.publicVisible(db0, mk({ status: 'removed' }), 'admin1') && av.publicVisible(db0, mk({ hidden: true }), seller.id), 'AV4) in the normal app the Admin sees only what everyone sees (no hidden or removed posts of other people)');
+      const sh = file('src/core/Shell.tsx'), mme = file('src/screens/mme.tsx'), mh = file('src/screens/mhome.tsx'), mr = file('src/screens/madminreports.tsx'), ma = file('src/screens/madmin.tsx');
+      ok(/const role: Role = viewRole\(netSt\.admin, id, session\.adminAsUser\);/.test(sh) && /setSession\(\{ role, adminAsUser: view === 'user' \? uid : undefined \}\);/.test(sh) && /const want = isAdminAccount \? linkView\(link\.screen\) : null;/.test(sh), 'AV1/AV3/AV7) switching is remembered on this phone and alerts switch to the right side');
+      ok(/title=\{L\.t\('avUseNormal'\)\} onPress=\{\(\) => app\.switchView\('user'\)\}/.test(ma) && /\{app\.isAdminAccount \? \(\s*<Pressable onPress=\{\(\) => app\.switchView\('admin'\)\}/.test(mme) && /\{pending \? <Badge n=\{pending\} \/> : null\}/.test(mme), 'AV1/AV2) Admin > Settings has "Use the app as a normal user"; Me shows "Admin" (with the number) only for the Admin account');
+      ok(/app\.isAdminAccount && app\.session\.role !== 'admin' \? search\.items\.filter\(\(it\) => publicVisible\(db, it, me\)\)/.test(mh), 'AV4) Home and search in the normal app filter out extra rows the server sends an Admin');
+      ok(/isSelf \? <View/.test(mr) && /avOwnReport/.test(mr) && /r\.status === 'open' && !isSelf/.test(mr), 'AV8) a report about the Admin\'s own account shows "This is your own account", and the Admin still cannot act on himself');
+      ok(L.t('avUseNormal', 'en') === 'Use the app as a normal user' && L.t('avUseNormal', 'ar') === 'استخدام التطبيق كمستخدم عادي' && L.t('avAdminPanel', 'en') === 'Admin' && L.t('avAdminPanel', 'ar') === 'لوحة المشرف' && L.t('avOwnReport', 'en') === 'This is your own account' && L.t('avOwnReport', 'ar') === 'هذا البلاغ عن حسابك', 'AV) the new texts in English and Arabic');
+      ok(!/adminAsUser|isAdminAccount|avAdminPanel/.test(file('src/screens/item.tsx') + file('src/screens/chat.tsx') + file('src/screens/seller.tsx')) && /const mine = app\.session\.userId === u\.id \|\| app\.session\.role === 'admin';/.test(mme), 'AV6/AV9) other people never see that this account is the Admin; in the normal app the Admin has no Admin buttons on posts or profiles (they follow the view, not the account)');
+      ok(!/is_admin|admins/.test(file('src/core/adminView.ts')) && file('supabase/setup.sql') === file('supabase/migrations/20261224000000_marketplace.sql'), 'AV9) setup.sql did not change for this: the server checks stay as they are');
+    }
+    // Display bugs: the closed page's shadow on the edge, and the status bar over post photos.
+    {
+      const st = file('src/core/stack.tsx');
+      ok(/const timers = useRef\(new Map<string, ReturnType<typeof setTimeout>>\(\)\);/.test(st) && /useEffect\(\(\) => \(\) => \{ timers\.current\.forEach\(\(t\) => clearTimeout\(t\)\); timers\.current\.clear\(\); \}, \[\]\);/.test(st) && !/return \(\) => clearTimeout\(h\);/.test(st), 'S1) one timer per closed page, cleared only when the whole app view is removed (another page opening or closing never cancels it)');
+      ok(/shadowOpacity: depth === 0 && moving && !outside \? shadowMax : 0/.test(st) && /shadowOpacity: outside \? 0 : shadowMax, opacity: outside \? 0 : 1/.test(st), 'S1) the shadow is drawn only while a page moves, never on a page that stands still or is fully outside the screen (both edges, English and Arabic)');
+      ok(/<PageActiveCtx\.Provider value=\{false\}>\{children\}<\/PageActiveCtx\.Provider>/.test(st) && /const active = usePageActive\(\); \/\/ a page that is closing runs no timers/.test(file('src/ui/kit.tsx')) && /const pageActive = usePageActive\(\);/.test(file('src/screens/chat.tsx')) && /const pageActive = usePageActive\(\); \/\/ never from a page that is closing/.test(file('src/core/useAlertsRead.ts')), 'S1) a page that is closing does not load, mark chats or alerts as read, or run timers');
+      const it = file('src/screens/item.tsx');
+      ok(/\{onTop \? <StatusBar style=\{C\.dark \|\| overPhoto \? 'light' : 'dark'\} \/> : null\}/.test(it) && /stopOpacity="0\.45"/.test(it) && /const overPhoto = photos\.length > 0 && scrollY < photoH - insets\.top - 8;/.test(it) && /const onTop = usePageOnTop\(\);/.test(it), 'S2) post page: soft dark gradient on the photo and white status bar icons over it; dark icons after scrolling to the white part; always white in Dark; the normal style comes back when leaving (only the page on top sets it)');
+    }
     // No text key is written twice in different tables (a later one would silently replace the first).
     const seen = {};
     fsx.readdirSync(path.join(root, 'src')).filter((x) => /^strings\d*\.ts$|^i18n\.ts$/.test(x)).forEach((x) => { for (const m of file('src/' + x).matchAll(/^  ([a-zA-Z0-9_]+): \{ en:/gm)) (seen[m[1]] = seen[m[1]] || []).push(x); });
     const twice = Object.keys(seen).filter((k) => seen[k].length > 1 && seen[k].includes('strings13.ts'));
     ok(twice.length === 0, 'no new text replaces an older one by mistake' + (twice.length ? ': ' + twice.join(', ') : ''));
+  })();
+
+  // ---------- the red number like Apple's, and the price tag for "My posts" ----------
+  (() => {
+    const file = (p) => require('fs').readFileSync(path.join(__dirname, '..', p), 'utf8');
+    const a = file('src/screens/alertsui.tsx');
+    const badge = a.slice(a.indexOf('export function Badge('), a.indexOf('export const badgeSpot'));
+    ok(/BADGE_RED = '#FF3B30'/.test(a) && /backgroundColor: BADGE_RED/.test(badge) && !/borderWidth|borderColor|shadow/i.test(badge), 'badge: one plain #FF3B30 shape, no border, ring or shadow (same in Light and Dark)');
+    ok(/BADGE_H = 19/.test(a) && /width: one \? BADGE_H/.test(badge) && /borderRadius: BADGE_H \/ 2/.test(badge) && /paddingHorizontal: one \? 0 : 5\.5/.test(badge), 'badge: 19 high, a 19 x 19 circle for one digit, a pill with 5.5 px each side for more');
+    ok(/fontSize: 13/.test(badge) && /fontWeight: '400'/.test(badge) && /color: '#FFFFFF'/.test(badge) && /includeFontPadding: false/.test(badge) && /allowFontScaling=\{false\}/.test(badge) && /'System'/.test(badge) && /apple-system/.test(badge), 'badge number: white 13 regular, system font (not the Arabic font), no font padding, does not grow with large text');
+    const bt = (n) => (n > 99 ? '99+' : String(Math.max(0, Math.floor(n))));
+    ok(/n > 99 \? '99\+' : String\(/.test(a) && [1, 9, 12, 99, 120].map(bt).join(',') === '1,9,12,99,99+', 'badge text: digits 0-9 (also in Arabic), "99+" at most');
+    const sh = file('src/core/Shell.tsx');
+    ok(/badgeSpot\(23, L\.rtl\)/.test(sh) && /badgeSpot\(22, L\.rtl\)/.test(a) && /\[rtl \? 'right' : 'left'\]/.test(a), 'badge sits on the top corner of the bell and Chats icons, the other side in Arabic');
+    ok(/backgroundColor: BADGE_RED \}\} \/> : null/.test(sh) && !/backgroundColor: C\.brown \}\} \/> : null/.test(sh), 'the small dot on other tabs: the same red, no border');
+    const ic = file('src/ui/Icon.tsx');
+    ok(ic.includes('M12.6 4H18.5A1.5 1.5 0 0 1 20 5.5V11.4a2 2 0 0 1-.6 1.4l-6.6 6.6a2 2 0 0 1-2.8 0L4.6 14a2 2 0 0 1 0-2.8l6.6-6.6A2 2 0 0 1 12.6 4z') && /cx=\{16\} cy=\{8\} r=\{1\.1\}/.test(ic), 'price tag icon: the given path and a small dot at 16, 8');
+    const reg = file('src/screens/registry.ts');
+    ok(/id: 'myPosts', title: \{ en: 'My posts', ar: 'منشوراتي' \}, icon: 'priceTag'/.test(reg) && /id: 'adminPosts'[^\n]*icon: 'grid'/.test(reg), '"My posts" uses the price tag (bottom bar and side menu); the Admin posts tab keeps its icon');
+    const home = /home: \(c\) => <Path d="([^"]+)"/.exec(ic)[1], chat = /chat: \(c\) => <Path d="([^"]+)"/.exec(ic)[1];
+    ok((home.match(/a2 2/g) || []).length >= 3 && (chat.match(/a2 2/g) || []).length >= 4, 'Home and Chats icons have slightly rounded corners');
   })();
 
   // ---------- j) no unfilled {...} text anywhere (Arabic and English) ----------

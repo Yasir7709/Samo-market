@@ -24,6 +24,8 @@ import { AreaSheet, statusLabel } from './shared';
 import { StoresSoon } from './msoon';
 import { BellBtn } from './alertsui';
 import { openSell } from '../core/loginGate';
+import { publicVisible } from '../core/adminView';
+import { useAccountLoading } from '../core/useAccountLoading';
 
 export function MarketHome(props: ScreenProps) {
   const app = useApp();
@@ -106,7 +108,8 @@ function useDebounced<T>(v: T, ms: number): T {
 function ListState({ search, filtered }: { search: SearchState; filtered: boolean }) {
   const app = useApp();
   const L = useL();
-  if (search.loading && !search.items.length) {
+  const accountLoading = useAccountLoading();
+  if ((search.loading || accountLoading) && !search.items.length) {
     return (
       <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}>
         <ActivityIndicator color={C.primary} />
@@ -143,7 +146,7 @@ function ItemsBrowse({ f, setF, search }: { f: Filters; setF: (f: Filters) => vo
   const [typing, setTyping] = useState(false);
   const [fOpen, setFOpen] = useState(false);
   const set = (p: Partial<Filters>) => setF({ ...f, ...p });
-  const list = search.items;
+  const list = app.isAdminAccount && app.session.role !== 'admin' ? search.items.filter((it) => publicVisible(db, it, me)) : search.items;
   const near = f.area ? list : list.filter((x) => x.area === app.session.area);
   const other = f.area ? [] : list.filter((x) => x.area !== app.session.area);
   const recents = (me && db.recentSearches?.[me]) || [];

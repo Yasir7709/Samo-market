@@ -34,6 +34,8 @@ import type { ScreenProps } from './registry';
 import { AreaSheet, ItemRow } from './shared';
 import { UserAvatar } from '../ui/UserAvatar';
 import { joinIso } from '../data/alerts';
+import { adminPendingCount } from '../core/adminView';
+import { Badge } from './alertsui';
 
 function Row({ icon, title, sub, onPress }: { icon: IconName; title: string; sub?: string; onPress: () => void }) {
   const L = useL();
@@ -118,8 +120,17 @@ export function Me2(_: ScreenProps) {
     repo.deleteAccount(u.id);
     logout();
   };
+  const pending = app.isAdminAccount ? adminPendingCount(db) : 0;
   return (
     <Screen header={<Header title={L.t('profile')} />}>
+      {app.isAdminAccount ? (
+        <Pressable onPress={() => app.switchView('admin')} accessibilityRole="button" accessibilityLabel={pending ? `${L.t('avAdminPanel')} (${pending})` : L.t('avAdminPanel')} style={({ pressed }) => ({ flexDirection: L.row, alignItems: 'center', gap: 12, backgroundColor: C.selBg, borderRadius: 12, padding: 14, marginBottom: 12, opacity: pressed ? 0.8 : 1 })}>
+          <Icon name="shield" size={22} color={C.primary} />
+          <View style={{ flex: 1 }}><T size={16} w="b">{L.t('avAdminPanel')}</T></View>
+          {pending ? <Badge n={pending} /> : null}
+          <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
+        </Pressable>
+      ) : null}
       <Pressable onPress={() => app.push('editProfile')}>
         <Card>
           <View style={{ flexDirection: L.row, alignItems: 'center', gap: 14 }}>

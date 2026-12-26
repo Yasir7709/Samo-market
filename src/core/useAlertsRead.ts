@@ -7,9 +7,12 @@ import { alertsFor } from '../data/alerts';
 import { alertsApi } from '../data/privacy';
 import { useDB } from '../data/repo';
 import { useApp } from './ctx';
+import { usePageActive } from './stack';
 
-export function useAlertsRead(what: { chatId?: string; itemId?: string; ticketId?: string; saleId?: string }, active = true) {
+export function useAlertsRead(what: { chatId?: string; itemId?: string; ticketId?: string; saleId?: string }, on = true) {
   const app = useApp();
+  const pageActive = usePageActive(); // never from a page that is closing
+  const active = on && pageActive;
   const db = useDB();
   const me = app.session.userId;
   useEffect(() => {

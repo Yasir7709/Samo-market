@@ -15,6 +15,7 @@ import { problemCode } from '../errors';
 import { publicUrl } from './photos';
 import { noteSource, rememberTranslation } from '../../core/translate';
 import { setWordList } from '../offensive';
+import { mergeCached, mergeLoaded } from './merge';
 
 // ---------------------------------------------------------------- status (loading, error, offline)
 export type ErrKind = ReturnType<typeof errorKind>;
@@ -308,13 +309,22 @@ export async function withPostRows(found: any[], into?: DB): Promise<Item[]> {
 }
 
 let loading: Promise<void> | null = null;
-/** Load everything this person may see (and, for Admin, the Admin lists). */
+let loadingFor: string | null = null;
+/**
+ * Load everything this person may see (and, for Admin, the Admin lists). The result is MERGED into the current data
+ * (merge.ts): posts the Home list loaded meanwhile, new messages and alerts, and messages waiting to be sent are kept.
+ * If the account changed while loading, the result is thrown away (never mixed between accounts).
+ */
 export function loadAll(): Promise<void> {
-  if (loading) return loading;
-  loading = (async () => {
+  if (loading && loadingFor === status.me) return loading;
+  loadingFor = status.me;
+  const mine = (loading = (async () => {
     const me = status.me;
     if (!me) return;
     if (status.phase !== 'ready') setNet({ phase: 'loading' });
+    // What was on the phone when loading started (to tell "new meanwhile" from "removed on the server").
+    const chatsAtStart = new Set(state.db.chats.map((ch) => ch.id));
+    const savedAtStart = new Set(side.saved);
     try {
       const c = sb();
       const [isAdmin, cats, settings, myProf, myPriv, blocks, chatsRows, myPosts, saved, salesRows, priceRows, ratings, notes, searches, interest, holds, moderation, phones] = await Promise.all([
@@ -350,7 +360,13 @@ export function loadAll(): Promise<void> {
         offers.push(...(await rows(c.from('offers').select('*').in('chat_id', part))));
       }
       await fetchMessageTranslations(msgs);
-      side.saved = new Set(saved.map((x) => x.post_id));
+      // Saved items: the server's list, plus what the person saved or unsaved while it was loading.
+      {
+        const server = new Set(saved.map((x) => x.post_id));
+        side.saved.forEach((id) => { if (!savedAtStart.has(id)) server.add(id); });
+        savedAtStart.forEach((id) => { if (!side.saved.has(id)) server.delete(id); });
+        side.saved = server;
+      }
       side.holds = new Map(holds.map((h) => [h.post_id, { buyerId: h.buyer_id, until: ms(h.until) }]));
       side.offers = new Map(offers.map((o) => [o.id, { amount: Number(o.amount), status: o.status, postId: o.post_id, chatId: o.chat_id, from: o.from_id, at: ms(o.answered_at ?? o.created_at) }]));
 
@@ -409,9 +425,16 @@ export function loadAll(): Promise<void> {
       putUsers(d, await fetchProfiles(people));
 
       if (isAdmin) await loadAdmin(d);
-      // Items again, now that sales and chats are known (sold links, accepted offers).
-      d.items = d.items.map((it) => (side.posts.has(it.id) ? toItem(side.posts.get(it.id), d) : it));
-      state.db = d;
+      // The account changed while loading: throw this away (never mix data between accounts).
+      if (status.me !== me) return;
+      // Merge into the CURRENT data (not over it from the older copy).
+      const merged = mergeLoaded(state.db, d, {
+        chatsAtStart, gone: d.savedGone ?? [], hasRow: (id) => side.posts.has(id),
+        blocked: d.users.find((u) => u.id === me)?.blocked ?? [],
+      });
+      // Posts again from their newest server row, now that sales and chats are known (sold links, accepted offers).
+      merged.items = merged.items.map((it) => (side.posts.has(it.id) ? toItem(side.posts.get(it.id), merged) : it));
+      state.db = merged;
       scheduleSave();
       emit();
       setNet({ phase: 'ready', error: undefined, offline: false });
@@ -421,9 +444,9 @@ export function loadAll(): Promise<void> {
       setNet({ phase: state.db.items.length || state.db.chats.length ? 'ready' : 'error', error: k, offline: k === 'offline' });
     }
   })().finally(() => {
-    loading = null;
-  });
-  return loading;
+    if (loading === mine) { loading = null; loadingFor = null; }
+  }));
+  return mine;
 }
 
 /** Admin lists: all people (with private details), all reports, recent posts and Admin actions. */
@@ -723,26 +746,35 @@ const cacheKey = (me: string) => `village-server-cache-${me}`;
 /** Signed in: show the saved copy at once (works offline), then load fresh data and go live. */
 export async function startFor(me: string) {
   if (status.me === me && status.phase !== 'signedOut') return;
+  const was = status.me;
   stopLive();
-  side.photos.clear(); side.holds.clear(); side.offers.clear(); side.saved.clear(); side.posts.clear(); side.moderation.clear(); side.phones.clear(); side.chatStates.clear();
+  if (was && was !== me) {
+    // Another account was signed in: nothing of it may stay, not even for a moment.
+    side.photos.clear(); side.posts.clear();
+    state.db = emptyDb(state.db);
+    state.db.drafts = {};
+    emit();
+  }
+  // Coming from a visitor: the posts already on Home stay (they are public; Home loads them again for this person).
+  side.holds.clear(); side.offers.clear(); side.saved.clear(); side.moderation.clear(); side.phones.clear(); side.chatStates.clear();
   setNet({ me, phase: 'loading', error: undefined });
   storage.key = cacheKey(me);
   try {
     const raw = await AsyncStorage.getItem(cacheKey(me));
+    if (status.me !== me) return; // signed out (or another account) meanwhile
     if (raw) {
+      // The saved copy of THIS account, merged with what is already on the phone (Home posts loaded meanwhile stay).
       const saved = JSON.parse(raw) as DB;
-      state.db = { ...emptyDb(saved), ...saved, stores: [], orders: [] };
+      state.db = mergeCached(state.db, { ...emptyDb(saved), ...saved });
       emit();
       setNet({ phase: 'ready' });
-    } else {
-      state.db = emptyDb(state.db);
-      emit();
     }
   } catch {
-    state.db = emptyDb();
+    // no saved copy: the data comes from loadAll
   }
-  await loadAll();
+  // Live updates first, so a message or alert that arrives while loading is not lost (it is merged in).
   startLive();
+  await loadAll();
 }
 export function signedOut() {
   stopLive();

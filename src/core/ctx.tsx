@@ -18,6 +18,8 @@ export type Session = {
   seen: string[]; // notice ids already shown
   pendingPhone?: string;
   storeId?: string; // which of my stores I am managing
+  /** The Admin account that chose "Use the app as a normal user" on this phone (remembered; empty = Admin pages). */
+  adminAsUser?: string;
 };
 
 export type ConfirmRequest = { title: string; text?: string; yes: string; no?: string; danger?: boolean };
@@ -46,6 +48,10 @@ export type AppCtx = {
   confirm: (c: ConfirmRequest) => Promise<boolean>;
   /** Wide screen (Android tablet) layout. */
   wide: boolean;
+  /** This account is the Admin (in either view). Never shown to other people. */
+  isAdminAccount: boolean;
+  /** Admin only: switch between the Admin pages and the normal app (then open a page). */
+  switchView: (view: 'admin' | 'user', then?: { name: string; params?: Record<string, any> }, tab?: string) => void;
 };
 
 export const Ctx = createContext<AppCtx | null>(null);

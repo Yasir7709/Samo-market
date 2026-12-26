@@ -57,6 +57,7 @@ export function AdminReports3(_: ScreenProps) {
               <T size={12} color={C.sub}>{lineOf(by?.name ? L.t('rpBy', { n: iso(by.name) }) : undefined, ago(r.at, L.lang))}</T>
               {r.status !== 'open' ? <T size={12} w="s" color={C.primary}>{lineOf(L.t(reportStatusKey(r.status) as any), r.closedNote, r.closedAt ? dateLabel(r.closedAt, L.lang) : undefined)}</T> : null}
               {g?.waitingLong ? <T size={12} w="b" color={C.brown}>{`⏱ ${L.t('rpWaiting')}`}</T> : null}
+              {who?.id === app.session.userId ? <T size={12} w="b" color={C.brown}>{L.t('avOwnReport')}</T> : null}
             </View>
             {n > 1 ? <View style={{ minWidth: 28, height: 28, borderRadius: 14, backgroundColor: C.brown, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}><T size={13} w="b" color={C.onDanger}>{String(n)}</T></View> : null}
             <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
@@ -165,6 +166,7 @@ export function AdminReport({ params }: ScreenProps) {
   const t0 = totalSold(db, who?.id ?? '');
   return (
     <Screen header={<Header title={L.t('rpTitle')} sub={L.t(reportStatusKey(r.status) as any)} />}>
+      {isSelf ? <View style={{ backgroundColor: C.notice, borderWidth: 1, borderColor: C.noticeLine, borderRadius: 12, padding: 12, marginBottom: 12 }}><T size={15} w="b">{L.t('avOwnReport')}</T></View> : null}
       {/* What was reported */}
       <T size={14} w="b" color={C.sub} style={{ marginBottom: 6 }}>{L.t('rpWhat')}</T>
       {it ? (

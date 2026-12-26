@@ -87,6 +87,64 @@ Help and Terms show your new terms exactly, in both languages (numbered headings
 13. **Messages:** empty messages (no text and no photo) are refused; alerts show prices like "SAR 300".
 Each point has its own checks in `supabase/tests/security_check.sql` (223 checks in total) and in the app tests (245); the old faulty rules for points 1 and 7 were put back on purpose in a test copy and the checks caught them.
 
+### Admin as a normal user, Home posts after login, page shadow, status bar (27 December 2026)
+`setup.sql` did not change, and nothing was run on your Supabase. No function needs to be deployed again.
+
+**The Admin can use the app as a normal person**
+- Admin → Settings has "Use the app as a normal user" / "استخدام التطبيق كمستخدم عادي". It opens the normal app with the same account (Home, Chats, +, My posts, Me).
+- In Me, only for the Admin account, "Admin" / "لوحة المشرف" is shown at the top. It goes back to the Admin pages and shows the number of open reports (one per person or post), open tickets and posts waiting for review.
+- The choice is remembered on this phone. The first login opens the Admin pages as before.
+- In the normal app the Admin sees what everyone sees:
+  - Admin buttons follow the view, not the account.
+  - Home and search filter out hidden or removed posts and posts of suspended people, even if the server sends them to an Admin.
+  - No normal page shows other people's private details.
+- Other people never see that this account is the Admin. Normal users never see the switch.
+- Tapping alerts: "New report" and ticket alerts switch to the Admin pages; chat, offer, hold and post alerts switch to the normal app. Each opens the right page.
+- A report about the Admin's own account or post shows "This is your own account" / "هذا البلاغ عن حسابك". The Admin still can't act on himself; the server checks this too.
+
+**Home posts disappearing after login (fixed)**
+- `loadAll()` now merges into the current data instead of putting an older copy back. Merged in: posts and sellers from Home, new messages and alerts, saved items and messages waiting to be sent. The newest row wins.
+- A chat or post the server says is gone does not come back. Posts of blocked people never show.
+- `startFor()` merges the saved copy the same way.
+- Live updates start before the first load, so nothing that arrives during loading is missed.
+- Another account signing in clears the first account's data at once. A load still running for an earlier account is thrown away.
+- Home search now uses the logged-in person (`viewer` added to the hook's list). An answer started for an earlier person is ignored.
+- An empty Home, Chats or My posts while the account loads shows "Loading…", not "Nothing here yet".
+- Test: `node scripts/loading-test.js /tmp/vm` (22 checks) runs the real `startFor` and `loadAll` with a stand-in server and answers in different orders:
+  - Home first or account data first, plus 15 random orders;
+  - visitor then login;
+  - a message and an alert arriving during loading;
+  - coming back from the background;
+  - logging out and in with another account, and switching while the first account is still loading;
+  - blocked people.
+  The old code fails 5 of these checks.
+
+**Shadow on the edge of every page (fixed)**
+- Every closed page has its own timer and is always removed after its slide-out. Timers are cleared only when the whole app view goes away.
+- The shadow shows only while a page moves, never on a still or off-screen page (both edges, English and Arabic).
+- A closing page does not load, mark chats or alerts as read, or run timers.
+- Test: `node scripts/stack-test.js` (5 checks, exact timing). The old timer fails 3 of them.
+- The click-through test also opens and closes 10 pages quickly in English and Arabic and finds no page or shadow left. In the web preview it passes with the old timer too, so it is only a general check.
+
+**Status bar over post photos**
+- The post page has a soft dark gradient at the top of the photo and white status bar icons while the photo is behind them.
+- After scrolling to the white part the icons turn dark; in Dark mode they stay white.
+- Leaving the page restores the normal style. Only the page on top sets it.
+
+**Red number like Apple's, and a price tag for "My posts"**
+- The red number on the bell and on Chats is one plain red shape (#FF3B30, the same in Light and Dark): no border, ring or shadow. It is 19 high: a circle for one digit, a pill with 5.5 px on each side for more, "99+" at most.
+- The number is white, size 13, regular, in the middle, in the phone's own font (San Francisco on iPhone), always 0-9. It does not grow with large text.
+- It sits on the top corner of the icon (the other side in Arabic), is never cut off and never touches "+". The small dot on other tabs is the same red.
+- "My posts" (bottom bar and tablet side menu) has a price tag icon. Home and Chats have slightly rounded corners. "+" and the Admin tabs are unchanged.
+- Preview only (demo, web): `?badgeN=12` shows that number, `?textScale=1.35` makes the text larger like "Larger Text". `node scripts/badge-sheet.js shots/r24/badge-sheet.png` makes one picture of 1, 9, 12 and 120 in English and Arabic, Light and Dark, normal and large text.
+
+**Tests**
+- App tests: 451.
+- Click-through: 55 steps, including the red number (1, 9, 12, 120 on the bell and Chats, measured: colour, size, middle, corner, not cut off, not touching "+", same size with large text),  including the Admin switch in English light and Arabic dark, 10 quick page opens and closes, and the status bar on two photos, after scrolling, after going back, and in Dark mode.
+- Security checks: 492.
+
+**Not tested on a real phone:** the status bar icons and the page shadow on a real iPhone (the web preview has no status bar and gets the timing differently), a real login on your server, and the Admin switch on a phone.
+
 ### Profile photos, Admin reports, better alerts and small bugs (27 December 2026)
 Nothing was run on your real Supabase. No keys or passwords are in the project.
 
@@ -656,7 +714,7 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - Server functions: `node scripts/functions-test.js`: 29/29 (send-push token reuse, retries and safe logs; translate and apple-auth refuse a missing, wrong or expired login).
 - TestFlight upload step: `node scripts/workflow-test.js`: 8/8 (a failed upload fails the step).
 - Google sign-in and the Apple button: `node scripts/google-test.js`: 33/33 (no keys, nothing sent anywhere).
-- Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 28/28 (Supabase answered on this computer).
-- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts src/data/alerts.ts src/data/moderation.ts src/ui/avatarMath.ts src/data/adminActions.ts src/data/avatar.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 427/427.
+- Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 55/55 (Supabase answered on this computer).
+- Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts src/data/alerts.ts src/data/moderation.ts src/ui/avatarMath.ts src/data/adminActions.ts src/data/avatar.ts src/core/adminView.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 451/451. Account loading: `node scripts/loading-test.js /tmp/vm` (22). Page closing: `node scripts/stack-test.js` (5).
 - `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).
 - Web preview: `npm run build`. The three-phone preview and links with a demo account (`?as=u_user1`) or `?data=demo` use demo data; `?single&as=none` shows the real login.

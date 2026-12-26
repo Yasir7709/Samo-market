@@ -11,7 +11,7 @@ import { isServer } from './mode';
 import { useDB } from './api';
 import type { Item } from './types';
 import { errorKind, sb } from './server/client';
-import { visitorPosts, withPostRows, type ErrKind } from './server/sync';
+import { net, visitorPosts, withPostRows, type ErrKind } from './server/sync';
 
 const PAGE = 20;
 
@@ -42,8 +42,12 @@ export function usePostSearch(f: Filters, viewer: string | null, enabled = true)
   const key = JSON.stringify(f);
   const run = useRef(0);
 
+  // The person this list is for: after logging in or out the list is loaded again for the new person, and an answer
+  // that started for the earlier person is ignored (never shown, never kept).
   const fetchPage = useCallback(async (offset: number, mode: 'first' | 'more' | 'refresh') => {
     const my = ++run.current;
+    const forViewer = viewer;
+    const stale = () => my !== run.current || (net().me ?? null) !== (forViewer ?? null);
     if (mode === 'first') setLoading(true);
     if (mode === 'more') setMore(true);
     if (mode === 'refresh') setRefreshing(true);
@@ -61,14 +65,15 @@ export function usePostSearch(f: Filters, viewer: string | null, enabled = true)
         });
         if (e) throw e;
         rows = (data ?? []) as any[];
+        if (stale()) return;
         await withPostRows(rows);
       }
-      if (my !== run.current) return;
+      if (stale()) return;
       setIds((old) => (offset === 0 ? rows.map((r) => r.id) : [...old, ...rows.map((r) => r.id).filter((id) => !old.includes(id))]));
       setHasMore(rows.length === PAGE);
       setError(null);
     } catch (e) {
-      if (my === run.current) setError(errorKind(e));
+      if (!stale()) setError(errorKind(e));
     } finally {
       if (my === run.current) {
         setLoading(false);
@@ -76,7 +81,7 @@ export function usePostSearch(f: Filters, viewer: string | null, enabled = true)
         setRefreshing(false);
       }
     }
-  }, [key]);
+  }, [key, viewer]);
 
   useEffect(() => {
     if (!server || !enabled) return;

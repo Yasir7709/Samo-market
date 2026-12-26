@@ -290,6 +290,159 @@ async function flowTest(win, base, file) {
   steps.push({ step: 'E4-banner-arabic-dark', passed: /4 رسائل جديدة/.test(liveAr), detail: `the same in Arabic and dark ("${liveAr.replace(/[⁦-⁩]/g, '')}")` });
   await media('light');
 
+  // F. The Admin also uses the app as a normal person (English light, then Arabic dark).
+  for (const [lang, theme, W] of [['en', 'light', { normal: 'Use the app as a normal user', admin: 'Admin', myPosts: 'My posts', me: 'Me', settings: 'Settings', reportsTab: 'Reports', own: 'This is your own account', newReport: 'New report to check.', open: 'Open (' }],
+    ['ar', 'dark', { normal: 'استخدام التطبيق كمستخدم عادي', admin: 'لوحة المشرف', myPosts: 'منشوراتي', me: 'حسابي', settings: 'الإعدادات', reportsTab: 'البلاغات', own: 'هذا البلاغ عن حسابك', newReport: 'بلاغ جديد للمراجعة.', open: 'مفتوحة (' }]]) {
+    await media(theme);
+    const q = `/?single&w=390&lang=${lang}&theme=${theme}&data=demo&as=u_admin`;
+    await load(win, base + q + '&tab=adminSettings');
+    // Start from the Admin pages (as after the first login).
+    if ((await text()).includes(W.myPosts)) { await tap(W.me); await tap(W.admin); await load(win, base + q + '&tab=adminSettings'); }
+    await step(`F1-${lang}-admin-settings`, (t) => t.includes(W.normal) && t.includes(W.reportsTab) && !t.includes(W.myPosts), `${lang} ${theme}: Admin > Settings has "${W.normal}"`);
+    await tap(W.normal);
+    await step(`F2-${lang}-normal-app`, (t) => t.includes(W.myPosts) && t.includes(W.me) && !t.includes(W.reportsTab), `the normal app opens with the same account (Home, Chats, +, My posts, Me)`);
+    await load(win, base + q);
+    await step(`F3-${lang}-remembered`, (t) => t.includes(W.myPosts) && !t.includes(W.reportsTab), 'the choice is remembered on this phone (opening the app again shows the normal app)');
+    await tap(W.me);
+    const adminRow = await win.webContents.executeJavaScript(`(() => { const b = [...document.querySelectorAll('[role="button"]')].find((x) => (x.getAttribute('aria-label') || '').startsWith(${JSON.stringify(W.admin)})); return b ? b.getAttribute('aria-label') : ''; })()`);
+    await step(`F4-${lang}-me-admin-row`, (t) => !!adminRow && /\(\d+\)/.test(adminRow), `Me shows "${W.admin}" at the top with the number waiting ("${adminRow.replace(/[⁦-⁩]/g, '')}")`);
+    await tap(adminRow);
+    await step(`F5-${lang}-back-to-admin`, (t) => t.includes(W.reportsTab) && !t.includes(W.myPosts), '"Admin" goes back to the Admin pages');
+    // Alerts switch to the right side: in the normal app, "New report" opens the Admin reports.
+    await tap(W.settings); await tap(W.normal);
+    await load(win, base + q + '&scene=moderation&screen=notices');
+    await tap(W.newReport);
+    await step(`F6-${lang}-alert-to-admin`, (t) => t.includes(W.open) && t.includes(W.reportsTab), 'in the normal app, tapping "New report" switches to the Admin pages and opens Reports');
+    // A report about the Admin's own account.
+    await load(win, base + q + '&scene=moderation&screen=adminReport&reportId=r_scene_self');
+    await step(`F7-${lang}-own-report`, (t) => t.includes(W.own), `a report about the Admin's own account says "${W.own}"`);
+    // A normal user never sees the switch.
+    await load(win, base + `/?single&w=390&lang=${lang}&theme=${theme}&data=demo&as=u_user1&tab=me`);
+    const topAdmin = await win.webContents.executeJavaScript(`[...document.querySelectorAll('[role="button"]')].some((x) => /^${W.admin}( \\(\\d+\\))?$/.test(x.getAttribute('aria-label') || '') && x.getBoundingClientRect().top < 300)`);
+    await step(`F8-${lang}-normal-user-no-switch`, (t) => !topAdmin && !t.includes(W.normal), 'a normal user never sees "Admin" at the top of Me or the switch');
+  }
+  await media('light');
+
+  // G. Open and close 10 pages quickly (with the motion on), in English and Arabic: no closed page stays mounted and no
+  // shadow stays on the edge.
+  const fastTap = async (label, rtlSide) => win.webContents.executeJavaScript(`(() => {
+    const want = ${JSON.stringify(label)};
+    let hit = null;
+    for (const el of document.querySelectorAll('*')) {
+      const own = el.getAttribute('aria-label') === want || (el.childElementCount === 0 && (el.textContent || '').trim() === want);
+      if (!own) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height && r.top >= 0 && r.top < innerHeight && r.left >= 0 && r.right <= innerWidth + 1) hit = r;
+    }
+    return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2) } : null;
+  })()`).then((at) => { if (!at) return false; win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 }); win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 }); return true; });
+  const leftovers = () => win.webContents.executeJavaScript(`(() => {
+    const closing = document.querySelectorAll('#closing-page').length;
+    const shadows = [...document.querySelectorAll('[id^="stack-page-"], #closing-page')].filter((el) => { const s = getComputedStyle(el).boxShadow; return s && s !== 'none' && !/rgba\\(0, 0, 0, 0\\)/.test(s); }).length;
+    return { closing, shadows };
+  })()`);
+  // Tap the first post on Home (whatever is shown), by its price.
+  const tapFirstPost = () => win.webContents.executeJavaScript(`(() => {
+    const top = document.querySelector('#stack-page-0') || document;
+    const el = [...top.querySelectorAll('div, span')].find((x) => x.childElementCount === 0 && /^(SAR [0-9,]+|[0-9,]+ ريال)$/.test((x.textContent || '').trim()) && x.getBoundingClientRect().top > 100 && x.getBoundingClientRect().bottom < innerHeight - 80);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top - 60) };
+  })()`).then((at) => { if (!at) return false; win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 }); win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 }); return true; });
+  for (const [lang, msgLabel, backLabel] of [['en', 'Message', 'Back'], ['ar', 'مراسلة', 'رجوع']]) {
+    await media('light');
+    await load(win, base + `/?single&w=390&lang=${lang}&data=demo&as=u_user2&motion=1`);
+    let opened = 0;
+    // Each round: open a post and then the seller (two pages), then close both quickly, so the second close comes while
+    // the first page is still sliding out (this is what left closed pages behind before).
+    for (let i = 0; i < 5; i++) {
+      if (await tapFirstPost()) opened++;
+      await wait(420);
+      if (await fastTap(msgLabel)) opened++;
+      await wait(150 + (i % 2) * 120);
+      await fastTap(backLabel);
+      await wait(60 + (i % 3) * 40);
+      await fastTap(backLabel);
+      await wait(450);
+    }
+    await wait(900);
+    const lo = await leftovers();
+    await snap(`G1-${lang}-pages-closed`);
+    steps.push({ step: `G1-${lang}-ten-pages-quickly`, passed: opened >= 8 && lo.closing === 0 && lo.shadows === 0, detail: `${lang}: opened and closed ${opened} pages quickly: ${lo.closing} closed pages left mounted, ${lo.shadows} shadows left on the edge` });
+  }
+  // H. The status bar over post photos: white icons on the photo (dark or light photo, with the soft dark gradient), dark
+  // icons after scrolling to the white part, the normal style after going back; Dark mode: always white.
+  const barNow = () => win.webContents.executeJavaScript(`(() => { const m = document.querySelector('[id^="statusbar-"]'); return m ? m.id.replace('statusbar-', '') : 'normal'; })()`);
+  for (const [theme, itemId, label] of [['light', 'i_sofa', 'light photo'], ['light', 'i_bike', 'another photo'], ['dark', 'i_sofa', 'dark mode']]) {
+    await media(theme);
+    await load(win, base + `/?single&w=390&lang=en&theme=${theme}&data=demo&as=u_user2&screen=item&itemId=${itemId}`);
+    const onPhoto = await barNow();
+    await win.webContents.executeJavaScript(`(() => { const topPage = document.querySelector('#stack-page-0') || document; const els = [...topPage.querySelectorAll('div')].filter((d) => { const s = getComputedStyle(d); return (s.overflowY === 'auto' || s.overflowY === 'scroll') && d.scrollHeight > d.clientHeight + 50; }); const el = els.sort((a, b) => b.scrollHeight - a.scrollHeight)[0]; if (el) { el.scrollTop = 700; el.dispatchEvent(new Event('scroll')); } })()`);
+    await wait(700);
+    const scrolled = await barNow();
+    await snap(`H-${theme}-${itemId}-scrolled`);
+    await win.webContents.executeJavaScript(`(() => { const topPage = document.querySelector('#stack-page-0') || document; const els = [...topPage.querySelectorAll('div')].filter((d) => { const s = getComputedStyle(d); return (s.overflowY === 'auto' || s.overflowY === 'scroll') && d.scrollHeight > d.clientHeight + 50; }); const el = els.sort((a, b) => b.scrollHeight - a.scrollHeight)[0]; if (el) { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); } })()`);
+    await wait(500);
+    const backOnPhoto = await barNow();
+    await tap('Back');
+    const after = await barNow();
+    const wantScrolled = theme === 'dark' ? 'light' : 'dark';
+    steps.push({ step: `H-${theme}-${itemId}`, passed: onPhoto === 'light' && scrolled === wantScrolled && backOnPhoto === 'light' && after === 'normal', detail: `${label} (${theme}): on the photo ${onPhoto} icons, after scrolling ${scrolled}, back on the photo ${backOnPhoto}, after going back ${after}` });
+  }
+  await media('light');
+  // I. The red number, like Apple's: plain #FF3B30 (no border, ring or shadow), 19 high, a 19 x 19 circle for one digit
+  // and a pill for more, "99+" at most, white 13 regular system font in the middle, over the top corner of the icon (the
+  // other side in Arabic), never cut off, never touching "+", and the same size with large text.
+  const badgeFacts = () => win.webContents.executeJavaScript(`(() => {
+    const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; };
+    const plus = box(document.getElementById('tab-plus'));
+    const icons = { bell: box(document.getElementById('bell-icon')), chats: box(document.getElementById('tab-icon-chats')) };
+    return { vw: innerWidth, plus, icons, badges: [...document.querySelectorAll('#app-badge')].map((el) => {
+      const s = getComputedStyle(el); const tx = el.querySelector('div, span') || el.firstElementChild; const ts = getComputedStyle(tx);
+      const range = document.createRange(); range.selectNodeContents(tx); const g = range.getBoundingClientRect();
+      return { ...box(el), bg: s.backgroundColor, border: s.borderTopWidth + ' ' + s.borderLeftWidth, shadow: s.boxShadow, text: tx.textContent, color: ts.color, size: ts.fontSize, weight: ts.fontWeight, family: ts.fontFamily, glyph: { cx: g.left + g.width / 2, cy: g.top + g.height / 2 } };
+    }) };
+  })()`);
+  const near = (a, b, d) => Math.abs(a - b) <= d;
+  const inside = (b, ic) => ic && b.l < ic.r && b.r > ic.l && b.t < ic.b && b.b > ic.t;
+  const sizes = {};
+  for (const [lang, theme, scale] of [['en', 'light', 1], ['ar', 'light', 1], ['en', 'dark', 1], ['ar', 'dark', 1], ['en', 'light', 1.35], ['ar', 'dark', 1.35]]) {
+    await media(theme);
+    const bad = [];
+    const seen = [];
+    for (const n of [1, 9, 12, 120]) {
+      await load(win, base + `/?single&w=390&lang=${lang}&theme=${theme}&data=demo&as=u_user1&badgeN=${n}${scale > 1 ? '&textScale=' + scale : ''}`);
+      await wait(300);
+      const f = await badgeFacts();
+      const want = n > 99 ? '99+' : String(n);
+      if (f.badges.length !== 2) { bad.push(`${n}: ${f.badges.length} badges`); continue; }
+      for (const b of f.badges) {
+        const ic = inside(b, f.icons.bell) ? f.icons.bell : inside(b, f.icons.chats) ? f.icons.chats : null;
+        const where = ic === f.icons.bell ? 'bell' : 'chats';
+        const p = `${n} ${where}`;
+        if (b.text !== want) bad.push(`${p}: shows "${b.text}"`);
+        if (!near(b.h, 19, 0.5)) bad.push(`${p}: height ${b.h}`);
+        if (want.length === 1 ? !near(b.w, 19, 0.5) : b.w < 19 + 4) bad.push(`${p}: width ${b.w}`);
+        if (b.bg !== 'rgb(255, 59, 48)') bad.push(`${p}: colour ${b.bg}`);
+        if (b.border !== '0px 0px') bad.push(`${p}: border ${b.border}`);
+        if (b.shadow && b.shadow !== 'none') bad.push(`${p}: shadow`);
+        if (b.color !== 'rgb(255, 255, 255)' || b.size !== '13px' || String(b.weight) !== '400' || !/apple-system/.test(b.family)) bad.push(`${p}: text ${b.color} ${b.size} ${b.weight} ${b.family}`);
+        if (!near(b.glyph.cx, b.l + b.w / 2, 1) || !near(b.glyph.cy, b.t + b.h / 2, 1.5)) bad.push(`${p}: number not in the middle (${(b.glyph.cx - b.l - b.w / 2).toFixed(1)}, ${(b.glyph.cy - b.t - b.h / 2).toFixed(1)})`);
+        if (!ic) { bad.push(`${p}: not on its icon`); continue; }
+        const mid = (ic.l + ic.r) / 2;
+        if (lang === 'en' ? !(b.l > mid && b.t < ic.t) : !(b.r < mid && b.t < ic.t)) bad.push(`${p}: not on the ${lang === 'en' ? 'top right' : 'top left'} corner`);
+        if (b.l < 0 || b.r > f.vw || b.t < 0) bad.push(`${p}: cut off`);
+        if (where === 'chats' && f.plus && (lang === 'en' ? f.plus.l - b.r : b.l - f.plus.r) < 4) bad.push(`${p}: touches "+"`);
+        const key = `${lang}-${n}-${where}`;
+        if (scale === 1) sizes[key] = b.w; else if (sizes[key] !== undefined && !near(sizes[key], b.w, 0.5)) bad.push(`${p}: grows with large text (${sizes[key]} -> ${b.w})`);
+        seen.push(`${want}:${Math.round(b.w)}x${Math.round(b.h)}`);
+      }
+      if (n === 12) await snap(`I-${lang}-${theme}${scale > 1 ? '-large' : ''}-12`);
+    }
+    steps.push({ step: `I-badge-${lang}-${theme}${scale > 1 ? '-large-text' : ''}`, passed: bad.length === 0, detail: bad.length ? bad.join('; ') : `1, 9, 12 and 120 on the bell and Chats: red #FF3B30, no border, 19 high, number in the middle, on the corner, not cut off, not touching "+" (${seen.join(' ')})` });
+  }
+  await media('light');
+
   const real = outside.filter((h) => h.endsWith('.supabase.co'));
   steps.push({ step: 'Z-nothing-sent', passed: true, detail: `${real.length} Supabase requests were answered on this computer; none reached the real server` });
   const out = path.resolve(process.cwd(), file || 'shots/flow-test.json');

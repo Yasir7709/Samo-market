@@ -29,6 +29,8 @@ import { PhotoSheet } from './shared';
 import { UserAvatar } from '../ui/UserAvatar';
 import { useAlertsRead } from '../core/useAlertsRead';
 import { joinIso } from '../data/alerts';
+import { useAccountLoading } from '../core/useAccountLoading';
+import { usePageActive } from '../core/stack';
 
 /** Hours and minutes left, like "1:42". */
 export function hm(msLeft: number) {
@@ -139,6 +141,7 @@ export function Chats(_: ScreenProps) {
   const L = useL();
   const db = useDB();
   const app = useApp();
+  const accountLoading = useAccountLoading();
   const me = app.session.userId!;
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 15000); // the time left on holds stays right
@@ -151,7 +154,7 @@ export function Chats(_: ScreenProps) {
   const closed = list.filter((c) => chatStateOf(db, c) === 'closed');
   return (
     <Screen header={<Header title={L.t('chats')} />}>
-      {open.length ? open.map((c) => <ChatRow key={c.id} c={c} />) : !closed.length ? <Empty text={L.t('noChats')} icon="chat" /> : null}
+      {open.length ? open.map((c) => <ChatRow key={c.id} c={c} />) : !closed.length ? (accountLoading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : <Empty text={L.t('noChats')} icon="chat" />) : null}
       {closed.length ? (
         <>
           <T size={15} w="b" color={C.sub} style={{ marginTop: 20, marginBottom: 2 }}>{L.t('cClosedChats')}</T>
@@ -254,8 +257,10 @@ export function ChatThread({ params }: ScreenProps) {
   useInterval(() => tick((n) => n + 1), 1000);
   const [adminChat, setAdminChat] = useState<Chat | null>(null);
   const [missing, setMissing] = useState(false);
+  // A chat page that is closing (sliding out) loads nothing and marks nothing as read.
+  const pageActive = usePageActive();
   useEffect(() => {
-    if (!isServer()) return;
+    if (!isServer() || !pageActive) return;
     if (readOnly) adminReadChat(params.chatId).then((x) => { setAdminChat(x); if (!x) setMissing(true); }, (e) => { reportError(e); setMissing(true); });
     else if (!db.chats.some((x) => x.id === params.chatId)) refreshChat(params.chatId).then(() => setMissing(true));
   }, [params.chatId]);
@@ -266,7 +271,7 @@ export function ChatThread({ params }: ScreenProps) {
   // Server: first wait until the chat exists there (a new chat is made on the first tap on "Message"),
   // then ask whether it can be used. It never says who blocked whom, or why a post is paused.
   useEffect(() => {
-    if (!isServer() || readOnly) return;
+    if (!isServer() || readOnly || !pageActive) return;
     let live = true;
     (async () => {
       const real = await chatApi.ready(params.chatId);
@@ -286,12 +291,12 @@ export function ChatThread({ params }: ScreenProps) {
   // Opening the chat counts a new hold as seen (it was unread until opened).
   const holdStart = c ? chatHold(db, c)?.startedAt ?? 0 : 0;
   useEffect(() => {
-    if (c && !readOnly && holdStart && (c.readBy[me] ?? 0) < holdStart) chatApi.markRead(c.id, me);
+    if (c && !readOnly && pageActive && holdStart && (c.readBy[me] ?? 0) < holdStart) chatApi.markRead(c.id, me);
   }, [holdStart]);
   // Opening the chat marks all its alerts as read (the server does the same in mark_chat_read).
   useAlertsRead({ chatId: c?.id ?? params.chatId }, !readOnly);
   useEffect(() => {
-    if (c && !readOnly) repo.markRead(c.id, me);
+    if (c && !readOnly && pageActive) repo.markRead(c.id, me);
     setTimeout(() => sv.current?.scrollToEnd({ animated: false }), 50);
   }, [c?.messages.length]);
   useEffect(() => {

@@ -123,7 +123,7 @@ export function tabsFor(role: Role, store?: Store, open = false): TabDef[] {
     { id: 'home', title: { en: 'Home', ar: 'الرئيسية' }, icon: 'home' },
     { id: 'chats', title: { en: 'Chats', ar: 'المحادثات' }, icon: 'chat' },
     { id: 'sell', title: { en: 'Sell', ar: 'بيع' }, icon: 'plus', plus: 'postEdit' },
-    { id: 'myPosts', title: { en: 'My posts', ar: 'منشوراتي' }, icon: 'grid' },
+    { id: 'myPosts', title: { en: 'My posts', ar: 'منشوراتي' }, icon: 'priceTag' },
     ...(open ? [{ id: 'orders', title: { en: 'Orders', ar: 'طلباتي' }, icon: 'receipt' as IconName }] : []),
     me,
   ];

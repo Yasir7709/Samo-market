@@ -41,6 +41,10 @@ export const S13 = {
   avFailed: { en: 'The photo could not be saved. Try again.', ar: 'تعذّر حفظ الصورة. حاول مرة أخرى.' },
   avZoomIn: { en: 'Zoom in', ar: 'تكبير' },
   avZoomOut: { en: 'Zoom out', ar: 'تصغير' },
+  // The Admin can also use the app as a normal person.
+  avUseNormal: { en: 'Use the app as a normal user', ar: 'استخدام التطبيق كمستخدم عادي' },
+  avAdminPanel: { en: 'Admin', ar: 'لوحة المشرف' },
+  avOwnReport: { en: 'This is your own account', ar: 'هذا البلاغ عن حسابك' },
   avFileKept: { en: 'The photo was removed from the profile, but its file could not be deleted and may still be online. Try again later, or delete it in Supabase → Storage → post-photos.', ar: 'أُزيلت الصورة من الملف الشخصي، لكن تعذّر حذف ملفها وقد يبقى متاحًا على الإنترنت. حاول لاحقًا، أو احذفه من Supabase ← Storage ← post-photos.' },
   // Admin reports: ready reasons for actions.
   ar_scam: { en: 'Scam', ar: 'احتيال' },

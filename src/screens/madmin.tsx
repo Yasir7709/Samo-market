@@ -370,6 +370,7 @@ export function AdminSettings(_: ScreenProps) {
   };
   return (
     <Screen header={<Header title={L.t('mSettings')} sub={L.t('admin')} />}>
+      <Btn v="outline" icon="user" style={{ marginBottom: 14 }} title={L.t('avUseNormal')} onPress={() => app.switchView('user')} />
       <LangChips />
       {!server ? (
       <>

@@ -7,7 +7,7 @@ import { tapFeel } from '../core/haptics';
 import { hasContactInfo } from '../data/contact';
 import { hasOffensive } from '../data/offensive';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, Text, View } from 'react-native';
 import { clockNow } from '../core/clock';
 import { useApp, useL } from '../core/ctx';
 import { marketRepo, totalSold } from '../data/market';
@@ -27,6 +27,7 @@ import { countdown } from '../i18n';
 import { needLogin, openSell } from '../core/loginGate';
 import { UserAvatar } from '../ui/UserAvatar';
 import { useAlertsRead } from '../core/useAlertsRead';
+import { useAccountLoading } from '../core/useAccountLoading';
 
 /** After rating, My posts opens on "Sold". */
 export const postsSeg: { next: 'active' | 'hold' | 'sold' | null } = { next: null };
@@ -34,6 +35,7 @@ export function MyPosts2(_: ScreenProps) {
   const app = useApp();
   const L = useL();
   const db = useDB();
+  const accountLoading = useAccountLoading();
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 1000);
   const me = app.session.userId!;
@@ -55,7 +57,7 @@ export function MyPosts2(_: ScreenProps) {
               line2={it.hidden ? (it.hiddenBy === 'admin' ? L.t('mHiddenAdmin') : L.t('mHiddenStale')) : sale ? dateLabel(sale.at, L.lang) : ago(it.createdAt, L.lang)}
               tag={it.askedAt && !it.hidden ? L.t('mStillQ') : statusLabel(it, L)} />
           );
-        }) : <Empty text={L.t('noneHere')} />}
+        }) : accountLoading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : <Empty text={L.t('noneHere')} />}
       </View>
     </Screen>
   );

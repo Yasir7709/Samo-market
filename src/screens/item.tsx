@@ -10,7 +10,7 @@ import { blockedWith, sellerSuspended } from '../data/privacy';
 import { useBlockFlow } from './mprivacy';
 import { ensurePost, ensureUser } from '../data/server/sync';
 import { ActivityIndicator } from 'react-native';
-import { Linking, NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from 'react-native';
+import { Linking, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
 import { itemsSold, rating, repo, useDB } from '../data/repo';
@@ -25,6 +25,9 @@ import { needLogin } from './logingate';
 import type { ScreenProps } from './registry';
 import { UserAvatar } from '../ui/UserAvatar';
 import { useAlertsRead } from '../core/useAlertsRead';
+import { StatusBar } from 'expo-status-bar';
+import Svg, { Defs, LinearGradient as SvgGradient, Rect, Stop } from 'react-native-svg';
+import { usePageOnTop } from '../core/stack';
 
 export function ItemSummary({ it, sub }: { it: Item; sub?: string }) {
   const L = useL();
@@ -71,6 +74,9 @@ export function ItemPage({ params }: ScreenProps) {
     ensurePost(params.itemId).finally(() => setLooked(true));
   }, [params.itemId]);
   const [w, setW] = useState(app.width);
+  // The status bar over the photo (only the page on top, not one that is closing).
+  const onTop = usePageOnTop();
+  const [scrollY, setScrollY] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
   const blockFlow = useBlockFlow();
   const [, tick] = useState(0);
@@ -109,8 +115,12 @@ export function ItemPage({ params }: ScreenProps) {
     </View>
   );
 
+  const photoH = Math.round(w * 0.98) + insets.top;
+  const overPhoto = photos.length > 0 && scrollY < photoH - insets.top - 8;
   return (
-    <Screen pad={false} top={false} footer={footer}>
+    <Screen pad={false} top={false} footer={footer} onScrollY={setScrollY}>
+      {onTop ? <StatusBar style={C.dark || overPhoto ? 'light' : 'dark'} /> : null}
+      {onTop && Platform.OS === 'web' ? <View nativeID={`statusbar-${C.dark || overPhoto ? 'light' : 'dark'}`} style={{ width: 0, height: 0 }} /> : null}
       <View onLayout={(e) => setW(e.nativeEvent.layout.width)}>
         <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} onMomentumScrollEnd={onScroll} onScrollEndDrag={onScroll} scrollEventThrottle={16}>
           {photos.map((p, i) => (
@@ -119,6 +129,12 @@ export function ItemPage({ params }: ScreenProps) {
             </Pressable>
           ))}
         </ScrollView>
+        {photos.length ? (
+          <Svg pointerEvents="none" width="100%" height={insets.top + 64} style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
+            <Defs><SvgGradient id="topShade" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#000" stopOpacity="0.45" /><Stop offset="1" stopColor="#000" stopOpacity="0" /></SvgGradient></Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#topShade)" />
+          </Svg>
+        ) : null}
         <IconBtn name="back" label={L.t('back')} onPress={app.pop} style={{ position: 'absolute', top: insets.top + 14, [L.start]: 16 } as any} />
         {!mine ? (
           <IconBtn name={saved ? 'heartFill' : 'heart'} color={C.primary} onPress={() => { if (!needLogin(app, back)) app.toast(repo.toggleSave(it.id, me) ? L.t('saved') : L.t('unsaved')); }} style={{ position: 'absolute', top: insets.top + 14, [L.end]: 16 } as any} />
