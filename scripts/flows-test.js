@@ -1034,15 +1034,42 @@ const dayNot = (bad) => { for (let i = 1; i < 15; i++) { const t = Date.now() + 
     const root = path.join(__dirname, '..');
     const file = (p) => fsx.readFileSync(path.join(root, p), 'utf8');
     const same = (a, b) => fsx.readFileSync(path.join(root, a)).equals(fsx.readFileSync(path.join(root, b)));
-    const att = (n) => path.join('..', 'attachments', n);
-    const hasAtt = fsx.existsSync(path.join(root, att('picture-3.png')));
-    ok(!hasAtt || (same('assets/brand/app-icon.png', att('picture-3.png')) && same('assets/brand/adaptive-background.png', att('picture-4.png')) && same('assets/brand/logo.png', att('picture-1.png')) && same('web/site/logo.png', att('picture-2.png'))), '1) the four new logo files are used exactly as they were given (icon, Android background, in-app logo, email/website logo)');
+    void same;
+    // The new logo (new-logo.zip, 27 Dec 2026): every file must be byte-for-byte the file that was given.
+    const sha = (p) => require('crypto').createHash('sha256').update(fsx.readFileSync(path.join(root, p))).digest('hex');
+    const NEW_LOGO = {
+      'assets/brand/app-icon.png': '5d88c51e276afb26131536725cb254c4c7ba08274eba94b778a1786979cc6117',
+      'assets/brand/logo.png': '223afbb316aaa4192833413e30082c1efb21059a670ada63485be5a5712959f7',
+      'assets/brand/logo-256.png': 'd68b3dc554fb4fecbdd5a375b708b745f5b4a66c82be72a68a80a498383b65df',
+      'assets/brand/logo-128.png': '8e86f76ca75d4159895b0028028b36c4d8df3dfa60a6fd910018ce097e58cd7a',
+      'assets/brand/favicon.png': '9e94c7ec7d7ce665d0d792162b739c129bc4918d8b00a652add07ddcfae17e02',
+      'assets/brand/adaptive-background.png': '959d1d8b6aaf86b8a07da873e01db974f40a02a3dd54502420d4d68cc2cc982a',
+      'assets/brand/notification.png': '57f757a20bf1c219f80d5d7b11c7aa3930c6a99d27a1c0248fe884dc9440db86',
+      'assets/brand/adaptive-foreground-empty.png': '59141e9a74fea7b8e5ccee9078846a0efaaab2e3628f0fd0f6c472b4c1ca8322',
+      'web/site/logo.png': 'a6d36bcbdc670c3bdfaf41388647983b8d6c28f7f3c6ef0b6b464e539507e390',
+      'web/site/favicon.png': 'a5388a94048015221266c8c0d7fd4ecbc42a7caf31d8035cb49010c88e091523',
+    };
+    const wrongLogo = Object.keys(NEW_LOGO).filter((p) => !fsx.existsSync(path.join(root, p)) || sha(p) !== NEW_LOGO[p]);
+    ok(!wrongLogo.length, '1) the 9 new logo files are used exactly as they were given, and adaptive-foreground-empty.png is unchanged (' + (wrongLogo.join(', ') || 'all match') + ')');
+    {
+      const { PNG } = require('pngjs');
+      const buf = fsx.readFileSync(path.join(root, 'assets/brand/app-icon.png'));
+      const png = PNG.sync.read(buf);
+      const colorType = buf[25];
+      const noTrns = !buf.includes(Buffer.from('tRNS'));
+      const px = (x, y) => { const i = (y * png.width + x) * 4; return [png.data[i], png.data[i + 1], png.data[i + 2], png.data[i + 3]]; };
+      const corners = [px(0, 0), px(png.width - 1, 0), px(0, png.height - 1), px(png.width - 1, png.height - 1)];
+      const centre = px(8, 8);
+      const square = corners.every((c) => c[3] === 255 && c.slice(0, 3).every((v, k) => Math.abs(v - centre[k]) < 8));
+      ok(png.width === 1024 && png.height === 1024 && colorType === 2 && noTrns && square, '5) app-icon.png is 1024 x 1024, a full square with no transparency and no rounded corners (Apple rounds it)');
+    }
+    ok(!fsx.existsSync(path.join(root, 'new-logo')), '6) the new-logo folder was removed after copying');
     const app = JSON.parse(file('app.json')).expo;
     ok(app.icon === './assets/brand/app-icon.png' && app.android.adaptiveIcon.backgroundImage === './assets/brand/adaptive-background.png' && /empty/.test(app.android.adaptiveIcon.foregroundImage) && !app.android.adaptiveIcon.monochromeImage, '1) Android: the logo is the full background layer with an empty transparent foreground; the old one-colour icon is gone');
     const sp = app.plugins.find((p) => Array.isArray(p) && p[0] === 'expo-splash-screen')[1];
     ok(sp.image === './assets/brand/logo.png' && sp.backgroundColor === '#FFFFFF' && sp.dark.backgroundColor === '#121410', '1) the splash screen shows logo.png on white (light) and #121410 (dark)');
     ok(!fsx.existsSync(path.join(root, 'src/ui/logo.json')) && !fsx.existsSync(path.join(root, 'scripts/make-assets.js')) && !fsx.existsSync(path.join(root, 'assets/brand/splash.png')) && !/logo\.json/.test(file('src/ui/kit.tsx')) && /logo-128\.png/.test(file('src/ui/kit.tsx')), '1) the old drawn logo and the script that made the old icons are removed; the app uses small copies of logo.png');
-    ok(/favicon\.png/.test(file('web/site/index.html')) && fsx.existsSync(path.join(root, 'web/site/favicon.png')), '1) the website uses logo.png and a small tab icon made from app-icon.png');
+    ok(/favicon\.png/.test(file('web/site/index.html')) && fsx.existsSync(path.join(root, 'web/site/favicon.png')), '1) the website uses logo.png and the favicon.png that was given');
     // 2. the name under the icon
     const cfg = require(path.join(root, 'app.config.js'))({ config: JSON.parse(file('app.json')).expo });
     const plug = cfg.plugins.find((p) => Array.isArray(p) && p[0] === './plugins/withShortName')[1];

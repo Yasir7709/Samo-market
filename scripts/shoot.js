@@ -22,7 +22,7 @@ function shot(url, file, w, h) {
   return new Promise((resolve) => {
     const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'shoot-'));
     const p = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', `--user-data-dir=${prof}`,
-      `--window-size=${w},${h}`, '--virtual-time-budget=9000', `--screenshot=${file}`, url], { stdio: 'ignore' });
+      `--window-size=${w},${h}`, `--virtual-time-budget=${process.env.SHOOT_BUDGET || 9000}`, `--screenshot=${file}`, url], { stdio: 'ignore' });
     const t = setTimeout(() => p.kill('SIGKILL'), 60000);
     p.on('exit', () => { clearTimeout(t); resolve(); });
   });

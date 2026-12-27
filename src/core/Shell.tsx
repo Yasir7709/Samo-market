@@ -538,7 +538,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   } : null), [session, stack, tab, width, instanceId, wide, isAdminAccount, switchView]);
 
   const closing = useClosing(stack);
-  if (!ctx || !session || (server && netSt.phase === 'starting')) return <Starting />;
+  if (!ctx || !session || (server && netSt.phase === 'starting') || PREVIEW_STARTING) return <Starting />;
   const L = makeL(session.lang);
 
   return (
@@ -784,6 +784,8 @@ function ConfirmSheet({ req, onDone }: { req: ConfirmRequest; onDone: (ok: boole
   );
 }
 
+/** Web preview only (pictures): ?hold=starting keeps the loading screen on. Never in the phone app. */
+const PREVIEW_STARTING = Platform.OS === "web" && typeof window !== "undefined" && /[?&]hold=starting/.test(window.location.search);
 /** While the app checks the login: logo and a spinner (never a white page). */
 function Starting() {
   return (

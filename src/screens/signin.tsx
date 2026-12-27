@@ -91,7 +91,7 @@ export function SignInHome(_: ScreenProps) {
     // Demo: shows the short page that opens after the first sign-in with this account.
     if (demo) return app.push('completeProfile', { demo: '1', provider: p });
     setBusy(p);
-    const r = await signInWithProvider(p);
+    const r = await signInWithProvider(p, L.lang);
     setBusy(null);
     // Closed by the person: back here quietly. No internet, or Google / Apple failing: a clear message.
     if (!r.ok && r.kind !== 'cancelled') app.toast(r.kind === 'offline' ? L.t('eOffline') : L.t('siProviderFailed', { p: p === 'google' ? 'Google' : p === 'apple' ? 'Apple' : 'Facebook' }), { ms: 5000 });
@@ -99,7 +99,7 @@ export function SignInHome(_: ScreenProps) {
   return (
     <Screen pad={false} header={app.stack.length > 1 ? <Header title="" /> : undefined} footer={<View><LangRow /></View>}>
       <View style={{ paddingHorizontal: PAD, paddingTop: 36, alignItems: 'center' }}>
-        <Image source={ICON} style={{ width: 88, height: 88, borderRadius: 20 }} accessibilityIgnoresInvertColors />
+        <Image source={ICON} style={{ width: 88, height: 88 }} resizeMode="contain" accessibilityIgnoresInvertColors />
         <T size={24} w="b" center style={{ marginTop: 16 }}>{L.t('appName')}</T>
         <T size={18} color={C.sub} center style={{ marginTop: 4 }}>{L.t('siWelcome')}</T>
         <View style={{ alignSelf: 'stretch', gap: 12, marginTop: 30 }}>

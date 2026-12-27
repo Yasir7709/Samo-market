@@ -5,7 +5,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Linking, Platform } from 'react-native';
-import { AUTH_REDIRECT, MIN_PASSWORD } from '../../config/server';
+import { AUTH_REDIRECT, GOOGLE_IOS_CLIENT_ID, GOOGLE_IOS_REDIRECT, MIN_PASSWORD } from '../../config/server';
 import type { AreaId, Lang } from '../types';
 import { TERMS_VERSION } from '../../terms';
 import { installServerActions, installServerPhone, installServerTickets, retryWaiting } from './actions';
@@ -103,9 +103,11 @@ export async function signOut() {
  * Android: Custom Tabs), comes back to villagemarket://auth, and the login is saved on the phone (secure storage).
  * Closing the window: 'cancelled' (back to the login page, no message). Google or the internet failing: 'provider' /
  * 'offline' (a clear message). After the first sign-in a short page asks only for what is still missing.
+ * Google on iPhone (when GOOGLE_IOS_CLIENT_ID is set): straight to Google, see signInWithGoogleIos.
  */
-export async function signInWithProvider(provider: 'apple' | 'google' | 'facebook'): Promise<AuthResult> {
+export async function signInWithProvider(provider: 'apple' | 'google' | 'facebook', lang: Lang = 'en'): Promise<AuthResult> {
   if (provider === 'apple' && Platform.OS === 'ios') return signInWithApple();
+  if (provider === 'google' && Platform.OS === 'ios' && GOOGLE_IOS_CLIENT_ID) return signInWithGoogleIos(lang);
   const fail = (e: any): AuthResult => ({ ok: false, kind: errorKind(e) === 'offline' ? 'offline' : 'provider' });
   try {
     const { data, error } = await sb().auth.signInWithOAuth({ provider, options: { redirectTo: redirect(), skipBrowserRedirect: Platform.OS !== 'web' } });
@@ -125,6 +127,111 @@ export async function signInWithProvider(provider: 'apple' | 'google' | 'faceboo
     return s.session?.user?.id ? { ok: true } : { ok: false, kind: 'provider' };
   } catch (e) {
     return fail(e);
+  }
+}
+
+/**
+ * Google on iPhone, straight to Google (the popup says "google.com"). Only expo-web-browser and expo-crypto.
+ * 1. New random state, raw nonce and PKCE code_verifier every time (secure random bytes from expo-crypto).
+ * 2. Google's page opens in the secure sign-in window (openAuthSessionAsync) with the SHA-256 of the nonce (hex) and
+ *    of the verifier (base64url, no "="), and comes back to GOOGLE_IOS_REDIRECT. A different state is refused.
+ * 3. The code goes to Google's token address as a form, with the verifier and NO secret (iPhone clients have none).
+ * 4. Google's id_token goes to Supabase with the raw nonce (signInWithIdToken), like Sign in with Apple, so people
+ *    who already used Google keep the same account.
+ * The code, the verifier and Google's tokens stay in this function only: never saved, never logged.
+ * Closing the window or Cancel on Google's page: 'cancelled' (no message). No internet: 'offline'. Anything else: 'provider'.
+ * A second tap while the window is open does nothing (only one window).
+ */
+const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** Bytes → base64url without "=" (only A-Z a-z 0-9 - _, all allowed in a PKCE verifier). */
+function b64url(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    const left = bytes.length - i;
+    out += B64URL[(n >> 18) & 63] + B64URL[(n >> 12) & 63] + (left > 1 ? B64URL[(n >> 6) & 63] : '') + (left > 2 ? B64URL[n & 63] : '');
+  }
+  return out;
+}
+const toB64url = (b64: string) => b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const formOf = (o: Record<string, string>) => Object.keys(o).map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(o[k])}`).join('&');
+/** The values in Google's answer (after "?" or "#"). */
+function answerOf(url: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const at = url.search(/[?#]/);
+  if (at < 0) return out;
+  for (const part of url.slice(at + 1).split(/[&#]/)) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    try { out[decodeURIComponent(part.slice(0, eq))] = decodeURIComponent(part.slice(eq + 1).replace(/\+/g, ' ')); } catch { /* a broken value is ignored */ }
+  }
+  return out;
+}
+async function offlineNow(): Promise<boolean> {
+  try {
+    const Net = await import('expo-network');
+    const st = await Net.getNetworkStateAsync();
+    return st?.isConnected === false || st?.isInternetReachable === false;
+  } catch {
+    return false;
+  }
+}
+let googleWindowOpen = false;
+export async function signInWithGoogleIos(lang: Lang): Promise<AuthResult> {
+  if (googleWindowOpen) return { ok: false, kind: 'cancelled' }; // double tap: the first window carries on
+  googleWindowOpen = true;
+  try {
+    return await googleIosSteps(lang);
+  } finally {
+    googleWindowOpen = false;
+  }
+}
+async function googleIosSteps(lang: Lang): Promise<AuthResult> {
+  const cancelled: AuthResult = { ok: false, kind: 'cancelled' };
+  const provider: AuthResult = { ok: false, kind: 'provider' };
+  try {
+    if (await offlineNow()) return { ok: false, kind: 'offline' };
+    const Crypto = await import('expo-crypto');
+    const WebBrowser = await import('expo-web-browser');
+    const state = b64url(Crypto.getRandomBytes(32));
+    const rawNonce = b64url(Crypto.getRandomBytes(32));
+    const verifier = b64url(Crypto.getRandomBytes(64)); // 86 characters (43 to 128 allowed)
+    const nonce = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, rawNonce); // hex
+    const challenge = toB64url(await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 }));
+    const url = `${GOOGLE_AUTH_URL}?${formOf({
+      client_id: GOOGLE_IOS_CLIENT_ID, redirect_uri: GOOGLE_IOS_REDIRECT, response_type: 'code', scope: 'openid email profile',
+      state, nonce, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account', hl: lang === 'ar' ? 'ar' : 'en',
+    })}`;
+    const res = await WebBrowser.openAuthSessionAsync(url, GOOGLE_IOS_REDIRECT);
+    if (res.type !== 'success' || !res.url) return cancelled;
+    if (!res.url.startsWith(GOOGLE_IOS_REDIRECT)) return provider;
+    const back = answerOf(res.url);
+    if (back.state !== state) return provider; // not the answer to this window
+    if (back.error) return back.error === 'access_denied' ? cancelled : provider;
+    if (!back.code) return provider;
+    const tr = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: formOf({ client_id: GOOGLE_IOS_CLIENT_ID, code: back.code, code_verifier: verifier, redirect_uri: GOOGLE_IOS_REDIRECT, grant_type: 'authorization_code' }),
+    });
+    const answer: any = await tr.json().catch(() => null);
+    const idToken = tr.ok && answer && typeof answer.id_token === 'string' ? answer.id_token : '';
+    if (!idToken) return provider;
+    const { data, error } = await sb().auth.signInWithIdToken({ provider: 'google', token: idToken, nonce: rawNonce });
+    if (error) return errorKind(error) === 'offline' ? { ok: false, kind: 'offline' } : provider;
+    const user = data?.user;
+    if (!user?.id) return provider;
+    // The first name from Google, only when the profile has none yet (never replaces a name).
+    const meta: any = user.user_metadata ?? {};
+    const given = String(meta.given_name || String(meta.full_name || meta.name || '').trim().split(/\s+/)[0] || '').trim();
+    if (given) {
+      try { await sb().from('profiles').update({ first_name: given.slice(0, 40) }).eq('id', user.id).eq('first_name', ''); } catch { /* optional */ }
+    }
+    return { ok: true };
+  } catch (e) {
+    return errorKind(e) === 'offline' ? { ok: false, kind: 'offline' } : provider;
   }
 }
 

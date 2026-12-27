@@ -32,6 +32,17 @@ export const SHARE_BASE_URL = '';
  * A button is hidden while it is OFF (demo mode shows all of them). Steps: README "Sign in with Apple and Google".
  */
 export const SIGN_IN_WITH = { apple: true, google: true, facebook: false };
+/**
+ * Google on iPhone: the app goes straight to Google (the iPhone popup says "google.com", not the Supabase address).
+ * This is the iPhone OAuth Client ID from Google Cloud. It is PUBLIC (safe in the app). An iPhone client has NO secret:
+ * never put one here. The same Client ID must be listed in Supabase (Google > Client IDs). Empty = the old way through
+ * Supabase. Android and the web preview always use the old way.
+ */
+export const GOOGLE_IOS_CLIENT_ID = '947395927535-ed5ftjnnkimag5fgoqrb27g22j9gd7o7.apps.googleusercontent.com';
+/** Google's iPhone return address: the Client ID turned around, then ":/oauth2redirect" (one slash). Used in every step. */
+export const GOOGLE_IOS_REDIRECT = GOOGLE_IOS_CLIENT_ID
+  ? `com.googleusercontent.apps.${GOOGLE_IOS_CLIENT_ID.replace(/\.apps\.googleusercontent\.com$/, '')}:/oauth2redirect`
+  : '';
 /** Older name: true when any of them is on. */
 export const SOCIAL_LOGIN_ENABLED = SIGN_IN_WITH.apple || SIGN_IN_WITH.google || SIGN_IN_WITH.facebook;
 

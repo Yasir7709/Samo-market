@@ -276,8 +276,26 @@ Nothing was run on your real Supabase. No keys or passwords are in the project.
 - `scripts/google-test.js` (33 checks) checks the iPhone button's WHITE/BLACK style, the key, the size and the corners.
 - **Not tested here:** Apple's own button on a real iPhone. The preview draws a stand-in with the same colours.
 
+### Google on iPhone goes straight to Google (27 December 2026)
+On iPhone the popup now says **"google.com"** instead of the Supabase address. Only this changed: Android and the web preview still use the way below (through Supabase), and `villagemarket://auth`, email codes, Sign in with Apple, the buttons, `setup.sql` and the functions did not change. Nothing was run on your Supabase.
+
+- **The setting:** `GOOGLE_IOS_CLIENT_ID` in `src/config/server.ts` = `947395927535-ed5ftjnnkimag5fgoqrb27g22j9gd7o7.apps.googleusercontent.com` (an iPhone Client ID is public). An iPhone client has **no secret**, and none is in the project. If this value is emptied, the iPhone goes back to the Supabase way.
+- **The return address** (the same in every step): `com.googleusercontent.apps.947395927535-ed5ftjnnkimag5fgoqrb27g22j9gd7o7:/oauth2redirect` (one slash).
+- **The path on iPhone** (`signInWithGoogleIos` in `src/data/server/auth.ts`, only `expo-web-browser` and `expo-crypto`, no new package):
+  1. Each tap makes a new random state, raw nonce and PKCE verifier (86 characters) from the phone's secure random numbers.
+  2. The secure sign-in window opens `https://accounts.google.com/o/oauth2/v2/auth` with client_id, redirect_uri, response_type=code, scope "openid email profile", state, nonce (SHA-256 of the raw nonce, hex), code_challenge (SHA-256 of the verifier, base64url without "="), S256, prompt=select_account and hl=ar or en (the app's language).
+  3. When Google comes back, the state must be the same, or it stops with the normal Google message.
+  4. The code goes to `https://oauth2.googleapis.com/token` as a form with client_id, code, code_verifier, redirect_uri and grant_type=authorization_code (no secret).
+  5. Google's id_token goes to Supabase with the raw nonce (`signInWithIdToken`), like Sign in with Apple. People who already used Google get the same account, never a second one.
+  6. The code, the verifier and Google's tokens are never saved or logged.
+- **After login, nothing changed:** the first name is filled from Google only when the profile has none; new people get the terms page; the app goes back to the page the person wanted.
+- **Messages:** closing the window or Cancel on Google's page: back to the login page with no message. No internet: the offline message. Anything else: "Signing in with Google did not work…". A double tap opens only one window.
+- **No internet check:** before the window opens, the app asks the phone whether it is online (`expo-network`, already in the app), so with no internet the window does not open and the offline message shows.
+- **Tests:** `node scripts/google-test.js`: **71/71**. With stand-ins for Google, Supabase and the window, it checks the exact address and every value, a new state, nonce and verifier each time, the nonce pair, a wrong or missing state refused, the token request (form, the same redirect_uri, no secret), Supabase's call, cancel (close, swipe, Google's Cancel), no internet (before the window, before the token, before Supabase), Google and Supabase errors, a missing id_token, the first name rule, a double tap, nothing logged, no new package, and that Android, the web preview and an empty Client ID still use the Supabase way.
+- **Only on a real iPhone** (cannot be tested on this computer): the popup text "google.com", Google's real page and account picker, Google accepting this Client ID and return address, Google's real token answer, and Supabase accepting the token (it needs the iPhone Client ID in Supabase's Google Client IDs, which you already added, and "Skip nonce check" OFF).
+
 ### Google sign-in turned on (26 December 2026)
-`SIGN_IN_WITH` in `src/config/server.ts` is now `{ apple: true, google: true, facebook: false }`. No Client ID, Client secret or key is in the project; they are only in Supabase. `setup.sql` did not change, and nothing was run on your Supabase.
+`SIGN_IN_WITH` in `src/config/server.ts` is now `{ apple: true, google: true, facebook: false }`. The Web Client ID and its secret are only in Supabase (since 27 December the public iPhone Client ID is also in the app, see above). `setup.sql` did not change, and nothing was run on your Supabase.
 
 - **The button:** "Continue with Google" / "المتابعة باستخدام Google" on iPhone and Android, with the official four-colour G.
   - It uses Google's own colours: white with a grey border in light mode, #131314 with a #8E918F border in dark mode.
@@ -302,7 +320,7 @@ Nothing was run on your real Supabase. No keys or passwords are in the project.
   - Authentication → URL Configuration → Redirect URLs must include `villagemarket://auth`.
   - In Google Cloud's OAuth consent screen, publish the app (or add testers) so every account can sign in.
 - **Tests:**
-  - `node scripts/google-test.js` (31 checks) runs the real sign-in code with stand-ins for Supabase, the phone and the window. It covers iPhone and Android, cancel, dismiss, Google's Cancel, Google errors, no internet, Google not enabled, a refused answer, the window not opening, an answer arriving twice, the code form, email links and the web preview.
+  - `node scripts/google-test.js` (31 checks then; 71 now) runs the real sign-in code with stand-ins for Supabase, the phone and the window. It covers iPhone and Android, cancel, dismiss, Google's Cancel, Google errors, no internet, Google not enabled, a refused answer, the window not opening, an answer arriving twice, the code form, email links and the web preview.
   - The click-through test now also opens the real sign-in page in light, dark, English and Arabic. It checks the official G and that the Google button is as high as the email button (pictures in `shots/flow/A5-google-*`).
 - **Not tested here:** a real Google sign-in with your Google Cloud client and Supabase project, on a real iPhone and a real Android phone. That needs the steps above and the phones.
 
@@ -431,17 +449,18 @@ Nothing was run on your real Supabase in this round.
 - A real TestFlight upload.
 - The two security emails sent by Supabase. Their template words `{{ .Email }}` and `{{ .OldEmail }}` follow Supabase's documentation; check them once after turning the emails on.
 
-### New logo, the name under the icon, password rules (26 December 2026)
-**Logo:** your 4 files are used exactly as given, with no redrawing or recolouring.
-- `assets/brand/app-icon.png` is the iPhone and App Store icon (1024 × 1024, no transparency). Apple rounds the corners.
-- `assets/brand/adaptive-background.png` is the Android icon. It is the full background layer, with an empty transparent foreground (`adaptive-foreground-empty.png`). The old one-colour Android icon is removed.
-- `assets/brand/logo.png` (plus small copies `logo-256.png` and `logo-128.png`) is the logo inside the app: Home, welcome and sign-in, sign-up, the code pages, Admin and the loading screen. It is also the splash screen: logo.png in the middle on white (light) or #121410 (dark).
-- `web/site/logo.png` is your logo-email.png. Every email and the website use it. The website's tab icon `web/site/favicon.png` is made from app-icon.png.
-- The Android notification icon `assets/brand/notification.png` is a white house on transparent (Android needs a one-colour icon).
-- The old logo (`src/ui/logo.json`) and the script that made the old icons (`scripts/make-assets.js`) are deleted. The App Store screenshots were made again with the new logo.
+### Logo (updated 27 December 2026)
+**Logo:** the 9 files from `new-logo.zip` are used exactly as given: no redrawing, cropping, recolouring or compressing. The test (`scripts/flows-test.js`, "the 9 new logo files") checks each file's fingerprint (SHA-256), so a changed or old file fails.
+- `assets/brand/app-icon.png` is the iPhone and App Store icon (1024 × 1024, full square, no transparency, no rounded corners). Apple rounds the corners.
+- `assets/brand/adaptive-background.png` is the Android icon. It is the full background layer, with an empty transparent foreground (`adaptive-foreground-empty.png`, unchanged).
+- `assets/brand/logo.png` (plus `logo-256.png` and `logo-128.png`) is the logo inside the app: Home, welcome and sign-in, sign-up, the code pages, Admin, the store side menu, the web preview and the loading screen. It is also the splash screen: logo.png in the middle on white (light) or #121410 (dark). The sign-in page shows it as it is (no extra corner rounding).
+- `assets/brand/favicon.png` is the tab icon of the web preview.
+- `web/site/logo.png` and `web/site/favicon.png` are the website's logo and tab icon. Every email loads `logo.png` from the website, so the emails show the new logo without changing their text or design.
+- The Android notification icon `assets/brand/notification.png` is white on transparent (it looks empty on a white background; that is correct).
+- The `new-logo` folder was deleted after copying.
 - Pictures:
   - `shots/brand`: icons, splash light and dark.
-  - `shots/r19`: Home, sign-in, sign-up, new password, change password.
+  - `shots/logo27`: loading screen, login page and Home, in light and dark, English and Arabic, with the new logo.
   - `shots/emails`.
 
 **Name under the icon:** (changed again on 26 December 2026, see "Small fixes after testing on a real iPhone") it is now "VillageMarket", one word, on iPhone and Android. Change it only in `app-name.json`.
@@ -713,7 +732,7 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - Secret search: `node scripts/secret-scan.js`: no secret keys in the files or the git history.
 - Server functions: `node scripts/functions-test.js`: 29/29 (send-push token reuse, retries and safe logs; translate and apple-auth refuse a missing, wrong or expired login).
 - TestFlight upload step: `node scripts/workflow-test.js`: 8/8 (a failed upload fails the step).
-- Google sign-in and the Apple button: `node scripts/google-test.js`: 33/33 (no keys, nothing sent anywhere).
+- Google sign-in (iPhone straight to Google, Android and web through Supabase) and the Apple button: `node scripts/google-test.js`: 71/71 (no keys, nothing sent anywhere).
 - Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 55/55 (Supabase answered on this computer).
 - Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts src/data/alerts.ts src/data/moderation.ts src/ui/avatarMath.ts src/data/adminActions.ts src/data/avatar.ts src/core/adminView.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 451/451. Account loading: `node scripts/loading-test.js /tmp/vm` (22). Page closing: `node scripts/stack-test.js` (5).
 - `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).
