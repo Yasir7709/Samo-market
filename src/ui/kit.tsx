@@ -2,9 +2,9 @@ import RA, { FadeIn as RFadeIn, FadeOut as RFadeOut, runOnJS, SlideInDown as RSl
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Animated, Image, Platform, Pressable, RefreshControl, ScrollView, StyleProp, Text, TextInput, TextInputProps,
-  TextStyle, View, ViewStyle,
+  ActivityIndicator, Animated, Image, Platform, Pressable, RefreshControl, ScrollView, StyleProp, Text, TextInputProps, TextStyle, View, ViewStyle,
 } from 'react-native';
+import { TextInput } from './TextBox';
 import { picResolvers, picUri } from '../core/pics';
 import { closeOnTap, useKbInset, useKeyboard } from './keyboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

@@ -5,7 +5,8 @@ import { needLogin } from './logingate';
  * suggestions, filters shown as tags with "x" and "Clear all", sort, and "Save this search" when nothing is found.
  */
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
+import { TextInput } from '../ui/TextBox';
 import { clockNow } from '../core/clock';
 import { useApp, useL } from '../core/ctx';
 import { SHOW_STORES_SOON, storesOn } from '../config/features';

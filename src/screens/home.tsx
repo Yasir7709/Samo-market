@@ -1,6 +1,7 @@
 import { clockNow } from '../core/clock';
 import React, { useMemo, useState } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
+import { TextInput } from '../ui/TextBox';
 import { useApp, useL } from '../core/ctx';
 import { searchText } from '../core/translate';
 import { isOpenNow, nextOpening, rating, storeAccepting, useDB } from '../data/repo';

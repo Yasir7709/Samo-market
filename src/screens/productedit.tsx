@@ -4,7 +4,8 @@
  * from ready templates or the store's own saved groups. "Preview as customer" before saving.
  */
 import React, { useState } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
+import { TextInput } from '../ui/TextBox';
 import { useApp, useL } from '../core/ctx';
 import { cloneGroup, KIND_HINT, KIND_NAMES, newGroup, NO_RETURN, oid, QUICK_SIZES, TEMPLATES } from '../data/menu';
 import { hhmm, repo, staffName } from '../data/repo';

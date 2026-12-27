@@ -5,7 +5,8 @@ import { usePhoneRequired } from '../data/appSettings';
  * "Other users can't see your number." underneath.
  */
 import React, { useState } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
+import { TextInput } from './TextBox';
 import { useL } from '../core/ctx';
 import { COUNTRIES, countryOf } from '../data/phone';
 import { C, F, R } from '../theme';

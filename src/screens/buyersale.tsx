@@ -6,7 +6,8 @@
  * or the next time the app opens; once per sale; one at a time. Also: the seller's answer page for the buyer's price.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Keyboard, Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
+import { Animated, Keyboard, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { TextInput } from '../ui/TextBox';
 import { useKbInset } from '../ui/keyboard';
 import { motionReduced } from '../core/stack';
 import { Icon } from '../ui/Icon';

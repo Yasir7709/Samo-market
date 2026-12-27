@@ -276,6 +276,19 @@ Nothing was run on your real Supabase. No keys or passwords are in the project.
 - `scripts/google-test.js` (33 checks) checks the iPhone button's WHITE/BLACK style, the key, the size and the corners.
 - **Not tested here:** Apple's own button on a real iPhone. The preview draws a stand-in with the same colours.
 
+### Tapping inside a text box no longer closes the keyboard (27 December 2026)
+**The bug (real iPhone, chat box and others):** a tap to move the cursor, a double tap to select a word or a long press closed the keyboard and opened it again; the page jumped and the Select / Select All menu disappeared.
+**The cause:** the shared "tap outside closes the keyboard" rule (`closeOnTap` in `src/ui/keyboard.tsx`) closed the keyboard as soon as a parent view was asked about a touch. When a text box is still the touch owner from the tap before, React Native skips the box and asks only its parents, so a tap inside the box looked like a tap outside.
+**The fix (for the whole app: Screen and Sheet in `kit.tsx`, the chat page, and everything inside them):**
+- The parent's `onStartShouldSetResponder` now only notes the touch and returns false. It never closes anything.
+- Every text box is now `src/ui/TextBox.tsx` (React Native's TextInput with the same props and ref) and marks its own touches. A test checks that no page uses React Native's TextInput directly.
+- The decision comes in the parent's `onTouchStart`, after the box's own mark. The keyboard stays when the touch started in any text box (the focused one or another one), when the touched view is the focused box, or when it is on the focused box measured on screen with 12 px around it (selection handles).
+- Unchanged: tapping an empty area closes the keyboard, scrolling the page closes it, "Done" closes it, and buttons (Send, Make an offer, photo, chips) work with the first tap. A long message scrolling inside the chat box keeps the keyboard.
+- Test: `node scripts/keyboard-test.js` (24 checks) runs the real `closeOnTap` and the real text box in a copy of React Native's touch rules. The order is: first tap in the box, second tap while the box is still the touch owner, double tap, triple tap / long press, a selection handle just outside the box, tap in another box, tap on an empty area, tap on Send, and scrolling inside the chat box. The old code (kept in `scripts/fixtures/keyboard-old.tsx.txt`) fails it; the new code passes.
+- **Only on a real iPhone:** how it feels with UIKit's own text gestures. That means moving the cursor, the magnifier, dragging the selection handles, and the Select / Select All / Copy / Paste menu, with no jump, in every box (chat, offer and counter offer, new post, search, price filters, Edit profile, login, sign-up, codes, tickets, ratings, reports, Admin).
+
+**Privacy manifest:** `app.json` → `ios.privacyManifests` → `NSPrivacyCollectedDataTypes` now also has **Search History** (saved searches) and **Coarse Location** (the area a person chooses; no GPS). Both are linked to the person, not used for tracking, and for App Functionality only, matching the App Store answers. No location permission was added: none on iPhone, still blocked on Android. Checked in the generated iPhone project's PrivacyInfo.xcprivacy. The version stays 1.0.0.
+
 ### Google on iPhone goes straight to Google (27 December 2026)
 On iPhone the popup now says **"google.com"** instead of the Supabase address. Only this changed: Android and the web preview still use the way below (through Supabase), and `villagemarket://auth`, email codes, Sign in with Apple, the buttons, `setup.sql` and the functions did not change. Nothing was run on your Supabase.
 
@@ -733,6 +746,7 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - Server functions: `node scripts/functions-test.js`: 29/29 (send-push token reuse, retries and safe logs; translate and apple-auth refuse a missing, wrong or expired login).
 - TestFlight upload step: `node scripts/workflow-test.js`: 8/8 (a failed upload fails the step).
 - Google sign-in (iPhone straight to Google, Android and web through Supabase) and the Apple button: `node scripts/google-test.js`: 71/71 (no keys, nothing sent anywhere).
+- Keyboard (a tap inside a text box never closes it) and the privacy manifest: `node scripts/keyboard-test.js`: 24/24 (the old code fails it).
 - Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 55/55 (Supabase answered on this computer).
 - Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts src/data/alerts.ts src/data/moderation.ts src/ui/avatarMath.ts src/data/adminActions.ts src/data/avatar.ts src/core/adminView.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 451/451. Account loading: `node scripts/loading-test.js /tmp/vm` (22). Page closing: `node scripts/stack-test.js` (5).
 - `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).

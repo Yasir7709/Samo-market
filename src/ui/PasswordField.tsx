@@ -5,7 +5,8 @@
  * Arabic digits are typed. Logging in uses one field and no rules.
  */
 import React, { useState } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
+import { TextInput } from './TextBox';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { useL } from '../core/ctx';
 import { checkPassword, PASSWORD_RULES_IOS } from '../data/password';

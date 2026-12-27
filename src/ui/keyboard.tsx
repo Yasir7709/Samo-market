@@ -2,11 +2,11 @@
  * Keyboard on every screen:
  * - a "Done" bar sits right on top of the keyboard (also for number keyboards),
  * - pages and popups move up exactly above that bar (no empty gap),
- * - tapping outside a field or scrolling closes the keyboard,
+ * - tapping outside a field or scrolling closes the keyboard (never a tap, double tap or long press inside a field),
  * - photo buttons close the keyboard first, then open the picker.
  */
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Keyboard, Platform, Pressable, Text, View } from 'react-native';
+import { Keyboard, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { C, F } from '../theme';
 
 type KS = { shown: boolean; top: number; height: number };
@@ -85,8 +85,69 @@ export function DoneBar({ label, rtl }: { label: string; rtl: boolean }) {
   );
 }
 
-/** Tapping anywhere that is not a field or a button closes the keyboard. */
-export const closeOnTap = Platform.OS === 'web' ? {} : { onStartShouldSetResponder: () => {
-  if (ks.shown) Keyboard.dismiss();
+/**
+ * Tapping anywhere that is not a text box or a button closes the keyboard.
+ *
+ * Why it waits: when a text box is still the touch owner from the tap before, React Native does not ask the box about
+ * the next touch, only its parents. So a parent cannot tell from onStartShouldSetResponder alone whether a touch is
+ * inside a box. That handler now only notes the touch and returns false (it never closes anything). The decision comes
+ * in the parent's onTouchStart, which arrives after the box's own onTouchStart:
+ * - every text box (src/ui/TextBox.tsx) marks its own touches, the focused one and any other one;
+ * - the touch is also compared with the focused box, measured on screen, with 12 px around it (selection handles);
+ * - the touched view being the focused box also counts.
+ * Only a touch that is in none of them closes the keyboard. Buttons take the touch themselves, so they are never
+ * asked and work with the first tap. Scrolling and "Done" still close the keyboard (ScrollView and DoneBar).
+ */
+const SLOP = 12;
+type TouchEv = { nativeEvent?: any; target?: any };
+const touchKey = (e: TouchEv) => {
+  const n = e?.nativeEvent ?? {};
+  return `${n.timestamp ?? ''}|${n.identifier ?? ''}|${Math.round(n.pageX ?? -1)}|${Math.round(n.pageY ?? -1)}`;
+};
+let boxTouch = '';
+/** Called by every text box from its onTouchStart: this touch started inside a text box. */
+export function markBoxTouch(e: TouchEv) {
+  boxTouch = touchKey(e);
+}
+type Rect = { x: number; y: number; w: number; h: number } | null;
+type Pending = { key: string; x: number; y: number; onFocused: boolean; rect: Promise<Rect>; decided: boolean };
+let pending: Pending | null = null;
+const keyboardOpen = () => ks.shown || !!(Keyboard as any).isVisible?.();
+const focusedInput = (): any => {
+  try { return (TextInput as any).State?.currentlyFocusedInput?.() ?? null; } catch { return null; }
+};
+function measureRect(v: any): Promise<Rect> {
+  return new Promise((resolve) => {
+    if (!v || typeof v.measureInWindow !== 'function') return resolve(null);
+    const t = setTimeout(() => resolve(null), 250);
+    try {
+      v.measureInWindow((x: number, y: number, w: number, h: number) => { clearTimeout(t); resolve(w > 0 || h > 0 ? { x, y, w, h } : null); });
+    } catch { clearTimeout(t); resolve(null); }
+  });
+}
+const inside = (r: Rect, x: number, y: number) => !!r && x >= r.x - SLOP && x <= r.x + r.w + SLOP && y >= r.y - SLOP && y <= r.y + r.h + SLOP;
+
+/** onStartShouldSetResponder: only notes the touch (and measures the focused box). Never closes, always false. */
+function noteTouch(e: TouchEv): boolean {
+  if (!keyboardOpen()) return false;
+  const n = e?.nativeEvent ?? {};
+  const key = touchKey(e);
+  if (pending?.key === key) return false; // a second parent asked about the same touch
+  const f = focusedInput();
+  pending = { key, x: n.pageX ?? -1, y: n.pageY ?? -1, onFocused: !!f && (e?.target === f || n.target === f), rect: measureRect(f), decided: false };
   return false;
-} };
+}
+/** onTouchStart (after the box's own onTouchStart): decides. */
+function decideTouch(e: TouchEv) {
+  const p = pending;
+  if (!p || p.decided || p.key !== touchKey(e)) return;
+  p.decided = true;
+  pending = null;
+  if (boxTouch === p.key || p.onFocused) return; // inside a text box: the keyboard stays
+  p.rect.then((r) => {
+    if (inside(r, p.x, p.y)) return; // on the focused box or its selection handles
+    if (boxTouch === p.key) return; // marked late
+    if (keyboardOpen()) Keyboard.dismiss();
+  });
+}
+export const closeOnTap = Platform.OS === 'web' ? {} : { onStartShouldSetResponder: noteTouch, onTouchStart: decideTouch };

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Pressable, TextInput, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { TextInput } from '../ui/TextBox';
 import { useApp, useL } from '../core/ctx';
 import { firstTab } from '../core/Shell';
 import { storesOn } from '../config/features';

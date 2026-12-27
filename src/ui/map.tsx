@@ -6,7 +6,8 @@
  * (For a production app with heavy use, a map service with its own key would be used; see the README.)
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { Image, Linking, PanResponder, Platform, Pressable, TextInput, View } from 'react-native';
+import { Image, Linking, PanResponder, Platform, Pressable, View } from 'react-native';
+import { TextInput } from './TextBox';
 import { useApp, useL } from '../core/ctx';
 import { C, F, R } from '../theme';
 import { Icon } from './Icon';

@@ -1,7 +1,8 @@
 import { tapFeel } from '../core/haptics';
 import { clockNow } from '../core/clock';
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
+import { TextInput } from '../ui/TextBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
 import { detectLang, useTranslated } from '../core/translate';

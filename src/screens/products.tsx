@@ -1,7 +1,8 @@
 /** Store side: Products page as clean cards (photo, name, price or "From SAR 8", category, Available switch, Edit, "..." menu). */
 import { clockNow } from '../core/clock';
 import React, { useState } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
+import { TextInput } from '../ui/TextBox';
 import { useApp, useL } from '../core/ctx';
 import { priceFrom } from '../data/menu';
 import { repo } from '../data/repo';
