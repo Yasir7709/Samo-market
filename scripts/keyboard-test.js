@@ -34,7 +34,7 @@ const RN = {
   TextInput: Object.assign(function TextInput() { return null; }, { State: { currentlyFocusedInput: () => S.focused } }),
   Pressable: 'Pressable', Text: 'Text', View: 'View',
 };
-const stubs = { 'react-native': RN, '../theme': { C: {}, F: {} }, react: require('react') };
+const stubs = { 'react-native': RN, '../theme': { C: {}, F: {} }, react: require('react'), '../core/site': { previewQuery: () => new URLSearchParams('') } };
 const orig = Module._load;
 Module._load = function (req, ...rest) { return Object.prototype.hasOwnProperty.call(stubs, req) ? stubs[req] : orig.call(this, req, ...rest); };
 
@@ -202,7 +202,7 @@ async function scenario(kb, boxTouchStart) {
   ok(!/NSLocation|expo-location/.test(file('app.json') + file('app.config.js')) && !(and.permissions || []).some((x) => /LOCATION/.test(x))
     && ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION'].every((x) => and.blockedPermissions.includes('android.permission.' + x)) && !JSON.parse(file('package.json')).dependencies['expo-location'],
     'no location permission (none on iPhone, still blocked on Android) and no GPS package: the area is chosen by the person');
-  ok(app.version === '1.0.0', 'the version stays 1.0.0');
+  ok(app.version === '1.0.1', 'the version is 1.0.1 (the privacy text changed for the website)');
 
   console.log(fails ? `\n${fails} keyboard checks failed.` : `\nAll ${passes} keyboard checks passed.`);
   process.exit(fails ? 1 : 0);

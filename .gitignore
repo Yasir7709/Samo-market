@@ -3,6 +3,7 @@ ios/
 android/
 build/
 dist/
+dist-site/
 web-build/
 .expo/
 *.ipa

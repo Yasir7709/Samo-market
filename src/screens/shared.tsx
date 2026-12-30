@@ -10,6 +10,7 @@ import { AREAS, PAY_NAMES, tr } from '../i18n';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
 import { Choice, Label, Pic, Sheet, T } from '../ui/kit';
+import { shrinkWebPhoto, sortWebPhotos, WebAsset } from '../ui/webPhotos';
 
 export function AreaSheet({ visible, value, onPick, onClose }: { visible: boolean; value: AreaId; onPick: (a: AreaId) => void; onClose: () => void }) {
   const L = useL();
@@ -59,7 +60,28 @@ export function PhotoSheet({ visible, onClose, onPicked, store, max = 6 }: { vis
   useEffect(() => {
     if (visible) Keyboard.dismiss();
   }, [visible]);
+  // Website: the browser's own picker / camera, then the checks and the smaller copy (src/ui/webPhotos.ts).
+  const fromBrowser = async (camera: boolean) => {
+    onClose();
+    try {
+      const r = camera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, allowsMultipleSelection: max > 1 });
+      if (r.canceled || !r.assets?.length) return;
+      const { ok, problem, dropped } = sortWebPhotos(r.assets as WebAsset[], max);
+      if (problem) app.toast(L.t(problem === 'too_big' ? 'webPhotoTooBig' : 'webNotPhoto'), { ms: 4000 });
+      else if (dropped > 0) app.toast(L.t('webTooManyPhotos', { n: max }));
+      const out: string[] = [];
+      for (const a of ok) {
+        try { out.push(await shrinkWebPhoto(a)); } catch { if (!problem) app.toast(L.t('webNotPhoto'), { ms: 4000 }); }
+      }
+      if (out.length) onPicked(out);
+    } catch {
+      app.toast(L.t('webNotPhoto'), { ms: 4000 });
+    }
+  };
   const camera = async () => {
+    if (Platform.OS === 'web') return fromBrowser(true);
     onClose();
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -71,6 +93,7 @@ export function PhotoSheet({ visible, onClose, onPicked, store, max = 6 }: { vis
     }
   };
   const gallery = async () => {
+    if (Platform.OS === 'web') return fromBrowser(false);
     onClose();
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();

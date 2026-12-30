@@ -154,7 +154,7 @@ export function NotificationSettings(_: ScreenProps) {
           {perm !== 'on' ? <T size={14} color={C.sub} lh={21}>{L.t('pushOffHelp')}</T> : <T size={14} color={C.sub} lh={21}>{L.t('nPushOn')}</T>}
           {perm !== 'on' ? <Btn small v="outline" title={L.t('pushOpenSettings')} onPress={openPhoneSettings} /> : null}
         </Card>
-      ) : <T size={14} color={C.sub} style={{ marginTop: 8 }} lh={21}>{L.t('nPushOff')}</T>}
+      ) : Platform.OS === 'web' ? null : <T size={14} color={C.sub} style={{ marginTop: 8 }} lh={21}>{L.t('nPushOff')}</T>}
     </Screen>
   );
 }

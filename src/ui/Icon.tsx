@@ -5,7 +5,7 @@ import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 export type IconName =
   | 'home' | 'chat' | 'plus' | 'receipt' | 'user' | 'search' | 'pin' | 'back' | 'forward' | 'down'
   | 'heart' | 'heartFill' | 'check' | 'camera' | 'image' | 'flag' | 'x' | 'info' | 'clock' | 'store'
-  | 'tag' | 'priceTag' | 'grid' | 'settings' | 'trash' | 'edit' | 'bell' | 'minus' | 'send' | 'shield' | 'chart' | 'list' | 'box' | 'sliders' | 'more' | 'phone' | 'drag' | 'globe' | 'wifiOff';
+  | 'tag' | 'priceTag' | 'grid' | 'settings' | 'trash' | 'edit' | 'bell' | 'minus' | 'send' | 'shield' | 'chart' | 'list' | 'box' | 'sliders' | 'more' | 'phone' | 'drag' | 'globe' | 'wifiOff' | 'refresh';
 
 const P: Record<IconName, (c: string) => React.ReactNode> = {
   home: (c) => <Path d="M4 10.9a2 2 0 0 1 .73-1.55l6-4.9a2 2 0 0 1 2.54 0l6 4.9A2 2 0 0 1 20 10.9V19a2 2 0 0 1-2 2h-3.5v-5.5a1 1 0 0 0-1-1h-3a1 1 0 0 0-1 1V21H6a2 2 0 0 1-2-2z" stroke={c} />,
@@ -107,6 +107,7 @@ const P: Record<IconName, (c: string) => React.ReactNode> = {
     </>
   ),
   wifiOff: (c) => <Path d="M4 4l16 16M8.5 16a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 5-2.6M14.5 10a10 10 0 0 1 4.5 2.5M2 9a14 14 0 0 1 4-2.5M12 19.5v.01" stroke={c} />,
+  refresh: (c) => <Path d="M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4" stroke={c} />,
   chart: (c) => <Path d="M4 20h16M7 16v-5M12 16V7M17 16v-8" stroke={c} />,
   list: (c) => <Path d="M8 6h12M8 12h12M8 18h12M4 6h.5M4 12h.5M4 18h.5" stroke={c} />,
   box: (c) => <Path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5zM4 7.5l8 3.5 8-3.5M12 11v9" stroke={c} />,

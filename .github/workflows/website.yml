@@ -1,0 +1,129 @@
+name: Website (publish the web version)
+
+# Runs ONLY when you press "Run workflow" (Actions → Website → Run workflow). Never on push.
+# It installs, type checks, runs the tests, builds the website version and publishes it to the public repository
+# Yasir7709/village-marketplace:
+#   - the built app → the folder app/   (https://yasir7709.github.io/village-marketplace/app/)
+#   - web/site/      → the root          (index.html, privacy.html, terms.html, support.html, delete-account.html,
+#                                          404.html, logo.png, favicon.png and the empty .nojekyll file)
+# Nothing else in that repository is deleted. Old app files inside app/ are kept too, so a page that is still open
+# with an older version keeps working until it loads the new one.
+# It needs the secret SITE_DEPLOY_TOKEN (you create it; see README "Website version"). No token is in any file.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website
+  cancel-in-progress: false
+
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+  NODE_VERSION: '22'
+  SITE_REPO: Yasir7709/village-marketplace
+
+jobs:
+  website:
+    name: Test, build and publish the website
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Check the token is set (before doing any work)
+        env:
+          TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::The secret SITE_DEPLOY_TOKEN is missing. Add it in this repository: Settings → Secrets and variables → Actions → New repository secret."
+            exit 1
+          fi
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Tests
+        run: |
+          set -e
+          npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts src/data/alerts.ts src/data/moderation.ts src/ui/avatarMath.ts src/data/adminActions.ts src/data/avatar.ts src/core/adminView.ts --outDir "$RUNNER_TEMP/vm" --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react
+          node scripts/flows-test.js "$RUNNER_TEMP/vm"
+          node scripts/loading-test.js "$RUNNER_TEMP/vm"
+          node scripts/check-strings.js "$RUNNER_TEMP/vm"
+          node scripts/check-locked.js "$RUNNER_TEMP/vm"
+          node scripts/stack-test.js
+          node scripts/google-test.js
+          node scripts/keyboard-test.js
+          node scripts/functions-test.js
+          node scripts/workflow-test.js
+          node scripts/secret-scan.js
+          node scripts/website-test.js
+          node scripts/version-test.js
+
+      - name: Build the website version
+        env:
+          VM_BUILD_ID: ${{ github.sha }}
+        run: node scripts/build-site.js dist-site
+
+      - name: Website test in a browser (phone and PC widths, sub-folder, refresh, Back, demo switches)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb > /dev/null
+          xvfb-run -a npx electron scripts/website-browser-test.js dist-site "$RUNNER_TEMP/website-browser-test.json" --no-sandbox
+
+      - name: Get the public website repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SITE_REPO }}
+          token: ${{ secrets.SITE_DEPLOY_TOKEN }}
+          path: site-repo
+          fetch-depth: 1
+
+      - name: Put the files in place (app/ and the site pages only)
+        run: |
+          set -e
+          mkdir -p site-repo/app
+          # The app: new files replace old ones with the same name; nothing outside app/ is touched.
+          rsync -a dist-site/ site-repo/app/
+          # The site pages at the root.
+          for f in index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png .nojekyll; do
+            cp "web/site/$f" "site-repo/$f"
+          done
+
+      - name: Publish
+        working-directory: site-repo
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png .nojekyll
+          if git diff --cached --quiet; then
+            echo "Nothing changed on the website." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -q -m "Website: app build ${GITHUB_SHA::7}"
+          git push -q
+          {
+            echo "### Website published"
+            echo "- App: https://yasir7709.github.io/village-marketplace/app/"
+            echo "- Home: https://yasir7709.github.io/village-marketplace/"
+            echo "- Build: ${GITHUB_SHA::7} (GitHub Pages can take a few minutes to show it)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: If something failed, show the error lines
+        if: failure()
+        run: |
+          echo "### The website was NOT published" >> "$GITHUB_STEP_SUMMARY"
+          echo "Open the failed step above for details. Lines with 'error' or 'FAIL':" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/website-browser-test.json" 2>/dev/null | grep -i '"passed": false' -B1 -A1 | head -40 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

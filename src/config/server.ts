@@ -15,6 +15,16 @@ export const DATA_MODE: 'server' | 'demo' = 'server';
 export const SUPABASE_URL = 'https://hogpituryxkzjykkrkya.supabase.co';
 export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_m5IDSWQyyg-r3pswbqw5OQ_UgGUAhNu';
 
+/**
+ * The public website version of the app (GitHub Pages, a sub-folder). THE ONE PLACE for its address: the web build's
+ * folder (Expo base URL), Google's return address and email links started on the website, the web app manifest and
+ * the Website workflow all read it from here. If you buy a domain, change only this line (keep the "/" at the end),
+ * and add the new address in Supabase (see README "Website version").
+ */
+export const WEB_APP_URL = 'https://yasir7709.github.io/village-marketplace/app/';
+/** The iPhone app on the App Store (Apple's Smart App Banner on the website, and the website's "Download" button). */
+export const IOS_APP_STORE_ID = '6852365218';
+
 /** Links in emails (confirm email, reset password) open the app with this address. */
 export const APP_SCHEME = 'villagemarket';
 export const AUTH_REDIRECT = `${APP_SCHEME}://auth`;

@@ -14,13 +14,15 @@ import { useApp, useL } from '../core/ctx';
 import { BTN_H, C, F, PAD, R } from '../theme';
 import { Icon, IconName } from './Icon';
 import { usePageActive } from '../core/stack';
+import { previewSearch } from '../core/site';
+import { addBackLayer } from '../core/webBack';
 
 // ---------- text ----------
 type W = 'r' | 'm' | 's' | 'b';
 const FAM: Record<W, string> = { r: F.regular, m: F.medium, s: F.semibold, b: F.bold };
 const PREVIEW_SCALE = (() => {
-  if (Platform.OS !== 'web' || typeof window === 'undefined' || !/single/.test(window.location?.search ?? '')) return 1;
-  const m = /[?&]textScale=([\d.]+)/.exec(window.location.search);
+  if (!/single/.test(previewSearch())) return 1; // never on the public website
+  const m = /[?&]textScale=([\d.]+)/.exec(previewSearch());
   return m ? Math.min(2, Math.max(1, Number(m[1]))) : 1;
 })();
 
@@ -338,6 +340,7 @@ export function Screen({
       onScroll={onEndReached || onScrollY ? (e) => { const n = e.nativeEvent; onScrollY?.(n.contentOffset.y); if (onEndReached && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 600) onEndReached(); } : undefined}
     >
       <View ref={content} style={[pad && { paddingHorizontal: PAD }, contentStyle]}>
+        {Platform.OS === 'web' && onRefresh ? <WebRefresh onRefresh={onRefresh} busy={!!refreshing} /> : null}
         {page}
       </View>
     </ScrollView>
@@ -360,6 +363,20 @@ export function Screen({
         <SheetLayer api={layerApi} />
       </View>
     </ScrollCtx.Provider>
+  );
+}
+
+/** Website: pull to refresh needs a finger, so pages that have it also get a small Refresh button (mouse and touch). */
+function WebRefresh({ onRefresh, busy }: { onRefresh: () => void; busy: boolean }) {
+  const L = useL();
+  return (
+    <View style={{ flexDirection: L.row, justifyContent: 'flex-end', paddingTop: 8, paddingHorizontal: 4 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={L.t('webRefresh')} disabled={busy} onPress={onRefresh} hitSlop={6}
+        style={({ pressed }) => ({ flexDirection: L.row, alignItems: 'center', gap: 6, height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: C.tab, opacity: pressed ? 0.7 : 1 })}>
+        {busy ? <ActivityIndicator size="small" color={C.primary} /> : <Icon name="refresh" size={16} color={C.primary} />}
+        <T size={13} w="s" color={C.primary}>{L.t('webRefresh')}</T>
+      </Pressable>
+    </View>
   );
 }
 
@@ -752,6 +769,13 @@ export function Sheet(props: { visible: boolean; onClose?: () => void; children:
 function SheetView({ visible, onClose, children, dim = true }: { visible: boolean; onClose?: () => void; children: React.ReactNode; dim?: boolean }) {
   const insets = useSafeAreaInsets();
   const kb = useKbInset();
+  // Website: the browser's Back closes this sheet (the apps keep their own Back).
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !visible || !onClose) return;
+    return addBackLayer(() => closeRef.current?.());
+  }, [visible, !!onClose]);
   if (!visible) return null;
   return (
     <View ref={kb.ref} onLayout={kb.onLayout} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 50, paddingBottom: kb.pad }} {...closeOnTap}>
@@ -767,7 +791,7 @@ function SheetView({ visible, onClose, children, dim = true }: { visible: boolea
 
 (Sheet as any).isSheet = true;
 
-const noMotion = () => Platform.OS === 'web' && typeof window !== 'undefined' && /single/.test(window.location?.search ?? '');
+const noMotion = () => /single/.test(previewSearch()); // preview pictures only (never on the public website)
 /** The panel of a bottom window: slides up, and the handle at the top can be dragged down to close it. */
 function SheetPanel({ onClose, bottom, children }: { onClose?: () => void; bottom: number; children: React.ReactNode }) {
   const y = useSharedValue(0);

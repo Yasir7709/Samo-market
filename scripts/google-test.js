@@ -64,6 +64,8 @@ const stubs = {
   './sync': { ensureLive() {}, loadAll() {}, net: () => ({ me: null }), setNet: (p) => S.calls.push(['setNet', p]), signedOut() {}, startFor() {} },
   '../../core/push': { unregisterPush: async () => {} },
   '../authUrl': require(path.join(tmp, 'authUrl.js')),
+  // The website's return address (the real rule is tested in scripts/website-test.js).
+  '../../core/site': { webReturnUrl: () => cfg.WEB_APP_URL },
   'expo-web-browser': { openAuthSessionAsync: async (url, redirect) => { S.calls.push(['window', url, redirect]); if (S.window instanceof Error) throw S.window; return typeof S.window === 'function' ? S.window(url, redirect) : S.window; } },
   // Secure random bytes and SHA-256 from this computer, the same results expo-crypto gives on the phone.
   'expo-crypto': {

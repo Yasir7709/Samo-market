@@ -29,7 +29,7 @@ import { alertsApi, noticeKind, prefsOf } from '../data/privacy';
 import { chatUnread, myChats } from '../screens/chat';
 import { Badge, BADGE_RED, badgeSpot } from '../screens/alertsui';
 import { onPushTap, registerPush, setAppBadge } from './push';
-import { purchaseApi, saleWindow } from '../data/purchases';
+import { purchaseApi, saleWindow, useSaleWindow } from '../data/purchases';
 import { BuyerSaleHost } from '../screens/buyersale';
 import { ActivityIndicator } from 'react-native';
 import { loginReturn, needLogin, openSell, takeLoginReturn } from './loginGate';
@@ -40,6 +40,10 @@ import { applyPreviewScene, previewBadge } from '../data/previewScenes';
 import { clockOf, timeLabel } from '../i18n';
 import type { Notice } from '../data/types';
 import { linkView, viewRole } from './adminView';
+import { previewQuery, previewSearch } from './site';
+import { closeTopLayer, connectBrowserBack, onLayersChanged, openLayers } from './webBack';
+import { HomeScreenHint, setPageLanguage } from './web';
+import { takeWebAuthReturn } from '../data/server/auth';
 
 let keyN = 0;
 /** Where to go back after "Log in to continue" (kept in core/loginGate.ts, shared by every page). */
@@ -49,7 +53,7 @@ const DEFAULT: Session = { userId: null, role: 'user', lang: 'en', area: 'rsi', 
 
 function webQuery(): URLSearchParams | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
-  const q = new URLSearchParams(window.location.search);
+  const q = previewQuery(); // empty on the public website
   return q.has('screen') || q.has('as') || q.has('lang') ? q : null;
 }
 export function firstTab(role: Role, tablet?: boolean) {
@@ -112,6 +116,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
   const [toasts, setToasts] = useState<{ id: string; text: string; link?: any; action?: ToastOpts['action']; ms?: number }[]>([]);
   const [payReq, setPayReq] = useState<(PayRequest & { resolve: (ok: false | CardType) => void }) | null>(null);
   const [viewer, setViewer] = useState<{ pics: string[]; index: number } | null>(null);
+  const [confirmReq, setConfirmReq] = useState<(ConfirmRequest & { resolve: (ok: boolean) => void }) | null>(null);
   const db = useDB();
   const insets = useSafeAreaInsets();
   const skey = `village-session-${instanceId}`;
@@ -196,6 +201,14 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     const sub = Lk.addEventListener('url', (e: any) => open(e.url));
     return () => sub?.remove?.();
   }, [session?.userId]);
+  // Website: coming back from Google (or an email link). Cancelled: no message. Failed or no internet: a clear message.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || instanceId !== 'phone' || !session || netSt.phase === 'starting') return;
+    const r = takeWebAuthReturn();
+    if (!r || r.result === 'ok' || r.result === 'cancelled' || r.result === 'none') return;
+    const L0 = makeL(session.lang);
+    toast(r.result === 'offline' ? L0.t('eOffline') : r.google ? L0.t('siProviderFailed', { p: 'Google' }) : L0.t('webLinkOld'), { ms: 5000 });
+  }, [!!session, netSt.phase]);
   // Phone required: an account without a phone number adds one before using the app.
   const mePhone = session?.userId ? db.users.find((u) => u.id === session.userId)?.phone : undefined;
   const meThere = !!(session?.userId && db.users.some((u) => u.id === session.userId));
@@ -503,9 +516,39 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
     }
   }, [width, height]);
 
-  const [confirmReq, setConfirmReq] = useState<(ConfirmRequest & { resolve: (ok: boolean) => void }) | null>(null);
   const confirm = useCallback((c: ConfirmRequest) => new Promise<boolean>((resolve) => setConfirmReq({ ...c, resolve })), []);
   const pay = useCallback((r: PayRequest) => new Promise<false | CardType>((resolve) => setPayReq({ ...r, resolve })), []);
+
+  // ---- Website only: the browser's Back goes back inside the app; it leaves the website only from Home.
+  const webMain = Platform.OS === 'web' && instanceId === 'phone' && typeof window !== 'undefined';
+  const homeTab = session ? firstTab(session.role, session.tablet) : 'home';
+  const backState = useRef({ viewer, payReq, confirmReq, stack, tab, homeTab });
+  backState.current = { viewer, payReq, confirmReq, stack, tab, homeTab };
+  const browserBack = useRef<ReturnType<typeof connectBrowserBack> | null>(null);
+  useEffect(() => {
+    if (!webMain) return;
+    const s = () => backState.current;
+    const atHome = () => !s().viewer && !s().payReq && !s().confirmReq && !saleWindow.get() && openLayers() === 0 && s().stack.length <= 1 && s().tab === s().homeTab;
+    const goBack = () => {
+      const st = s();
+      if (st.viewer) { setViewer(null); return true; }
+      if (st.payReq) return true; // the test payment window stays until Success or Fail (as in the app)
+      if (st.confirmReq) { st.confirmReq.resolve(false); setConfirmReq(null); return true; }
+      if (saleWindow.get()) { saleWindow.close(); return true; }
+      if (closeTopLayer()) return true;
+      if (st.stack.length > 1) { pop(); return true; }
+      if (st.tab !== st.homeTab) { setTab(st.homeTab); return true; }
+      return false;
+    };
+    const b = connectBrowserBack(window as any, atHome, goBack);
+    browserBack.current = b;
+    onLayersChanged(() => setTimeout(() => b.sync(), 0));
+    return () => { b.stop(); onLayersChanged(() => {}); browserBack.current = null; };
+  }, [webMain]);
+  const saleOpen = useSaleWindow();
+  useEffect(() => { browserBack.current?.sync(); }, [stack.length, tab, !!viewer, !!payReq, !!confirmReq, saleOpen, homeTab]);
+  // Website: the page's language and direction follow the app.
+  useEffect(() => { if (webMain && session) setPageLanguage(session.lang); }, [webMain, session?.lang]);
   const viewPhotos = useCallback((pics: string[], index = 0) => {
     if (!pics.length) return;
     // The keyboard closes first and never stays on top of the photo.
@@ -614,6 +657,7 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
         {confirmReq ? <ConfirmSheet req={confirmReq} onDone={(ok) => { confirmReq.resolve(ok); setConfirmReq(null); }} /> : null}
         {payReq ? <TestPaySheet req={payReq} onDone={(ok, card) => { payReq.resolve(ok ? card : false); setPayReq(null); if (!ok) toast(L.t('payFailedNothing')); }} /> : null}
         <DoneBar label={L.t('done')} rtl={L.rtl} />
+        {webMain ? <HomeScreenHint L={L} bottom={insets.bottom + 84} /> : null}
         {viewer ? <PhotoViewer pics={viewer.pics} start={viewer.index} onClose={() => setViewer(null)} width={width} height={height} /> : null}
       </View>
     </Ctx.Provider>
@@ -785,7 +829,7 @@ function ConfirmSheet({ req, onDone }: { req: ConfirmRequest; onDone: (ok: boole
 }
 
 /** Web preview only (pictures): ?hold=starting keeps the loading screen on. Never in the phone app. */
-const PREVIEW_STARTING = Platform.OS === "web" && typeof window !== "undefined" && /[?&]hold=starting/.test(window.location.search);
+const PREVIEW_STARTING = /[?&]hold=starting/.test(previewSearch());
 /** While the app checks the login: logo and a spinner (never a white page). */
 function Starting() {
   return (

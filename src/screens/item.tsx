@@ -1,6 +1,7 @@
 import { tapFeel } from '../core/haptics';
 import { clockNow } from '../core/clock';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { WebPagerArrows } from '../ui/WebPager';
 import { catOf, condOf, firstName, NOT_ALLOWED, similar } from '../data/market';
 import { sharePost } from './mpost';
 import { Grid } from './mhome';
@@ -95,6 +96,7 @@ export function ItemPage({ params }: ScreenProps) {
   const photos = it.photos.length ? it.photos : [''];
   const r = rating(db, 'user', it.sellerId);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => setPage(Math.round(e.nativeEvent.contentOffset.x / Math.max(1, w)));
+  const pager = useRef<ScrollView>(null);
   // Visitors: "Log in to continue" for messages, Buy, saving, reporting and profiles (then back to this post).
   const back = { name: 'item', params: { itemId: it.id } };
   const message = () => { if (needLogin(app, back)) return; app.push('chat', { chatId: repo.openChat(it.id, me) }); };
@@ -122,13 +124,14 @@ export function ItemPage({ params }: ScreenProps) {
       {onTop ? <StatusBar style={C.dark || overPhoto ? 'light' : 'dark'} /> : null}
       {onTop && Platform.OS === 'web' ? <View nativeID={`statusbar-${C.dark || overPhoto ? 'light' : 'dark'}`} style={{ width: 0, height: 0 }} /> : null}
       <View onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-        <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} onMomentumScrollEnd={onScroll} onScrollEndDrag={onScroll} scrollEventThrottle={16}>
+        <ScrollView ref={pager} horizontal pagingEnabled showsHorizontalScrollIndicator={false} onMomentumScrollEnd={onScroll} onScrollEndDrag={onScroll} onScroll={Platform.OS === 'web' ? onScroll : undefined} scrollEventThrottle={16}>
           {photos.map((p, i) => (
             <Pressable key={i} onPress={() => app.viewPhotos(it.photos, i)}>
               <Pic pic={p} w={w} h={Math.round(w * 0.98) + insets.top} />
             </Pressable>
           ))}
         </ScrollView>
+        <WebPagerArrows count={photos.length} page={page} width={w} scrollRef={pager} onPage={setPage} labels={{ prev: L.t('webPrevPhoto'), next: L.t('webNextPhoto') }} />
         {photos.length ? (
           <Svg pointerEvents="none" width="100%" height={insets.top + 64} style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
             <Defs><SvgGradient id="topShade" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#000" stopOpacity="0.45" /><Stop offset="1" stopColor="#000" stopOpacity="0" /></SvgGradient></Defs>

@@ -20,6 +20,10 @@
   h1 { font-size:24px; margin:0 0 6px 0; } h2 { font-size:17px; margin:18px 0 4px 0; }
   .sub { color:var(--sub); font-size:14px; } a { color:var(--olive); }
   [dir=rtl] { text-align:right; } [dir=ltr] { text-align:left; }
+  .btns { display:flex; flex-wrap:wrap; gap:10px; margin:14px 0 4px 0; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 20px; border-radius:12px; font-weight:700; font-size:16px; text-decoration:none; }
+  .btn.main { background:#2C3E24; color:#FFFFFF; } .btn.store { background:var(--bg); color:var(--ink); border:1px solid var(--line); }
+  @media (prefers-color-scheme: dark) { .btn.main { background:#A9BC7C; color:#121410; } }
 </style>
 </head>
 <body>

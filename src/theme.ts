@@ -7,6 +7,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import * as RN from 'react-native';
+import { previewQuery } from './core/site';
 
 const LIGHT = {
   dark: false,
@@ -122,8 +123,7 @@ export function setThemeMode(m: ThemeMode) {
 }
 /** Web preview only: ?theme=dark / ?theme=light. */
 function webForced(): ThemeMode | null {
-  if (typeof window === 'undefined' || !(window as any).location) return null;
-  const t = new URLSearchParams((window as any).location.search).get('theme');
+  const t = previewQuery().get('theme'); // nothing on the public website
   return t === 'dark' || t === 'light' ? t : null;
 }
 try {

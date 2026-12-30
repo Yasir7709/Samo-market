@@ -2,7 +2,7 @@
   "expo": {
     "name": "Village Marketplace",
     "slug": "village-marketplace",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "default",
     "icon": "./assets/brand/app-icon.png",
     "userInterfaceStyle": "automatic",

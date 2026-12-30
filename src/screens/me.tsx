@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { blockedWith, chatApi, savedGoneIds, sellerSuspended } from '../data/privacy';
 import { Platform, Pressable, View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
+import { APP_VERSION } from '../core/appVersion';
 import { firstTab } from '../core/Shell';
 import { balanceOf, itemsSold, rating, repo, useDB } from '../data/repo';
 import { ago, areaName, normalizeDigits } from '../i18n';
@@ -121,7 +122,7 @@ export function Me(_: ScreenProps) {
       ) : null}
       <Btn v="ghost" title={L.t('logOut')} style={{ marginTop: 12 }} onPress={logout} />
       <Btn v="ghost" title={L.t('deleteAccount')} onPress={() => setDelOpen(true)} />
-      <T size={12} color={C.sub} center>{L.t('version')}</T>
+      <T size={12} color={C.sub} center>{L.t('version', { v: APP_VERSION })}</T>
       <PayBalanceSheet visible={payOpen} onClose={() => setPayOpen(false)} />
       <AreaSheet visible={areaOpen} value={s.area} onPick={(a) => { app.setSession({ area: a }); repo.updateProfile(u.id, { area: a }); }} onClose={() => setAreaOpen(false)} />
       <Sheet visible={delOpen} onClose={() => setDelOpen(false)}>

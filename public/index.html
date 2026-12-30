@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <!-- Phones: the app fills the screen. No zoom when a text box is tapped; the keyboard makes the page smaller where the browser allows it. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- Always ask for the newest page, so nobody sees an old version after publishing (the app files have new names each time). -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <title>Village Marketplace | سوق القرية</title>
+    <meta name="description" content="Buy and sell used items with your neighbours. بيع وشراء الأغراض المستعملة بين الجيران." />
+    <meta name="theme-color" content="#2C3E24" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- iPhone Safari: Apple's own banner for the App Store app. -->
+    <meta name="apple-itunes-app" content="app-id=6852365218" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="VillageMarket" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #e9ebe4;
+        overscroll-behavior: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: #0b0c09;
+        }
+      }
+      body {
+        overflow: hidden;
+        touch-action: manipulation;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+        -webkit-tap-highlight-color: transparent;
+      }
+      /* The app lays itself out right-to-left in Arabic (as on iPhone); the page only declares the language. */
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+        direction: ltr;
+      }
+      noscript {
+        display: block;
+        padding: 24px;
+        font-family: -apple-system, 'Segoe UI', Tahoma, Arial, sans-serif;
+        text-align: center;
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript>
+      <p dir="rtl" lang="ar">فعّل JavaScript لاستخدام سوق القرية.</p>
+      <p dir="ltr" lang="en">Turn on JavaScript to use Village Marketplace.</p>
+    </noscript>
+    <div id="root"></div>
+  </body>
+</html>

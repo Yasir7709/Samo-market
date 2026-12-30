@@ -12,6 +12,7 @@ import { S10 } from './strings10';
 import { S11 } from './strings11';
 import { S12 } from './strings12';
 import { S13 } from './strings13';
+import { S14 } from './strings14';
 
 const LRM = '\u200E'; // left-to-right mark: keeps a minus sign and digits together in Arabic
 
@@ -474,7 +475,7 @@ export const S = {
   signOut: { en: 'Sign out', ar: 'تسجيل الخروج' },
   switchedTo: { en: 'You are now using the app as {r}.', ar: 'تستخدم التطبيق الآن كـ {r}.' },
   sound: { en: 'Alert sound', ar: 'صوت التنبيهات' },
-  version: { en: 'Version 1.0 (demo)', ar: 'الإصدار 1.0 (تجريبي)' },
+  version: { en: 'Version {v}', ar: 'الإصدار {v}' },
   // admin
   allSales: { en: 'All sales', ar: 'كل المبيعات' },
   feesEarned: { en: 'Fees earned', ar: 'الرسوم المحصلة' },
@@ -599,7 +600,7 @@ export const S = {
   seeBalance: { en: 'Balance and fees', ar: 'الرصيد والرسوم' },
 } satisfies Record<string, L10n>;
 
-const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6, ...S7, ...S8, ...S9, ...S10, ...S11, ...S12, ...S13 };
+const ALL = { ...S, ...S2, ...S3, ...S4, ...S5, ...S6, ...S7, ...S8, ...S9, ...S10, ...S11, ...S12, ...S13, ...S14 };
 export type SKey = keyof typeof ALL;
 
 export function t(key: SKey, lang: Lang, vars?: Record<string, string | number>) {

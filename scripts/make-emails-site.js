@@ -14,6 +14,11 @@ const load = (rel) => {
 };
 const { TERMS } = load('src/terms.ts');
 const { PRIVACY } = load('src/privacy.ts');
+// The website version of the app: its address and the App Store app come from src/config/server.ts (the one place).
+const { WEB_APP_URL, IOS_APP_STORE_ID } = load('src/config/server.ts');
+const APP_PATH = new URL(WEB_APP_URL).pathname; // "/village-marketplace/app/"
+const SITE_PATH = APP_PATH.replace(/[^/]+\/$/, ''); // "/village-marketplace/"
+const STORE_URL = `https://apps.apple.com/app/id${IOS_APP_STORE_ID}`;
 const SITE = 'https://yasir7709.github.io/village-marketplace/';
 const LOGO = SITE + 'logo.png';
 const OLIVE = '#5C6B3C';
@@ -158,7 +163,7 @@ fs.writeFileSync(path.join(emailDir, 'SUBJECTS.md'), subjects);
 // ---------------------------------------------------------------- website (GitHub Pages): Home, Privacy, Terms, Support, Delete account
 const siteDir = path.join(root, 'web', 'site');
 fs.mkdirSync(siteDir, { recursive: true });
-const page = (title, body) => `<!DOCTYPE html>
+const page = (title, body, head) => `<!DOCTYPE html>
 <html lang="ar">
 <head>
 <meta charset="utf-8">
@@ -180,7 +185,11 @@ const page = (title, body) => `<!DOCTYPE html>
   h1 { font-size:24px; margin:0 0 6px 0; } h2 { font-size:17px; margin:18px 0 4px 0; }
   .sub { color:var(--sub); font-size:14px; } a { color:var(--olive); }
   [dir=rtl] { text-align:right; } [dir=ltr] { text-align:left; }
-</style>
+  .btns { display:flex; flex-wrap:wrap; gap:10px; margin:14px 0 4px 0; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 20px; border-radius:12px; font-weight:700; font-size:16px; text-decoration:none; }
+  .btn.main { background:#2C3E24; color:#FFFFFF; } .btn.store { background:var(--bg); color:var(--ink); border:1px solid var(--line); }
+  @media (prefers-color-scheme: dark) { .btn.main { background:#A9BC7C; color:#121410; } }
+</style>${head ?? ''}
 </head>
 <body>
 <header><img src="logo.png" alt=""><a href="index.html">سوق القرية | Village Marketplace</a></header>
@@ -192,9 +201,12 @@ ${body}
 </html>
 `;
 const both = (ar, en) => `<section class="col" dir="rtl" lang="ar">${ar}</section>\n<section class="col" dir="ltr" lang="en">${en}</section>`;
+// Home: "Open Village Marketplace" (the website version, app/) and "Download on the App Store". iPhone Safari also
+// shows Apple's own Smart App Banner for the App Store app.
+const smartBanner = `\n<meta name="apple-itunes-app" content="app-id=${IOS_APP_STORE_ID}">`;
 fs.writeFileSync(path.join(siteDir, 'index.html'), page('Home', both(
-  `<h1>سوق القرية</h1><p>سوق لبيع وشراء الأغراض الجديدة والمستعملة بين الجيران في أملج والوجه والمناطق المجاورة. التواصل عبر محادثات التطبيق فقط، والدفع والتسليم مباشرة بين البائع والمشتري.</p><p class="sub">متوفر على App Store.</p>`,
-  `<h1>Village Marketplace</h1><p>A marketplace to buy and sell new and used items between neighbours in Umluj, Al Wajh and nearby areas. Contact is through the app chat only; payment and pickup happen directly between buyer and seller.</p><p class="sub">Available on the App Store.</p>`)));
+  `<h1>سوق القرية</h1><p>سوق لبيع وشراء الأغراض الجديدة والمستعملة بين الجيران في أملج والوجه والمناطق المجاورة. التواصل عبر محادثات التطبيق فقط، والدفع والتسليم مباشرة بين البائع والمشتري.</p><div class="btns"><a class="btn main" href="app/">افتح سوق القرية</a><a class="btn store" href="${STORE_URL}">حمّله من App Store</a></div><p class="sub">يعمل في متصفح الجوال والكمبيوتر، أو حمّل تطبيق الآيفون من App Store.</p>`,
+  `<h1>Village Marketplace</h1><p>A marketplace to buy and sell new and used items between neighbours in Umluj, Al Wajh and nearby areas. Contact is through the app chat only; payment and pickup happen directly between buyer and seller.</p><div class="btns"><a class="btn main" href="app/">Open Village Marketplace</a><a class="btn store" href="${STORE_URL}">Download on the App Store</a></div><p class="sub">Works in your phone or computer browser, or get the iPhone app on the App Store.</p>`), smartBanner));
 const docHtml = (d) => `<h1>${esc(d.title)}</h1><p class="sub">${esc(d.updated)}</p>` + d.sections.map((x) => `<h2>${esc(x.h)}</h2><p>${esc(x.p).replace(HELP, `<a href="mailto:${HELP}">${HELP}</a>`)}</p>`).join('');
 fs.writeFileSync(path.join(siteDir, 'privacy.html'), page('Privacy', both(docHtml(PRIVACY.ar), docHtml(PRIVACY.en))));
 const termsHtml = (d) => `<h1>${esc(d.title)}</h1><p class="sub">${esc(d.updated)}</p><p>${esc(d.intro)}</p>` + d.sections.map((x) => `<h2>${esc(x.h)}</h2><ul>${x.items.map((i) => `<li>${esc(i).replace(HELP, `<a href="mailto:${HELP}">${HELP}</a>`)}</li>`).join('')}</ul>`).join('');
@@ -206,4 +218,19 @@ fs.writeFileSync(path.join(siteDir, 'delete-account.html'), page('Delete account
   `<h1>كيف تحذف حسابك</h1><ol><li>افتح التطبيق وسجّل الدخول.</li><li>اضغط "أنا" في الأسفل.</li><li>اضغط "حذف الحساب" ثم أكّد.</li></ol><p>نحذف ملفك ورقمك وبريدك وإعلاناتك وصورك، وتبقى الرسائل التي أرسلتها لدى الطرف الآخر دون اسمك. إذا سجلت عبر Apple نلغي ربط Apple أيضًا.</p><p>لا تستطيع الدخول؟ راسلنا من بريد حسابك على <a href="mailto:${HELP}">${HELP}</a> وسنحذفه لك.</p>`,
   `<h1>How to delete your account</h1><ol><li>Open the app and log in.</li><li>Tap "Me" at the bottom.</li><li>Tap "Delete account" and confirm.</li></ol><p>We delete your profile, phone number, email, posts and photos. Messages you sent stay with the other person without your name. If you signed in with Apple, the Apple sign-in is cancelled too.</p><p>Can't log in? Write to <a href="mailto:${HELP}">${HELP}</a> from your account's email and we will delete it for you.</p>`)));
 fs.writeFileSync(path.join(siteDir, '.nojekyll'), '');
-console.log('emails:', Object.keys(TYPES).length + Object.keys(NOTICES).length, '· site pages: 5');
+// 404.html (GitHub Pages shows it for any address that does not exist): an address inside the app's folder (for example
+// after refreshing, or an old link) goes back to the app with the same ?… and #… parts; anything else gets a short page.
+const notFound = `<script>
+(function () {
+  var app = ${JSON.stringify(APP_PATH)};
+  var p = location.pathname;
+  if (p === app.slice(0, -1) || p.indexOf(app) === 0) location.replace(app + location.search + location.hash);
+})();
+</script>`;
+fs.writeFileSync(path.join(siteDir, '404.html'), page('Not found', both(
+  `<h1>الصفحة غير موجودة</h1><p>لم نجد هذه الصفحة.</p><div class="btns"><a class="btn main" href="${APP_PATH}">افتح سوق القرية</a></div>`,
+  `<h1>Page not found</h1><p>We could not find this page.</p><div class="btns"><a class="btn main" href="${APP_PATH}">Open Village Marketplace</a></div>`), notFound)
+  // The 404 page can open at any depth: its links and pictures use the full folder.
+  .replace(/(href|src)="(index|privacy|terms|support|delete-account)\.html"/g, `$1="${SITE_PATH}$2.html"`)
+  .replace(/(href|src)="(logo|favicon)\.png"/g, `$1="${SITE_PATH}$2.png"`));
+console.log('emails:', Object.keys(TYPES).length + Object.keys(NOTICES).length, '· site pages: 6 (with 404.html)');

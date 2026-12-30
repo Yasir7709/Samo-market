@@ -8,11 +8,12 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { C, F } from '../theme';
+import { previewQuery } from '../core/site';
 
 type KS = { shown: boolean; top: number; height: number };
 let ks: KS = { shown: false, top: 0, height: 0 };
 // Web preview only: ?kb=330 pictures a keyboard of that height (to check that windows and forms move above it).
-const previewKb = Platform.OS === 'web' && typeof window !== 'undefined' ? Number(new URLSearchParams(window.location.search).get('kb')) || 0 : 0;
+const previewKb = Platform.OS === 'web' && typeof window !== 'undefined' ? Number(previewQuery().get('kb')) || 0 : 0; // not on the public website
 if (previewKb) ks = { shown: true, top: window.innerHeight - previewKb, height: previewKb };
 const subs = new Set<() => void>();
 let started = false;

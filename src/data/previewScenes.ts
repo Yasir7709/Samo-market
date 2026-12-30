@@ -5,8 +5,9 @@
 import { clockNow } from '../core/clock';
 import { update } from './core';
 import { isServer } from './mode';
+import { previewSearch } from '../core/site';
 
-const previewQuery = () => (typeof window !== 'undefined' && /single/.test(window.location?.search ?? '') ? window.location.search : '');
+const previewQuery = () => (/single/.test(previewSearch()) ? previewSearch() : ''); // empty on the public website
 /** Web preview only (demo): ?badgeN=12 shows this number on the bell and on Chats (pictures of 1, 9, 12 and 120). */
 export function previewBadge(): number | null {
   if (isServer()) return null;

@@ -1,10 +1,10 @@
 /** What a ticket adds automatically (and the person is told): app version, phone model, system version. Nothing else. */
 import { Platform } from 'react-native';
 
-const appJson = require('../../app.json');
+import { APP_VERSION } from './appVersion';
 
 export function deviceInfo(): { appVersion: string; device: string; os: string } {
-  const appVersion = String(appJson?.expo?.version ?? '1.0.0');
+  const appVersion = APP_VERSION;
   let device = '';
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

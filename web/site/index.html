@@ -20,14 +20,19 @@
   h1 { font-size:24px; margin:0 0 6px 0; } h2 { font-size:17px; margin:18px 0 4px 0; }
   .sub { color:var(--sub); font-size:14px; } a { color:var(--olive); }
   [dir=rtl] { text-align:right; } [dir=ltr] { text-align:left; }
+  .btns { display:flex; flex-wrap:wrap; gap:10px; margin:14px 0 4px 0; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 20px; border-radius:12px; font-weight:700; font-size:16px; text-decoration:none; }
+  .btn.main { background:#2C3E24; color:#FFFFFF; } .btn.store { background:var(--bg); color:var(--ink); border:1px solid var(--line); }
+  @media (prefers-color-scheme: dark) { .btn.main { background:#A9BC7C; color:#121410; } }
 </style>
+<meta name="apple-itunes-app" content="app-id=6852365218">
 </head>
 <body>
 <header><img src="logo.png" alt=""><a href="index.html">سوق القرية | Village Marketplace</a></header>
 <nav><a href="index.html">الرئيسية · Home</a><a href="privacy.html">الخصوصية · Privacy</a><a href="terms.html">الشروط · Terms</a><a href="support.html">الدعم · Support</a><a href="delete-account.html">حذف الحساب · Delete account</a></nav>
 <main>
-<section class="col" dir="rtl" lang="ar"><h1>سوق القرية</h1><p>سوق لبيع وشراء الأغراض الجديدة والمستعملة بين الجيران في أملج والوجه والمناطق المجاورة. التواصل عبر محادثات التطبيق فقط، والدفع والتسليم مباشرة بين البائع والمشتري.</p><p class="sub">متوفر على App Store.</p></section>
-<section class="col" dir="ltr" lang="en"><h1>Village Marketplace</h1><p>A marketplace to buy and sell new and used items between neighbours in Umluj, Al Wajh and nearby areas. Contact is through the app chat only; payment and pickup happen directly between buyer and seller.</p><p class="sub">Available on the App Store.</p></section>
+<section class="col" dir="rtl" lang="ar"><h1>سوق القرية</h1><p>سوق لبيع وشراء الأغراض الجديدة والمستعملة بين الجيران في أملج والوجه والمناطق المجاورة. التواصل عبر محادثات التطبيق فقط، والدفع والتسليم مباشرة بين البائع والمشتري.</p><div class="btns"><a class="btn main" href="app/">افتح سوق القرية</a><a class="btn store" href="https://apps.apple.com/app/id6852365218">حمّله من App Store</a></div><p class="sub">يعمل في متصفح الجوال والكمبيوتر، أو حمّل تطبيق الآيفون من App Store.</p></section>
+<section class="col" dir="ltr" lang="en"><h1>Village Marketplace</h1><p>A marketplace to buy and sell new and used items between neighbours in Umluj, Al Wajh and nearby areas. Contact is through the app chat only; payment and pickup happen directly between buyer and seller.</p><div class="btns"><a class="btn main" href="app/">Open Village Marketplace</a><a class="btn store" href="https://apps.apple.com/app/id6852365218">Download on the App Store</a></div><p class="sub">Works in your phone or computer browser, or get the iPhone app on the App Store.</p></section>
 </main>
 </body>
 </html>

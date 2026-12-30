@@ -276,6 +276,116 @@ Nothing was run on your real Supabase. No keys or passwords are in the project.
 - `scripts/google-test.js` (33 checks) checks the iPhone button's WHITE/BLACK style, the key, the size and the corners.
 - **Not tested here:** Apple's own button on a real iPhone. The preview draws a stand-in with the same colours.
 
+### Version line fixed (30 December 2026, version 1.0.1)
+- The Me page no longer says "Version 1.0 (demo)" / "الإصدار 1.0 (تجريبي)". It shows the real version read from the app's settings (app.json → version): now **"Version 1.0.1" / "الإصدار 1.0.1"**. No version number is typed by hand anymore. Support tickets send the same real version.
+- **Leftover words:** every text with "demo", "test", "sample" or "preview" was checked. The version line was the only one a real user could see.
+  - The rest appear only in demo mode, which never runs with the real server: the demo accounts, the 123456 code, "Reset demo data", the Admin demo time and stores tools, sample pictures and "End hold now".
+  - Some are only on the store pages, which stay locked ("Coming soon"): the TEST payment sheet, refunds and the store wizard.
+  - "Check the item and test it" means testing the item, not a test version.
+  - The website pages, the app page on the website and the emails have none.
+- **Test:** `node scripts/version-test.js` (11 checks). It fails if the version line contains "demo" (or test, sample, preview, beta) or does not match the app's version. It also fails if a new text with these words appears, or if a demo text on a page real users see is not hidden behind demo mode. It also runs in the Website workflow.
+
+### Website version (30 December 2026, app version 1.0.1)
+The same app now works as a public website: **https://yasir7709.github.io/village-marketplace/app/** (phone browsers and PCs). The iPhone app behaves exactly as before; only its version is now 1.0.1, because the privacy text inside the app changed.
+
+**The address** is in one place: `WEB_APP_URL` in `src/config/server.ts`. The website build's folder, Google's return address, email links started on the website, the manifest's start address and the 404 page all read it. If you buy a domain, change that line (keep the "/" at the end) and add the new address in Supabase (below).
+
+**What the website does**
+- **Real app only:** visitors always get the real server. The three-phone demo preview is never shown on the website; it stays for this computer and the tests. Address switches such as `?data=demo`, `?as=`, `?scene=`, `?screen=`, `?theme=`, `?w=` do nothing there (`src/core/site.ts`).
+- **Sizes:** on a phone the app fills the screen. On a PC or tablet the real app sits in a centred column (520 px) on a plain background.
+- **Sign-in:**
+  - Google goes to Google and comes back to the exact website address with its sub-folder. The person is signed in and the address bar is cleaned.
+  - Cancel shows nothing. Failure or no internet shows the same messages as the app.
+  - Sign up, confirm email, forgot password, resend and change email started on the website send their links back to the website. Today the emails use 6-digit codes, which work on the website as in the app.
+  - The iPhone and Android apps send exactly what they sent before.
+  - "Sign in with Apple" is not shown on the website.
+  - The sign-in stays in the browser's storage until Log out. Log out and Delete account work as in the app.
+- **Back button:** the browser's or Android's Back closes the photo viewer, a bottom sheet, a confirm window or the sale window. It then leaves a page and returns to the Home tab, and only then leaves the website (`src/core/webBack.ts`). The address never changes, so refreshing always works.
+- **Refresh:** the website has its own `404.html`. Any address inside `app/` goes back to the app, so a refresh or an old link never shows a 404.
+- **Keyboard:** the app is as high as the visible part of the page, so the chat box, form fields and the main button stay above the keyboard on iPhone Safari and Android Chrome. Tapping a text box does not zoom or make the page jump.
+- **Photos:** "Add photo", chat photos, tickets and the profile photo use the browser's gallery (several at once for posts) or camera.
+  - Each file is checked: it must be a photo, not over 20 MB, and openable.
+  - Each photo is made smaller right away (1280 px, JPEG 70%), then the app's usual upload limits apply.
+  - A file that is too big or not a photo gets a clear message.
+- **Notifications:** there are no push notifications on the website, so the permission page and the "phone notifications" line are hidden. Unread badges, alerts and new messages still update live while the site is open.
+- **Mouse:**
+  - Pages with pull-to-refresh get a small Refresh button.
+  - Post photos get ‹ › arrows.
+  - The photo viewer has arrows, plus ← → and Esc.
+  - Moving photos in a post works by pressing and dragging with the mouse.
+  - The app has no long-press-only actions.
+- **Feels like an app:**
+  - The web app manifest has "Village Marketplace" / "VillageMarket", icons 192, 512 and a maskable 512, #2C3E24, standalone, and the start address in the sub-folder. There is also an Apple touch icon.
+  - The page title is "Village Marketplace | سوق القرية", with a description and the favicon. The page language and direction follow the app (Arabic: `lang="ar" dir="rtl"`).
+  - iPhone Safari shows Apple's own Smart App Banner for the App Store app (6852365218).
+  - Android Chrome shows a small one-time "Add to Home screen" hint that never comes back after closing.
+- **No old versions:** the main page asks not to be cached, and `version.json` (written at each build) lets an open page notice a new publish and load it once. App files have new names each time, and old ones are kept, so an older open page never breaks.
+- **Site home (`web/site/index.html`):**
+  - New buttons "Open Village Marketplace" / "افتح سوق القرية" (goes to `app/`) and "Download on the App Store" / "حمّله من App Store".
+  - The Privacy, Terms, Support and Delete account links are kept.
+  - New `404.html` and the empty `.nojekyll` file (GitHub Pages otherwise hides the app's `_expo` folder).
+- **Privacy (app and website, both languages, "Last updated: 30 December 2026"):**
+  - who the app is for (people living in or visiting the areas, in Saudi Arabia),
+  - why we use data (needed for the service, consent for the optional things, safety and legal duties),
+  - complaining to the data protection authority where you live, if outside Saudi Arabia,
+  - on the website, the sign-in is kept in the browser until you log out.
+
+**Publishing:** GitHub → your app repository → Actions → **Website (publish the web version)** → Run workflow. It never runs on push. It does these steps in order:
+1. installs, type checks and runs all the tests,
+2. builds the website (`node scripts/build-site.js`),
+3. tests it in a browser engine,
+4. copies the app into `app/` of **Yasir7709/village-marketplace**,
+5. copies `web/site/` to its root.
+
+Nothing else in that repository is deleted. The database test is not part of it, because the website does not change the database; run it here as before.
+
+**What you do once**
+1. **The token.** On GitHub: your picture → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
+   - Repository access: *Only select repositories* → **Yasir7709/village-marketplace**.
+   - Permissions: **Contents: Read and write**.
+   - Copy the token, then in your **app repository** (the private one with this project): Settings → Secrets and variables → Actions → New repository secret. Name **`SITE_DEPLOY_TOKEN`**, value = the token. The token is never in any file.
+2. **GitHub Pages** in Yasir7709/village-marketplace: Settings → Pages → Source **Deploy from a branch**, branch **main**, folder **/ (root)** (it already is if the current site works).
+3. **Supabase** (Authentication → URL Configuration → **Redirect URLs**), add both:
+   - `https://yasir7709.github.io/village-marketplace/app/`
+   - `https://yasir7709.github.io/village-marketplace/app/**`
+
+   Keep `villagemarket://auth` and the Site URL as they are.
+4. **Google Cloud:** nothing to add. Google on the website goes through Supabase, whose address (`https://hogpituryxkzjykkrkya.supabase.co/auth/v1/callback`) is already in the Web client. The iPhone client is unchanged.
+5. **Server:** no SQL, setting or function change is needed for the website, so there is no new server file. Nothing was run on your Supabase.
+
+**Tests**
+- `node scripts/website-test.js` (72 checks) runs the real code with stand-ins. It covers:
+  - the one address,
+  - public versus local,
+  - demo switches ignored,
+  - Google and every email call returning to the sub-folder on the website while the apps keep their old values,
+  - coming back from Google (signed in, cancelled, failed, address cleaned) and email links (confirm, new password),
+  - Back (sheet, page, tab, leave),
+  - the photo checks,
+  - the page, the manifest and the icon sizes,
+  - the site pages and `404.html`,
+  - the privacy text in the app and on the website,
+  - the word rules,
+  - version 1.0.1,
+  - the workflow.
+- `node scripts/build-site.js /tmp/vm-site && npx electron scripts/website-browser-test.js /tmp/vm-site` (25 checks) opens the built website at its real address inside the test, with Supabase answered on this computer. It checks:
+  - phone and PC widths, every file and font loading from the sub-folder,
+  - the manifest and icons, version.json,
+  - Back closing the area sheet and the sign-in page and then leaving from Home,
+  - refresh and old addresses,
+  - the site home buttons, demo switches doing nothing,
+  - Arabic `lang`/`dir`, no Apple button,
+  - nothing sent outside.
+
+  Pictures are in `shots/web/`.
+- **Only on real devices:**
+  - the keyboard on iPhone Safari and Android Chrome,
+  - the camera and gallery pickers,
+  - Chrome's "Add to Home screen" prompt (if Chrome does not offer it, the hint tells people to use the browser menu),
+  - the Smart App Banner,
+  - a real Google sign-in on the website,
+  - a real publish with your token.
+
 ### Tapping inside a text box no longer closes the keyboard (27 December 2026)
 **The bug (real iPhone, chat box and others):** a tap to move the cursor, a double tap to select a word or a long press closed the keyboard and opened it again; the page jumped and the Select / Select All menu disappeared.
 **The cause:** the shared "tap outside closes the keyboard" rule (`closeOnTap` in `src/ui/keyboard.tsx`) closed the keyboard as soon as a parent view was asked about a touch. When a text box is still the touch owner from the tap before, React Native skips the box and asks only its parents, so a tap inside the box looked like a tap outside.
@@ -747,6 +857,8 @@ On Android the same steps use Google ML Kit (no Apple window; it downloads the l
 - TestFlight upload step: `node scripts/workflow-test.js`: 8/8 (a failed upload fails the step).
 - Google sign-in (iPhone straight to Google, Android and web through Supabase) and the Apple button: `node scripts/google-test.js`: 71/71 (no keys, nothing sent anywhere).
 - Keyboard (a tap inside a text box never closes it) and the privacy manifest: `node scripts/keyboard-test.js`: 24/24 (the old code fails it).
+- Version line and leftover test words: `node scripts/version-test.js`: 11/11.
+- Website version: `node scripts/website-test.js`: 72/72; in a browser engine: `node scripts/build-site.js /tmp/vm-site && npx electron scripts/website-browser-test.js /tmp/vm-site`: 25/25.
 - Login check, tapped like a person: `npm run build && npx electron . --flow-test shots/flow-test.json`: 55/55 (Supabase answered on this computer).
 - Demo flows: `npx tsc src/data/repo.ts src/data/phone.ts src/data/phoneActions.ts src/data/contact.ts src/data/privacy.ts src/data/purchases.ts src/data/errors.ts src/data/offensive.ts src/data/appSettings.ts src/data/password.ts src/data/tickets.ts src/ui/zoomMath.ts src/data/payments.ts src/data/menu.ts src/data/fees.ts src/data/papers.ts src/data/discounts.ts src/data/market.ts src/config/features.ts src/core/translate.ts src/core/loginGate.ts src/i18n.ts src/privacy.ts src/data/alerts.ts src/data/moderation.ts src/ui/avatarMath.ts src/data/adminActions.ts src/data/avatar.ts src/core/adminView.ts --outDir /tmp/vm --module commonjs --target es2020 --esModuleInterop --skipLibCheck --resolveJsonModule --jsx react && node scripts/flows-test.js /tmp/vm`: 451/451. Account loading: `node scripts/loading-test.js /tmp/vm` (22). Page closing: `node scripts/stack-test.js` (5).
 - `node scripts/check-locked.js /tmp/vm` (no store, fee or "free" words on marketplace pages) and `node scripts/check-strings.js /tmp/vm` (no unfilled {...} text).

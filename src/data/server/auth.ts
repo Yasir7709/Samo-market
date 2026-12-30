@@ -18,6 +18,7 @@ import { picResolvers } from '../../core/pics';
 import { ensureLive, loadAll, net, setNet, signedOut, startFor } from './sync';
 import { unregisterPush } from '../../core/push';
 import { readAuthUrl } from '../authUrl';
+import { webReturnUrl } from '../../core/site';
 
 export type AuthResult = { ok: true; needsConfirm?: boolean } | { ok: false; kind: ReturnType<typeof errorKind> | 'short' | 'bad_email' | 'phone_missing' | 'phone_invalid' | 'phone_used' | 'same_password' | 'expired' | 'wrong_current' | 'cancelled' | 'provider' };
 /** Supabase's password answers in plain kinds: the same password again, a weak password, or an expired code / login. */
@@ -26,7 +27,14 @@ export function passwordError(e: any): AuthResult & { ok: false } {
   return p ? { ok: false, kind: p } : { ok: false, kind: errorKind(e) };
 }
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e.trim());
-const redirect = () => (Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : AUTH_REDIRECT);
+/**
+ * Where Google and email links come back to. iPhone and Android: villagemarket://auth (unchanged).
+ * Website: the exact website address with its sub-folder (WEB_APP_URL), never just the domain.
+ */
+const isWeb = () => Platform.OS === 'web' && typeof window !== 'undefined';
+const redirect = () => (isWeb() ? webReturnUrl() : AUTH_REDIRECT);
+/** Website only: redirectTo for the email calls that had none (the apps send exactly what they sent before). */
+const webOnly = () => (isWeb() ? { redirectTo: redirect() } : undefined);
 
 export async function signUp(p: { email: string; password: string; firstName: string; area: AreaId; lang: Lang; phone: string | null }): Promise<AuthResult> {
   if (!emailOk(p.email)) return { ok: false, kind: 'bad_email' };
@@ -109,6 +117,11 @@ export async function signInWithProvider(provider: 'apple' | 'google' | 'faceboo
   if (provider === 'apple' && Platform.OS === 'ios') return signInWithApple();
   if (provider === 'google' && Platform.OS === 'ios' && GOOGLE_IOS_CLIENT_ID) return signInWithGoogleIos(lang);
   const fail = (e: any): AuthResult => ({ ok: false, kind: errorKind(e) === 'offline' ? 'offline' : 'provider' });
+  if (isWeb()) {
+    // Website: no internet → the offline message (the page does not go to Google).
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, kind: 'offline' };
+    try { sessionStorage.setItem(WEB_OAUTH_MARK, provider); } catch { /* private mode */ }
+  }
   try {
     const { data, error } = await sb().auth.signInWithOAuth({ provider, options: { redirectTo: redirect(), skipBrowserRedirect: Platform.OS !== 'web' } });
     if (error) return fail(error);
@@ -297,20 +310,25 @@ export async function verifyCode(email: string, token: string, type: CodeType, s
 /** "Send again" (after 60 seconds). */
 export async function resendCode(email: string, type: CodeType): Promise<AuthResult> {
   const e = email.trim();
-  const { error } = type === 'recovery' ? await sb().auth.resetPasswordForEmail(e) : await sb().auth.resend({ type: type === 'signup' ? 'signup' : 'email_change', email: e });
+  const w = webOnly();
+  const { error } = type === 'recovery'
+    ? await (w ? sb().auth.resetPasswordForEmail(e, w) : sb().auth.resetPasswordForEmail(e))
+    : await sb().auth.resend(w ? { type: type === 'signup' ? 'signup' : 'email_change', email: e, options: { emailRedirectTo: w.redirectTo } } : { type: type === 'signup' ? 'signup' : 'email_change', email: e });
   return error ? { ok: false, kind: errorKind(error) } : { ok: true };
 }
 /** Forgot password: always the same answer, so nobody can find out who has an account. */
 export async function sendResetCode(email: string): Promise<AuthResult> {
   if (!emailOk(email)) return { ok: false, kind: 'bad_email' };
-  const { error } = await sb().auth.resetPasswordForEmail(email.trim());
+  const w = webOnly();
+  const { error } = await (w ? sb().auth.resetPasswordForEmail(email.trim(), w) : sb().auth.resetPasswordForEmail(email.trim()));
   if (error && errorKind(error) === 'offline') return { ok: false, kind: 'offline' };
   return { ok: true };
 }
 /** Change the email: a code goes to the new address. */
 export async function changeEmail(email: string): Promise<AuthResult> {
   if (!emailOk(email)) return { ok: false, kind: 'bad_email' };
-  const { error } = await sb().auth.updateUser({ email: email.trim() });
+  const w = webOnly();
+  const { error } = await (w ? sb().auth.updateUser({ email: email.trim() }, { emailRedirectTo: w.redirectTo }) : sb().auth.updateUser({ email: email.trim() }));
   return error ? { ok: false, kind: errorKind(error) } : { ok: true };
 }
 
@@ -329,6 +347,22 @@ export async function signInProvider(): Promise<string> {
  * The same answer can arrive twice (Android sends it to the window and as a link): it is used once, and both get the result.
  */
 export type AuthUrlResult = 'ok' | 'cancelled' | 'failed' | 'offline' | 'none';
+/** Website: remembered while the page is away at Google, so the answer that comes back gets Google's messages. */
+const WEB_OAUTH_MARK = 'vm-oauth-started';
+let webReturn: { result: AuthUrlResult; google: boolean } | null = null;
+/** Website: the result of coming back from Google or an email link (read once by the app to show a message). */
+export function takeWebAuthReturn() {
+  const r = webReturn;
+  webReturn = null;
+  return r;
+}
+/** Website: removes the sign-in answer (#access_token…, ?code=…, ?error=…) from the address bar, keeping the folder. */
+export function cleanAuthFromAddress(win: { location: { href: string; pathname: string }; history: { replaceState: (s: any, t: string, u: string) => void; state: any } }) {
+  const u = new URL(win.location.href);
+  for (const k of ['code', 'error', 'error_code', 'error_description', 'type', 'access_token', 'refresh_token', 'expires_in', 'expires_at', 'token_type', 'provider_token', 'provider_refresh_token', 'state']) u.searchParams.delete(k);
+  const q = u.searchParams.toString();
+  win.history.replaceState(win.history.state, '', u.pathname + (q ? '?' + q : ''));
+}
 const answered = new Map<string, Promise<AuthUrlResult>>();
 export function handleAuthUrl(url: string | null): Promise<AuthUrlResult> {
   const a = readAuthUrl(url);
@@ -362,6 +396,8 @@ let started = false;
 export async function initServer() {
   if (started) return;
   started = true;
+  // Website: read the address first (before the Supabase client can change it).
+  const landing = typeof window !== 'undefined' && window.location ? window.location.href : '';
   installServerActions();
   installServerTickets();
   installServerPhone();
@@ -387,7 +423,14 @@ export async function initServer() {
       } else client.auth.stopAutoRefresh();
     });
   } else if (typeof window !== 'undefined') {
-    await handleAuthUrl(window.location.href);
+    // Website: the page came back from Google or from an email link. Read it, sign in, then clean the address bar.
+    if (readAuthUrl(landing).kind !== 'none') {
+      let google = false;
+      try { google = !!sessionStorage.getItem(WEB_OAUTH_MARK); sessionStorage.removeItem(WEB_OAUTH_MARK); } catch { /* private mode */ }
+      const result = await handleAuthUrl(landing);
+      webReturn = { result, google };
+      try { cleanAuthFromAddress(window as any); } catch { /* old browser */ }
+    }
     window.addEventListener('focus', () => { if (net().me) ensureLive(); });
   }
   // While the app is open: check the live channel every 30 seconds.

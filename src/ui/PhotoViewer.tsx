@@ -10,7 +10,7 @@
  * Gestures: react-native-gesture-handler + react-native-reanimated (the versions made for Expo SDK 54).
  */
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, View } from 'react-native';
+import { Image, Platform, Pressable, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -99,6 +99,17 @@ export function PhotoViewer({ pics, start = 0, onClose, width, height }: { pics:
   const changeTo = (i: number) => {
     setIndex(i);
   };
+  // Website: ← and → change the photo, Esc closes (mouse users cannot swipe).
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const key = (e: any) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowLeft' && index > 0) changeTo(index - 1);
+      else if (e.key === 'ArrowRight' && index < pics.length - 1) changeTo(index + 1);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [index, pics.length]);
   // A new photo: zoom back to 1x, centered.
   useEffect(() => {
     scale.value = 1;
@@ -226,6 +237,16 @@ export function PhotoViewer({ pics, start = 0, onClose, width, height }: { pics:
           <Animated.View style={[{ width: W, height: H }, neighbors]}>{slot(index + 1) ? <Slide pic={slot(index + 1)!} viewW={W} viewH={H} /> : null}</Animated.View>
         </Animated.View>
       </GestureDetector>
+      {Platform.OS === 'web' && index > 0 ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="‹" onPress={() => changeTo(index - 1)} style={{ position: 'absolute', left: 12, top: '50%', marginTop: -22, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' } as any}>
+          <Icon name="back" size={22} color="#FFFFFF" stroke={2.4} />
+        </Pressable>
+      ) : null}
+      {Platform.OS === 'web' && index < pics.length - 1 ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="›" onPress={() => changeTo(index + 1)} style={{ position: 'absolute', right: 12, top: '50%', marginTop: -22, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' } as any}>
+          <Icon name="forward" size={22} color="#FFFFFF" stroke={2.4} />
+        </Pressable>
+      ) : null}
       <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + 10, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={{ backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 4, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}>
           <T size={14} w="b" color="#FFFFFF" center>

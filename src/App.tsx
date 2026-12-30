@@ -9,9 +9,18 @@ import { setupLocalNotifications } from './core/localNotify';
 import { PhoneApp } from './core/PhoneApp';
 import { WebPreview } from './core/WebPreview';
 import { repo } from './data/repo';
-import { isServer } from './data/mode';
+import { dataMode, isServer } from './data/mode';
 import { initServer } from './data/server/auth';
 import { C, useTheme } from './theme';
+import { PUBLIC_SITE, previewQuery, previewSearch, WEB_BUILD_ID } from './core/site';
+import { startWebPage, useWebViewportHeight } from './core/web';
+
+// Website: clean the address bar after loading a new version, and check for newer versions (nothing in the apps).
+if (Platform.OS === 'web') {
+  startWebPage();
+  // Read-only facts for the website tests (no data, no switches).
+  try { (window as any).__vmInfo = { publicSite: PUBLIC_SITE, mode: dataMode(), build: WEB_BUILD_ID }; } catch { /* no window */ }
+}
 
 // The app flips its own layout for Arabic, so keep the system from flipping it a second time.
 try {
@@ -33,6 +42,8 @@ export default function App() {
   });
   const [dataReady, setDataReady] = useState(false);
   const { width } = useWindowDimensions();
+  // Website: the app is as high as the visible part of the page (smaller while the keyboard is open).
+  const webH = useWebViewportHeight();
   // Light / Dark / System: the whole app draws again with the new colours (pages, typed text and places stay).
   useTheme();
 
@@ -52,9 +63,11 @@ export default function App() {
 
   if (!ready) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
 
-  const forcedW = Platform.OS === "web" && typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("w")) || 0 : 0;
+  // ?w= and ?single are preview switches for this computer only (empty on the public website).
+  const forcedW = Platform.OS === 'web' ? Number(previewQuery().get('w')) || 0 : 0;
   const webW = forcedW || Math.min(width, 520);
-  const preview = Platform.OS === 'web' && width >= 1000 && !(typeof window !== 'undefined' && window.location.search.includes('single'));
+  // The three-phone demo preview: only on this computer, never on the public website (PCs get the real app, centred).
+  const preview = Platform.OS === 'web' && !PUBLIC_SITE && width >= 1000 && !previewSearch().includes('single');
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
@@ -62,9 +75,9 @@ export default function App() {
       {preview ? (
         <WebPreview />
       ) : Platform.OS === 'web' ? (
-        <View style={{ flex: 1, alignItems: forcedW ? 'flex-start' : 'center', backgroundColor: C.dark ? '#0B0C09' : '#E9EBE4' }}>
-          <View style={{ flex: 1, width: webW }}>
-            <PhoneApp instanceId="phone" width={webW} />
+        <View style={[{ alignItems: forcedW ? 'flex-start' : 'center', backgroundColor: C.dark ? '#0B0C09' : '#E9EBE4' }, webH ? { height: webH, flexGrow: 0, flexShrink: 0 } : { flex: 1 }]}>
+          <View style={{ flex: 1, width: webW, overflow: 'hidden', ...(width > webW ? { borderLeftWidth: 1, borderRightWidth: 1, borderColor: C.dark ? '#22251E' : '#D9DCD2' } : null) }}>
+            <PhoneApp instanceId="phone" width={webW} height={webH ?? undefined} />
           </View>
         </View>
       ) : (
