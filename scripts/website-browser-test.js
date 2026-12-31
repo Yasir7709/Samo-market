@@ -87,6 +87,12 @@ async function main() {
     await js('document.fonts ? document.fonts.ready.then(() => true) : true').catch(() => true);
     await wait(ms);
   };
+  const landingLayout = async () => js(`(async () => {
+    const root = document.documentElement;
+    const image = document.querySelector('main > :not([hidden]) .preview img');
+    if (image) await image.decode().catch(() => {});
+    return { lang: root.lang, dir: root.dir, content: root.clientWidth, scroll: root.scrollWidth, viewport: innerWidth, image: image?.naturalWidth ?? 0 };
+  })()`);
   const finalShots = new Set(['landing-1440', 'landing-390', 'marketplace-1440', 'marketplace-768', 'marketplace-ar-1440']);
   const snap = async (name, w, h) => {
     if (finalShots.has(name)) fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h })).toPNG());
@@ -215,12 +221,18 @@ async function main() {
     if (width === 390) {
       ok(await js("getComputedStyle(document.querySelector('.mobile-menu')).display !== 'none' && getComputedStyle(document.querySelector('.mast .button')).display === 'none' && !!document.querySelector('.hero a[href=\"app/\"]')"), 'mobile header uses the menu and leaves marketplace links in the hero');
     }
-    ok(await js("document.documentElement.scrollWidth === innerWidth && document.querySelector('main > :not([hidden]) .preview img').naturalWidth > 0"), `landing layout and preview at ${width}px`);
+    // Classic scrollbars (including Linux/Xvfb) occupy space inside innerWidth.
+    // Exercise that case even on hosts with overlay scrollbars.
+    const scrollbar = await win.webContents.insertCSS('html::-webkit-scrollbar { width: 16px; }');
+    const en = await landingLayout();
+    ok(en.lang === 'en' && en.dir === 'ltr' && en.scroll === en.content && en.image > 0, `landing layout and preview at ${width}px`, JSON.stringify(en));
     await snap(`landing-${width}`, width, height);
     await js("document.querySelector('.mast button').click()");
-    ok(await js("document.documentElement.dir === 'rtl' && document.documentElement.scrollWidth === innerWidth"), `Arabic landing fits at ${width}px`);
+    const ar = await landingLayout();
+    ok(ar.lang === 'ar' && ar.dir === 'rtl' && ar.scroll === ar.content && ar.image > 0, `Arabic landing fits at ${width}px`, JSON.stringify(ar));
     await snap(`landing-ar-${width}`, width, height);
     await js("document.querySelector('.mast button').click()");
+    await win.webContents.removeInsertedCSS(scrollbar);
   }
 
   // 7. Arabic: the page language and direction follow the app (switched on the sign-in page).
