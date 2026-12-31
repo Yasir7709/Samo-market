@@ -95,7 +95,7 @@ jobs:
           # The app: new files replace old ones with the same name; nothing outside app/ is touched.
           rsync -a dist-site/ site-repo/app/
           # The site pages at the root.
-          for f in index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png CNAME .nojekyll; do
+          for f in index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png CNAME .nojekyll site.css site.js plex.ttf preview-en.png preview-ar.png marketplace-screen.png product-chair.jpg product-espresso.jpg product-bike.jpg product-bookshelf.jpg; do
             cp "web/site/$f" "site-repo/$f"
           done
 
@@ -105,7 +105,7 @@ jobs:
           set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png CNAME .nojekyll
+          git add app index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png CNAME .nojekyll site.css site.js plex.ttf preview-en.png preview-ar.png marketplace-screen.png product-chair.jpg product-espresso.jpg product-bike.jpg product-bookshelf.jpg
           if git diff --cached --quiet; then
             echo "Nothing changed on the website." >> "$GITHUB_STEP_SUMMARY"
             exit 0

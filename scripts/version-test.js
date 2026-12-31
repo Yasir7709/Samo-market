@@ -82,7 +82,8 @@ ok(/me: Me2/.test(reg) && /welcome: SignInHome/.test(reg) && /export const STORE
 // The website pages, the page template and the emails.
 const site = ['index', 'privacy', 'terms', 'support', 'delete-account', '404'].map((p) => file(`web/site/${p}.html`)).join(' ') + file('public/index.html') + file('public/manifest.webmanifest')
   + fs.readdirSync(path.join(root, 'supabase/emails')).filter((f) => f.endsWith('.html')).map((f) => file('supabase/emails/' + f)).join(' ');
-ok(!/\b(demo|sample|preview)\b|تجريبي|معاينة/i.test(site.replace(/<!--[\s\S]*?-->/g, '')), 'the website, its app page and the emails have no demo / sample / preview words');
+const publicSiteCopy = site.replace(/<!--[\s\S]*?-->/g, '').replace(/\b(?:class="preview"|src="preview-(?:ar|en)\.png")/g, '');
+ok(!/\b(demo|sample|preview)\b|تجريبي|معاينة/i.test(publicSiteCopy), 'the website, its app page and the emails have no demo / sample / preview words');
 
 console.log(fails ? `\n${fails} version checks failed.` : `\nAll ${passes} version checks passed.`);
 process.exit(fails ? 1 : 0);

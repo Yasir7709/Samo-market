@@ -2,6 +2,7 @@ import { tapFeel } from '../core/haptics';
 import { clockNow } from '../core/clock';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
+import { desktopWeb } from '../core/desktop';
 import { TextInput } from '../ui/TextBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
@@ -73,7 +74,7 @@ function NoPic({ icon, loading }: { icon?: 'pause' | 'gone'; loading?: boolean }
   );
 }
 
-function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
+function ChatRow({ c, closed, select }: { c: Chat; closed?: boolean; select?: (id: string) => void }) {
   const app = useApp();
   const L = useL();
   const db = useDB();
@@ -102,7 +103,7 @@ function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
   const preview = last ? (last.text.length > 70 ? last.text.slice(0, 68).trimEnd() + '…' : last.text || (last.offer ? L.t('mOfferX', { p: L.m(last.offer.amount) }) : L.t('photo'))) : '';
   const left = hold ? hm(hold.until - clockNow()) : '';
   return (
-    <Pressable onPress={() => app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
+    <Pressable onPress={() => select ? select(c.id) : app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
       {direct || (hold && iSell) ? (
         <UserAvatar userId={otherId} name={otherName} size={60} bg={hold ? C.primary : undefined} color={hold ? C.onPrimary : undefined} />
       ) : closed ? (
@@ -139,6 +140,10 @@ function ChatRow({ c, closed }: { c: Chat; closed?: boolean }) {
 }
 
 export function Chats(_: ScreenProps) {
+  return <ConversationList />;
+}
+
+function ConversationList({ select }: { select?: (id: string) => void }) {
   const L = useL();
   const db = useDB();
   const app = useApp();
@@ -146,7 +151,7 @@ export function Chats(_: ScreenProps) {
   const me = app.session.userId!;
   const [, tick] = useState(0);
   useInterval(() => tick((n) => n + 1), 15000); // the time left on holds stays right
-  useEffect(() => { const h = setTimeout(() => maybeAskPush(() => app.push('pushAsk')), 1200); return () => clearTimeout(h); }, []);
+  useEffect(() => { if (select) return; const h = setTimeout(() => maybeAskPush(() => app.push('pushAsk')), 1200); return () => clearTimeout(h); }, []);
   // Held items first (the seller sees them at once), then the newest.
   const lastAt = (c: Chat) => Math.max(c.messages[c.messages.length - 1]?.at ?? 0, chatHold(db, c)?.startedAt ?? 0);
   const list = myChats(db, me).sort((a, b) => (chatHold(db, b) ? 1 : 0) - (chatHold(db, a) ? 1 : 0) || lastAt(b) - lastAt(a));
@@ -155,11 +160,11 @@ export function Chats(_: ScreenProps) {
   const closed = list.filter((c) => chatStateOf(db, c) === 'closed');
   return (
     <Screen header={<Header title={L.t('chats')} />}>
-      {open.length ? open.map((c) => <ChatRow key={c.id} c={c} />) : !closed.length ? (accountLoading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : <Empty text={L.t('noChats')} icon="chat" />) : null}
+      {open.length ? open.map((c) => <ChatRow key={c.id} c={c} select={select} />) : !closed.length ? (accountLoading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : <Empty text={L.t('noChats')} icon="chat" />) : null}
       {closed.length ? (
         <>
           <T size={15} w="b" color={C.sub} style={{ marginTop: 20, marginBottom: 2 }}>{L.t('cClosedChats')}</T>
-          {closed.map((c) => <ChatRow key={c.id} c={c} closed />)}
+          {closed.map((c) => <ChatRow key={c.id} c={c} closed select={select} />)}
         </>
       ) : null}
     </Screen>
@@ -356,7 +361,8 @@ export function ChatThread({ params }: ScreenProps) {
   const stopText = st === 'paused' ? L.t('cPaused') : st === 'closed' ? L.t('cClosed') : L.t('bCantSend');
   const messages = withoutRepeatedAccept(c.messages);
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} {...closeOnTap}>
+    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top, flexDirection: desktopWeb(app.width) ? L.row : 'column' }} {...closeOnTap}>
+      {desktopWeb(app.width) && !readOnly ? <View style={{ width: 340, borderWidth: 1, borderColor: C.border }}><ConversationList select={(id) => { if (id !== c.id) app.replace('chat', { chatId: id }); }} /></View> : null}
       <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
         <Header leading={otherId !== 'deleted' ? <UserAvatar userId={otherId} name={otherName} size={34} onPress={canOpenProfile && !readOnly ? openProfile : undefined} /> : undefined} title={otherName} sub={direct ? L.t('dDirect') : undefined} onTitlePress={canOpenProfile && !readOnly ? openProfile : undefined} titleLabel={L.t('cViewProfile')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (

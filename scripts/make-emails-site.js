@@ -171,42 +171,20 @@ const page = (title, body, head) => `<!DOCTYPE html>
 <meta name="color-scheme" content="light dark">
 <title>${esc(title)} · Village Marketplace | سوق القرية</title>
 <link rel="icon" href="favicon.png">
-<style>
-  :root { --bg:#FFFFFF; --card:#F4F5F1; --line:#E6E8E0; --ink:#1F2319; --sub:#62665A; --olive:#5C6B3C; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#121410; --card:#1C1F19; --line:#2E3229; --ink:#F1F3EC; --sub:#A9AE9F; --olive:#A9BC7C; } }
-  body { margin:0; background:var(--bg); color:var(--ink); font-family:-apple-system, 'Segoe UI', Tahoma, Arial, sans-serif; line-height:1.6; }
-  header { display:flex; align-items:center; gap:12px; padding:16px 20px; border-bottom:1px solid var(--line); }
-  header img { width:40px; height:40px; border-radius:10px; }
-  header a { color:var(--ink); text-decoration:none; font-weight:700; }
-  nav { display:flex; flex-wrap:wrap; gap:14px; padding:10px 20px; border-bottom:1px solid var(--line); }
-  nav a { color:var(--olive); text-decoration:none; font-weight:600; }
-  main { max-width:760px; margin:0 auto; padding:20px; }
-  .col { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:18px; }
-  h1 { font-size:24px; margin:0 0 6px 0; } h2 { font-size:17px; margin:18px 0 4px 0; }
-  .sub { color:var(--sub); font-size:14px; } a { color:var(--olive); }
-  [dir=rtl] { text-align:right; } [dir=ltr] { text-align:left; }
-  .btns { display:flex; flex-wrap:wrap; gap:10px; margin:14px 0 4px 0; }
-  .btn { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 20px; border-radius:12px; font-weight:700; font-size:16px; text-decoration:none; }
-  .btn.main { background:#2C3E24; color:#FFFFFF; } .btn.store { background:var(--bg); color:var(--ink); border:1px solid var(--line); }
-  @media (prefers-color-scheme: dark) { .btn.main { background:#A9BC7C; color:#121410; } }
-</style>${head ?? ''}
+<link rel="stylesheet" href="/site.css">${head ?? ''}
 </head>
 <body>
 <header><img src="logo.png" alt=""><a href="index.html">سوق القرية | Village Marketplace</a></header>
 <nav><a href="index.html">الرئيسية · Home</a><a href="privacy.html">الخصوصية · Privacy</a><a href="terms.html">الشروط · Terms</a><a href="support.html">الدعم · Support</a><a href="delete-account.html">حذف الحساب · Delete account</a></nav>
-<main>
+<main class="landing document">
 ${body}
 </main>
+<script src="/site.js"></script>
 </body>
 </html>
 `;
 const both = (ar, en) => `<section class="col" dir="rtl" lang="ar">${ar}</section>\n<section class="col" dir="ltr" lang="en">${en}</section>`;
-// Home: "Open Village Marketplace" (the website version, app/) and "Download on the App Store". iPhone Safari also
-// shows Apple's own Smart App Banner for the App Store app.
-const smartBanner = `\n<meta name="apple-itunes-app" content="app-id=${IOS_APP_STORE_ID}">`;
-fs.writeFileSync(path.join(siteDir, 'index.html'), page('Home', both(
-  `<h1>سوق القرية</h1><p>سوق لبيع وشراء الأغراض الجديدة والمستعملة بين الجيران في أملج والوجه والمناطق المجاورة. التواصل عبر محادثات التطبيق فقط، والدفع والتسليم مباشرة بين البائع والمشتري.</p><div class="btns"><a class="btn main" href="app/">افتح سوق القرية</a><a class="btn store" href="${STORE_URL}">حمّله من App Store</a></div><p class="sub">يعمل في متصفح الجوال والكمبيوتر، أو حمّل تطبيق الآيفون من App Store.</p>`,
-  `<h1>Village Marketplace</h1><p>A marketplace to buy and sell new and used items between neighbours in Umluj, Al Wajh and nearby areas. Contact is through the app chat only; payment and pickup happen directly between buyer and seller.</p><div class="btns"><a class="btn main" href="app/">Open Village Marketplace</a><a class="btn store" href="${STORE_URL}">Download on the App Store</a></div><p class="sub">Works in your phone or computer browser, or get the iPhone app on the App Store.</p>`), smartBanner));
+// The landing page is maintained separately in web/site/index.html.
 const docHtml = (d) => `<h1>${esc(d.title)}</h1><p class="sub">${esc(d.updated)}</p>` + d.sections.map((x) => `<h2>${esc(x.h)}</h2><p>${esc(x.p).replace(HELP, `<a href="mailto:${HELP}">${HELP}</a>`)}</p>`).join('');
 fs.writeFileSync(path.join(siteDir, 'privacy.html'), page('Privacy', both(docHtml(PRIVACY.ar), docHtml(PRIVACY.en))));
 const termsHtml = (d) => `<h1>${esc(d.title)}</h1><p class="sub">${esc(d.updated)}</p><p>${esc(d.intro)}</p>` + d.sections.map((x) => `<h2>${esc(x.h)}</h2><ul>${x.items.map((i) => `<li>${esc(i).replace(HELP, `<a href="mailto:${HELP}">${HELP}</a>`)}</li>`).join('')}</ul>`).join('');

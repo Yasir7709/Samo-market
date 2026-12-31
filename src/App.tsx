@@ -65,7 +65,7 @@ export default function App() {
 
   // ?w= and ?single are preview switches for this computer only (empty on the public website).
   const forcedW = Platform.OS === 'web' ? Number(previewQuery().get('w')) || 0 : 0;
-  const webW = forcedW || Math.min(width, 520);
+  const webW = forcedW || (PUBLIC_SITE && width >= 768 ? width : Math.min(width, 520));
   // The three-phone demo preview: only on this computer, never on the public website (PCs get the real app, centred).
   const preview = Platform.OS === 'web' && !PUBLIC_SITE && width >= 1000 && !previewSearch().includes('single');
   return (

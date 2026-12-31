@@ -290,8 +290,8 @@ const realSetInterval = global.setInterval;
 
   // ---------------------------------------------------------------- 8. the site pages (web/site)
   const idx = file('web/site/index.html');
-  ok(/<a class="btn main" href="app\/">Open Village Marketplace<\/a>/.test(idx) && /<a class="btn main" href="app\/">افتح سوق القرية<\/a>/.test(idx) && /href="https:\/\/apps\.apple\.com\/app\/id6852365218">Download on the App Store</.test(idx)
-    && ['privacy.html', 'terms.html', 'support.html', 'delete-account.html'].every((p) => idx.includes(`href="${p}"`)), 'site home: "Open Village Marketplace" and "Download on the App Store" (Arabic and English), with Privacy, Terms, Support and Delete account');
+  ok(idx.includes('href="app/">Browse Marketplace') && idx.includes('href="app/">تصفح السوق') && idx.includes('https://apps.apple.com/app/id6852365218')
+    && ['privacy.html', 'terms.html', 'support.html', 'delete-account.html'].every((p) => file('web/site/site.js').includes(p)), 'the landing has marketplace and App Store links in both languages and a legal footer');
   ok(fs.existsSync(path.join(root, 'web/site/.nojekyll')), 'web/site/.nojekyll (GitHub Pages must not hide the app\'s _expo folder)');
   ok(file('web/site/CNAME').trim() === new URL(APP_URL).hostname, 'CNAME matches the public app domain');
   // 404.html: run its script with different addresses.

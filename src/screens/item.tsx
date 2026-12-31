@@ -1,4 +1,5 @@
 import { tapFeel } from '../core/haptics';
+import { desktopWeb } from '../core/desktop';
 import { clockNow } from '../core/clock';
 import React, { useEffect, useRef, useState } from 'react';
 import { WebPagerArrows } from '../ui/WebPager';
@@ -117,17 +118,19 @@ export function ItemPage({ params }: ScreenProps) {
     </View>
   );
 
-  const photoH = Math.round(w * 0.98) + insets.top;
+  const desktop = desktopWeb(app.width);
+  const photoH = desktop ? Math.min(640, Math.round(w * 0.78)) : Math.round(w * 0.98) + insets.top;
   const overPhoto = photos.length > 0 && scrollY < photoH - insets.top - 8;
   return (
     <Screen pad={false} top={false} footer={footer} onScrollY={setScrollY}>
       {onTop ? <StatusBar style={C.dark || overPhoto ? 'light' : 'dark'} /> : null}
       {onTop && Platform.OS === 'web' ? <View nativeID={`statusbar-${C.dark || overPhoto ? 'light' : 'dark'}`} style={{ width: 0, height: 0 }} /> : null}
-      <View onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      <View style={desktop ? { flexDirection: L.row, gap: 24, padding: 24, maxWidth: 1560, width: '100%', alignSelf: 'center' } : undefined}>
+      <View style={desktop ? { width: '58%', alignSelf: 'flex-start', borderRadius: 16, overflow: 'hidden' } : undefined} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
         <ScrollView ref={pager} horizontal pagingEnabled showsHorizontalScrollIndicator={false} onMomentumScrollEnd={onScroll} onScrollEndDrag={onScroll} onScroll={Platform.OS === 'web' ? onScroll : undefined} scrollEventThrottle={16}>
           {photos.map((p, i) => (
             <Pressable key={i} onPress={() => app.viewPhotos(it.photos, i)}>
-              <Pic pic={p} w={w} h={Math.round(w * 0.98) + insets.top} />
+              <Pic pic={p} w={w} h={photoH} />
             </Pressable>
           ))}
         </ScrollView>
@@ -148,7 +151,7 @@ export function ItemPage({ params }: ScreenProps) {
           </T>
         </View>
       </View>
-      <View style={{ paddingHorizontal: PAD, paddingTop: 18 }}>
+      <View style={{ paddingHorizontal: PAD, paddingTop: 18, ...(desktop ? { flex: 1, minWidth: 0, backgroundColor: C.card, borderRadius: 16 } : null) }}>
         <View style={{ flexDirection: L.row, alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
           <T size={28} w="b" color={C.primary}>{L.m(it.price)}</T>
           {it.prevPrice ? <T size={17} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(it.prevPrice)}</T> : null}
@@ -203,6 +206,7 @@ export function ItemPage({ params }: ScreenProps) {
           </>
         ) : null}
         <Gap h={10} />
+      </View>
       </View>
       <Sheet visible={reportOpen} onClose={() => setReportOpen(false)}>
         <T size={22} w="b">

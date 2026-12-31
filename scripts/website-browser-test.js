@@ -25,7 +25,7 @@ fs.mkdirSync(shots, { recursive: true });
 if (process.env.CI || process.argv.includes('--no-sandbox')) app.commandLine.appendSwitch('no-sandbox');
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.jpg': 'image/jpeg', '.png': 'image/png', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.css': 'text/css' };
 const steps = [];
 const ok = (passed, step, detail = '') => { steps.push({ step, passed: !!passed, detail }); console.log(`${passed ? 'PASS' : 'FAIL'}  ${step}${detail ? ' — ' + detail : ''}`); };
 const served = [];
@@ -49,7 +49,16 @@ function pages(u) {
   return new Response(fs.readFileSync(file), { status: 200, headers: { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'max-age=600' } });
 }
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'content-type': 'application/json' };
+let populate = false;
+const fixturePhotos = ['chair', 'espresso', 'bike', 'bookshelf'];
+const fixturePosts = Array.from({ length: 10 }, (_, index) => {
+  const [title, ar] = [['Desk chair', 'كرسي مكتب'], ['Coffee machine', 'آلة قهوة'], ['City bike', 'دراجة'], ['Bookshelf', 'رف كتب']][index % 4];
+  return { id: `local-fixture-${index}`, seller_id: 'local-fixture-seller', seller_name: 'Local fixture', title: `${title} ${index + 1}`, description: 'Local browser fixture', translations: { ar: { title: `${ar} ${index + 1}` } }, price: 80 + index * 55, condition: 'good', category: 'furniture', area: 'rsi', status: 'active', created_at: new Date(Date.now() - index * 3600000).toISOString(), photos: [{ path: `local-fixture/${fixturePhotos[index % 4]}.jpg` }] };
+});
 function supabase(req, u) {
+  if (u.pathname.endsWith('/rpc/public_post_rows') && populate) return new Response(JSON.stringify(fixturePosts), { headers: { ...cors, 'content-type': 'application/json' } });
+  const photo = u.pathname.match(/\/post-photos\/local-fixture\/(chair|espresso|bike|bookshelf)\.jpg$/);
+  if (photo) return new Response(fs.readFileSync(path.join(siteDir, `product-${photo[1]}.jpg`)), { headers: { ...cors, 'content-type': 'image/jpeg' } });
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (u.pathname.startsWith('/auth/v1/')) return new Response(JSON.stringify({ code: 401, msg: 'no session' }), { status: 401, headers: cors });
   if (u.pathname.includes('/rpc/public_settings')) return new Response(JSON.stringify({ phone_required: false }), { status: 200, headers: cors });
@@ -78,7 +87,10 @@ async function main() {
     await js('document.fonts ? document.fonts.ready.then(() => true) : true').catch(() => true);
     await wait(ms);
   };
-  const snap = async (name, w, h) => fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h })).toPNG());
+  const finalShots = new Set(['landing-1440', 'landing-390', 'marketplace-1440', 'marketplace-768', 'marketplace-ar-1440']);
+  const snap = async (name, w, h) => {
+    if (finalShots.has(name)) fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h })).toPNG());
+  };
   const info = () => js('JSON.stringify(window.__vmInfo || null)').then((s) => JSON.parse(s));
   const tap = async (label) => {
     const at = await js(`(() => {
@@ -167,7 +179,10 @@ async function main() {
   ok(isRealHome(await text()), 'reloading the page shows the app again');
   await load(APP_URL.replace(/app\/$/, ''), 800);
   t = await text();
-  ok(/Open Village Marketplace/.test(t) && /Download on the App Store/.test(t) && /افتح سوق القرية/.test(t), 'the site home page has "Open Village Marketplace" and "Download on the App Store" in both languages');
+  ok(/Browse Marketplace/.test(t) && /Download on the App Store/.test(t) && !/تصفح السوق/.test(t), 'landing displays the selected language and both primary links');
+  await js("document.querySelector('.mast button').click()");
+  ok(await js("document.documentElement.dir === 'rtl' && document.querySelector('main > [lang=en]').hidden && !document.querySelector('main > [lang=ar]').hidden"), 'landing language switch displays Arabic RTL only');
+  await js("document.querySelector('.mast button').click()");
   await snap('site-home', 390, 844);
 
   // 5. Demo switches in the address do nothing on the public website.
@@ -176,13 +191,37 @@ async function main() {
   i = await info();
   ok(i.mode === 'server' && isRealHome(t) && !/Demo|تجريبي|Reset demo/.test(t), 'the address switches ?data=demo, ?as=, ?scene=, ?screen=, ?tab=, ?w=, ?theme=, ?kb=, ?hold= do nothing', `mode ${i.mode}`);
 
-  // 6. PC width: the real app in a centred column, never the three-phone preview.
-  win.setContentSize(1400, 900);
-  await load(APP_URL);
-  t = await text();
-  const col = await js(`(() => { const r = [...document.querySelectorAll('#root div')].map((d) => d.getBoundingClientRect()).find((b) => b.width > 300 && b.width <= 520 && b.height > 600); return r ? { l: Math.round(r.left), w: Math.round(r.width) } : null; })()`);
-  ok(isRealHome(t) && col && Math.abs(col.l - (1400 - col.w) / 2) <= 2, 'PC width (1400): the real app in a centred column, no demo preview', col ? `column ${col.w} px at ${col.l}` : 'no column');
-  await snap('pc-en', 1400, 900);
+  for (const width of [1440, 1920, 1024, 768, 390]) {
+    const height = width === 390 ? 844 : 960;
+    win.setContentSize(width, height);
+    await load(APP_URL);
+    const desktop = await js("!!document.querySelector('#desktop-navigation') && !!document.querySelector('#desktop-filters')");
+    ok(isRealHome(await text()) && desktop === (width >= 1024), `marketplace layout at ${width}px`);
+    if (desktop) {
+      const navFits = await js(`(() => {
+        const bounds = [...document.querySelector('#desktop-navigation').children].map((node) => node.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+        return bounds.every((rect, index) => rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && (!index || bounds[index - 1].right <= rect.left + 1));
+      })()`);
+      ok(navFits, `desktop navigation fits without overlapping at ${width}px`);
+      ok(await js("!!document.querySelector('#desktop-navigation [aria-label=Refresh]')"), `refresh is in the header at ${width}px`);
+    }
+    await snap(`marketplace-empty-${width}`, width, height);
+    populate = true;
+    await load(APP_URL, 1100);
+    ok(/Desk chair 1/.test(await text()) && (!desktop || await js(`!!document.querySelector('#desktop-grid-${width >= 1600 ? 5 : width >= 1350 ? 4 : 3}')`)), `populated marketplace columns at ${width}px`);
+    await snap(`marketplace-${width}`, width, height);
+    populate = false;
+    await load(U.origin, 500);
+    if (width === 390) {
+      ok(await js("getComputedStyle(document.querySelector('.mobile-menu')).display !== 'none' && getComputedStyle(document.querySelector('.mast .button')).display === 'none' && !!document.querySelector('.hero a[href=\"app/\"]')"), 'mobile header uses the menu and leaves marketplace links in the hero');
+    }
+    ok(await js("document.documentElement.scrollWidth === innerWidth && document.querySelector('main > :not([hidden]) .preview img').naturalWidth > 0"), `landing layout and preview at ${width}px`);
+    await snap(`landing-${width}`, width, height);
+    await js("document.querySelector('.mast button').click()");
+    ok(await js("document.documentElement.dir === 'rtl' && document.documentElement.scrollWidth === innerWidth"), `Arabic landing fits at ${width}px`);
+    await snap(`landing-ar-${width}`, width, height);
+    await js("document.querySelector('.mast button').click()");
+  }
 
   // 7. Arabic: the page language and direction follow the app (switched on the sign-in page).
   win.setContentSize(390, 844);
@@ -198,6 +237,14 @@ async function main() {
   await js("history.back()");
   await wait(1500);
   await snap("phone-ar", 390, 844);
+  populate = true;
+  for (const width of [390, 768, 1024, 1440, 1920]) {
+    const height = width === 390 ? 844 : 960;
+    win.setContentSize(width, height);
+    await load(APP_URL, 1100);
+    ok(await js("document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl' && document.documentElement.scrollWidth === innerWidth") && /Desk chair 1/.test(await text()), `Arabic populated marketplace fits at ${width}px`);
+    await snap(`marketplace-ar-${width}`, width, height);
+  }
   ok(/جديد بالقرب منك/.test(await text()) && win.webContents.getURL().startsWith(APP_URL), "Arabic: Back returns to Home in Arabic");
 
   // 8. Nothing went to the internet.

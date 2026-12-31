@@ -43,6 +43,7 @@ import { linkView, viewRole } from './adminView';
 import { previewQuery, previewSearch } from './site';
 import { closeTopLayer, connectBrowserBack, onLayersChanged, openLayers } from './webBack';
 import { HomeScreenHint, setPageLanguage } from './web';
+import { desktopWeb } from './desktop';
 import { takeWebAuthReturn } from '../data/server/auth';
 
 let keyN = 0;
@@ -685,6 +686,7 @@ function MainTabs() {
   const unread = app.session.userId ? previewBadge() ?? myChats(db, app.session.userId).filter((c) => chatUnread(c, app.session.userId!, db)).length : 0;
   const newOrders = store ? db.orders.filter((o) => o.storeId === store.id && o.status === 'new' && o.kind !== 'block').length : 0;
   const badge = (id: string) => (id === 'chats' && unread) || (id === 'storeOrders' && newOrders);
+  const desktop = desktopWeb(app.width);
 
   // Store tablets: side menu on the left (right in Arabic), page beside it.
   if (app.wide && app.session.role === 'store' && open) {
@@ -722,22 +724,24 @@ function MainTabs() {
   }
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, flexDirection: desktop ? 'column-reverse' : 'column' }}>
       <Animated.View key={cur.id} entering={motionReduced() ? undefined : FadeIn.duration(140)} style={{ flex: 1 }}>{Comp ? <Comp params={{}} /> : null}</Animated.View>
-      <View style={{ flexDirection: L.row, backgroundColor: C.bg, borderTopWidth: 1, borderTopColor: C.border, paddingBottom: Math.max(insets.bottom, 8), paddingTop: 8, paddingHorizontal: 6 }}>
+      <View nativeID={desktop ? 'desktop-navigation' : undefined} style={{ flexDirection: L.row, alignItems: desktop ? 'center' : undefined, backgroundColor: desktop ? C.card : C.bg, borderTopWidth: desktop ? 0 : 1, borderBottomWidth: desktop ? 1 : 0, borderColor: C.border, paddingBottom: desktop ? 12 : Math.max(insets.bottom, 8), paddingTop: desktop ? 12 : 8, paddingHorizontal: desktop ? 30 : 6, gap: desktop ? 14 : 0 }}>
+        {desktop ? <><View style={{ flexDirection: L.row, alignItems: 'center', gap: 12, width: 170 }}><Mark size={44} /><T size={18} w="b" style={{ flex: 1 }}>{L.rtl ? 'سوق القرية' : 'Village Marketplace'}</T></View><View nativeID="desktop-search-slot" style={{ flex: 1, minWidth: 0 }} /></> : null}
         {tabs.map((t) => {
           if (t.plus) {
             return (
-              <View key={t.id} style={{ flex: 1, alignItems: 'center' }}>
-                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => (t.plus === 'postEdit' ? openSell(app) : !needLogin(app, { name: t.plus! }) && app.push(t.plus!))} nativeID="tab-plus" style={{ width: 54, height: 46, borderRadius: 10, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center' }}>
+              <View key={t.id} style={{ flex: desktop ? undefined : 1, alignItems: 'center' }}>
+                <Pressable accessibilityLabel={L.tr(t.title)} onPress={() => (t.plus === 'postEdit' ? openSell(app) : !needLogin(app, { name: t.plus! }) && app.push(t.plus!))} nativeID="tab-plus" style={{ width: desktop ? undefined : 54, paddingHorizontal: desktop ? 16 : 0, flexDirection: L.row, gap: desktop ? 8 : 0, height: 46, borderRadius: 10, backgroundColor: C.btn, alignItems: 'center', justifyContent: 'center' }}>
                   <Icon name="plus" size={26} color={C.white} stroke={2.4} />
+                  {desktop ? <T color={C.white} w="b">{L.tr(t.title)}</T> : null}
                 </Pressable>
               </View>
             );
           }
           const on = t.id === cur.id;
           return (
-            <Pressable key={t.id} onPress={() => (app.session.userId || t.id === 'home' ? app.setTab(t.id) : needLogin(app))} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 }}>
+            <Pressable key={t.id} onPress={() => (app.session.userId || t.id === 'home' ? app.setTab(t.id) : needLogin(app))} style={{ flex: desktop ? undefined : 1, flexDirection: desktop ? L.row : 'column', alignItems: 'center', gap: desktop ? 8 : 2, paddingVertical: desktop ? 10 : 2, paddingHorizontal: desktop ? 12 : 0, borderRadius: desktop ? 10 : 0, backgroundColor: desktop && on ? C.selBg : undefined }}>
               <View nativeID={`tab-icon-${t.id}`}>
                 <Icon name={t.icon} size={23} color={on ? C.primary : C.sub} />
                 {t.id === 'chats' ? <Badge n={unread} style={badgeSpot(23, L.rtl)} /> : badge(t.id) ? <View style={{ position: 'absolute', top: -2, [L.rtl ? 'left' : 'right']: -5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: BADGE_RED }} /> : null}
