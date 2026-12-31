@@ -5,14 +5,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { WebPagerArrows } from '../ui/WebPager';
 import { catOf, condOf, firstName, NOT_ALLOWED, similar } from '../data/market';
 import { sharePost } from './mpost';
-import { Grid } from './mhome';
+import { Grid, ItemCard } from './mhome';
 import { trActions } from '../core/translate';
 import { isServer } from '../data/mode';
 import { blockedWith, sellerSuspended } from '../data/privacy';
 import { useBlockFlow } from './mprivacy';
 import { ensurePost, ensureUser } from '../data/server/sync';
 import { ActivityIndicator } from 'react-native';
-import { Linking, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, View } from 'react-native';
+import { Linking, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp, useL } from '../core/ctx';
 import { itemsSold, rating, repo, useDB } from '../data/repo';
@@ -65,6 +65,7 @@ export function ItemPage({ params }: ScreenProps) {
   const db = useDB();
   useAlertsRead({ itemId: params.itemId });
   const insets = useSafeAreaInsets();
+  const viewport = useWindowDimensions();
   const it = db.items.find((x) => x.id === params.itemId);
   const [page, setPage] = useState(0);
   // Opening a post tries any failed translation again.
@@ -100,7 +101,12 @@ export function ItemPage({ params }: ScreenProps) {
   const pager = useRef<ScrollView>(null);
   // Visitors: "Log in to continue" for messages, Buy, saving, reporting and profiles (then back to this post).
   const back = { name: 'item', params: { itemId: it.id } };
-  const message = () => { if (needLogin(app, back)) return; app.push('chat', { chatId: repo.openChat(it.id, me) }); };
+  const openChat = (offer = false) => {
+    if (needLogin(app, back)) return;
+    app.push('chat', { chatId: repo.openChat(it.id, me), ...(offer ? { openOffer: true } : null) });
+  };
+  const message = () => openChat();
+  const save = () => { if (!needLogin(app, back)) app.toast(repo.toggleSave(it.id, me) ? L.t('saved') : L.t('unsaved')); };
 
   let footer: React.ReactNode;
   if (mine) footer = <Btn title={L.t('manage')} onPress={() => app.push('myPost', { itemId: it.id })} />;
@@ -119,14 +125,32 @@ export function ItemPage({ params }: ScreenProps) {
   );
 
   const desktop = desktopWeb(app.width);
-  const photoH = desktop ? Math.min(640, Math.round(w * 0.78)) : Math.round(w * 0.98) + insets.top;
+  const related = similar(db, it, 4, me);
+  const selectedPhoto = Math.min(photos.length - 1, Math.max(0, page));
+  const photoH = Math.round(w * 0.98) + insets.top;
+  const galleryHeight = Math.max(300, Math.min(520, viewport.height - 270));
   const overPhoto = photos.length > 0 && scrollY < photoH - insets.top - 8;
   return (
-    <Screen pad={false} top={false} footer={footer} onScrollY={setScrollY}>
+    <Screen pad={false} top={false} footer={desktop ? undefined : footer} onScrollY={setScrollY}>
       {onTop ? <StatusBar style={C.dark || overPhoto ? 'light' : 'dark'} /> : null}
       {onTop && Platform.OS === 'web' ? <View nativeID={`statusbar-${C.dark || overPhoto ? 'light' : 'dark'}`} style={{ width: 0, height: 0 }} /> : null}
-      <View style={desktop ? { flexDirection: L.row, gap: 24, padding: 24, maxWidth: 1560, width: '100%', alignSelf: 'center' } : undefined}>
-      <View style={desktop ? { width: '58%', alignSelf: 'flex-start', borderRadius: 16, overflow: 'hidden' } : undefined} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      {desktop ? <View style={{ width: '100%', maxWidth: 1280, alignSelf: 'center', paddingHorizontal: 18 }}><Header title={L.t('appName')} /></View> : null}
+      <View nativeID={desktop ? 'desktop-product' : undefined} style={desktop ? { flexDirection: L.row, alignItems: 'flex-start', gap: 22, paddingHorizontal: 24, paddingBottom: 20, maxWidth: 1280, width: '100%', alignSelf: 'center' } : undefined}>
+      {desktop ? (
+        <View nativeID="desktop-product-gallery" style={{ flex: 1.25, minWidth: 0, gap: 10 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={L.t('photo')} onPress={() => app.viewPhotos(it.photos, selectedPhoto)} style={{ backgroundColor: C.tab, borderRadius: 14, overflow: 'hidden' }}>
+            <Pic pic={photos[selectedPhoto]} w="100%" h={galleryHeight} contain />
+          </Pressable>
+          {photos.length > 1 ? (
+            <ScrollView nativeID="desktop-product-thumbnails" horizontal contentContainerStyle={{ gap: 8, flexDirection: L.row }} showsHorizontalScrollIndicator>
+              {photos.map((pic, i) => <Pressable key={i} accessibilityRole="button" accessibilityLabel={`${L.t('photo')} ${i + 1}`} aria-pressed={selectedPhoto === i}
+                onPress={() => setPage(i)} style={{ borderWidth: 2, borderColor: selectedPhoto === i ? C.primary : C.border, borderRadius: 9, padding: 2 }}>
+                <Pic pic={it.thumbs?.[i] ?? pic} w={66} h={52} radius={5} contain />
+              </Pressable>)}
+            </ScrollView>
+          ) : null}
+        </View>
+      ) : <View onLayout={(e) => setW(e.nativeEvent.layout.width)}>
         <ScrollView ref={pager} horizontal pagingEnabled showsHorizontalScrollIndicator={false} onMomentumScrollEnd={onScroll} onScrollEndDrag={onScroll} onScroll={Platform.OS === 'web' ? onScroll : undefined} scrollEventThrottle={16}>
           {photos.map((p, i) => (
             <Pressable key={i} onPress={() => app.viewPhotos(it.photos, i)}>
@@ -143,15 +167,15 @@ export function ItemPage({ params }: ScreenProps) {
         ) : null}
         <IconBtn name="back" label={L.t('back')} onPress={app.pop} style={{ position: 'absolute', top: insets.top + 14, [L.start]: 16 } as any} />
         {!mine ? (
-          <IconBtn name={saved ? 'heartFill' : 'heart'} color={C.primary} onPress={() => { if (!needLogin(app, back)) app.toast(repo.toggleSave(it.id, me) ? L.t('saved') : L.t('unsaved')); }} style={{ position: 'absolute', top: insets.top + 14, [L.end]: 16 } as any} />
+          <IconBtn name={saved ? 'heartFill' : 'heart'} color={C.primary} onPress={save} style={{ position: 'absolute', top: insets.top + 14, [L.end]: 16 } as any} />
         ) : null}
         <View style={{ position: 'absolute', bottom: 14, [L.end]: 14, backgroundColor: C.label, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 2 } as any}>
           <T size={13} w="b" color={C.white} center>
             {`${page + 1} / ${photos.length}`}
           </T>
         </View>
-      </View>
-      <View style={{ paddingHorizontal: PAD, paddingTop: 18, ...(desktop ? { flex: 1, minWidth: 0, backgroundColor: C.card, borderRadius: 16 } : null) }}>
+      </View>}
+      <View style={{ paddingHorizontal: PAD, paddingTop: 18, ...(desktop ? { flex: 1, minWidth: 0, paddingBottom: 16, backgroundColor: C.card, borderRadius: 14, borderWidth: 1, borderColor: C.border } : null) }}>
         <View style={{ flexDirection: L.row, alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
           <T size={28} w="b" color={C.primary}>{L.m(it.price)}</T>
           {it.prevPrice ? <T size={17} color={C.sub} style={{ textDecorationLine: 'line-through' }}>{L.m(it.prevPrice)}</T> : null}
@@ -169,7 +193,12 @@ export function ItemPage({ params }: ScreenProps) {
         {it.issue ? <T size={14} color={C.brown} style={{ marginTop: 6 }}>{`${L.t('mWhatWrong')} ${it.issue}`}</T> : null}
         <View style={{ flexDirection: L.row, gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
           {!it.hidden && (it.status === 'active' || it.status === 'hold') ? <Btn small v="outline" icon="send" title={L.t('shShare')} onPress={() => sharePost(it, L)} /> : null}
+          {desktop && !mine ? <IconBtn name={saved ? 'heartFill' : 'heart'} label={L.t(saved ? 'unsaved' : 'saved')} color={C.primary} onPress={save} /> : null}
         </View>
+        {desktop ? <View nativeID="desktop-product-actions" style={{ marginTop: 12, gap: 8 }}>
+          {footer}
+          {!mine && it.status === 'active' ? <Btn small v="outline" title={L.t('mMakeOffer')} onPress={() => openChat(true)} /> : null}
+        </View> : null}
         {mine ? <Notice style={{ marginTop: 16 }} text={L.t('ownItem')} /> : null}
         {it.leavingSoon && it.status === 'active' ? (
           <Notice style={{ marginTop: 16 }}>
@@ -199,15 +228,21 @@ export function ItemPage({ params }: ScreenProps) {
           {!mine ? <LinkBtn title={L.t('report')} onPress={() => { if (!needLogin(app, back)) setReportOpen(true); }} /> : <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />}
         </Pressable>
         <Notice style={{ marginTop: 14 }} text={L.t('mSafety')} />
-        {similar(db, it, 6, me).length ? (
+        {!desktop && related.length ? (
           <>
             <T size={18} w="b" style={{ marginTop: 20, marginBottom: 10 }}>{L.t('mAlsoLike')}</T>
-            <Grid items={similar(db, it, 4, me)} />
+            <Grid items={related} />
           </>
         ) : null}
         <Gap h={10} />
       </View>
       </View>
+      {desktop && related.length ? <View nativeID="desktop-product-related" style={{ alignSelf: 'center', width: '100%', maxWidth: 1280, padding: 24, borderTopWidth: 1, borderColor: C.border }}>
+        <T size={20} w="b" style={{ marginBottom: 14 }}>{L.t('mAlsoLike')}</T>
+        <ScrollView horizontal contentContainerStyle={{ flexDirection: L.row, gap: 16, paddingBottom: 8 }}>
+          {related.map((item) => <View key={item.id} style={{ width: 200 }}><ItemCard it={item} /></View>)}
+        </ScrollView>
+      </View> : null}
       <Sheet visible={reportOpen} onClose={() => setReportOpen(false)}>
         <T size={22} w="b">
           {L.t('reportTitle')}

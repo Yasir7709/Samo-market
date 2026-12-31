@@ -104,12 +104,12 @@ function ChatRow({ c, closed, select }: { c: Chat; closed?: boolean; select?: (i
   const left = hold ? hm(hold.until - clockNow()) : '';
   const desktop = desktopWeb(app.width);
   return (
-    <Pressable nativeID={desktopWeb(app.width) ? `desktop-chat-row-${c.id}` : undefined} onPress={() => select ? select(c.id) : app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
+    <Pressable nativeID={desktop ? `desktop-chat-row-${c.id}` : undefined} onPress={() => select ? select(c.id) : app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: desktop ? 8 : 12, paddingVertical: desktop ? 8 : 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
       {direct || (hold && iSell) ? (
-        <UserAvatar userId={otherId} name={otherName} size={60} bg={hold ? C.primary : undefined} color={hold ? C.onPrimary : undefined} />
+        <UserAvatar userId={otherId} name={otherName} size={desktop ? 42 : 60} bg={hold ? C.primary : undefined} color={hold ? C.onPrimary : undefined} />
       ) : closed ? (
         <View style={{ width: 60, height: 60, borderRadius: 10, backgroundColor: C.tab, alignItems: 'center', justifyContent: 'center' }}><Icon name="chat" size={24} color={C.sub} /></View>
-      ) : paused ? <NoPic icon="pause" /> : loading ? <NoPic loading /> : gone ? <NoPic icon="gone" /> : <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={60} h={60} radius={10} />}
+      ) : paused ? <NoPic icon="pause" /> : loading ? <NoPic loading /> : gone ? <NoPic icon="gone" /> : <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={desktop ? 42 : 60} h={desktop ? 42 : 60} radius={10} />}
       <View style={{ flex: 1, minWidth: desktop ? 0 : undefined }}>
         <T size={16} w={unread ? 'b' : 's'} lines={desktop ? 1 : undefined}>{otherName}</T>
         {direct ? <T size={13} color={C.sub}>{L.t('dDirect')}</T>
@@ -185,6 +185,7 @@ function ConversationList({ select, activeId }: { select?: (id: string) => void;
 /** One message. Other people's messages follow Auto translate; your own messages never show "Translate". */
 function Bubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string }) {
   const app = useApp();
+  const desktop = desktopWeb(app.width);
   const L = useL();
   const lang = detectLang(m.text || ' ');
   const tr = useTranslated(!mine && m.text ? { orig: lang, [lang]: m.text } : undefined, L.lang);
@@ -204,7 +205,7 @@ function Bubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string
   }
   return (
     <View style={{ alignSelf: side, maxWidth: '80%' }}>
-      <View style={{ backgroundColor: mine ? C.primary : C.card, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8 }}>
+      <View style={{ backgroundColor: mine ? C.primary : C.card, borderRadius: desktop ? 10 : 14, paddingHorizontal: 10, paddingVertical: desktop ? 4 : 8 }}>
         {pics.length ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: shown ? 6 : 0 }}>
             {pics.map((p, i) => (
@@ -215,11 +216,11 @@ function Bubble({ m, mine, chatId }: { m: Message; mine: boolean; chatId: string
           </View>
         ) : null}
         {shown ? (
-          <T size={16} color={mine ? C.onPrimary : C.ink} align={shownArabic ? 'right' : 'left'} style={{ writingDirection: shownArabic ? 'rtl' : 'ltr', paddingHorizontal: 4 }}>
+          <T size={desktop ? 14 : 16} lh={desktop ? 19 : undefined} color={mine ? C.onPrimary : C.ink} align={shownArabic ? 'right' : 'left'} style={{ writingDirection: shownArabic ? 'rtl' : 'ltr', paddingHorizontal: 4 }}>
             {shown}
           </T>
         ) : null}
-        <T size={12} color={mine ? C.onPrimarySub : C.sub} align={L.rtl ? 'left' : 'right'}>
+        <T size={12} lh={desktop ? 15 : undefined} color={mine ? C.onPrimarySub : C.sub} align={L.rtl ? 'left' : 'right'}>
           {timeLabel(clockOf(m.at), L.lang)}
         </T>
       </View>
@@ -255,6 +256,7 @@ export function ChatThread({ params }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const kb = useKbInset();
   const [text, setText] = useState('');
+  const [composerHeight, setComposerHeight] = useState(36);
   const [attach, setAttach] = useState<string[]>([]);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -325,6 +327,16 @@ export function ChatThread({ params }: ScreenProps) {
   // A removed post's chat is closed for both people and shows no item at all.
   const it = it0 && st !== 'closed' && (it0.sellerId === app.session.userId || !((it0.hidden && it0.hiddenBy === 'admin') || sellerSuspended(db, it0.sellerId))) ? it0 : undefined;
   const itemTitle = useTitle(it?.title);
+  const local = !!c && canMessage(db, c, me);
+  // "You can't send messages in this chat" only when the server clearly said so.
+  const canSend = readOnly ? false : isServer() ? (serverCan === false ? false : serverCan === true ? local || st === 'open' : local && c?.canSend !== false) : local;
+  const canOffer = !direct && canSend && c?.buyerId === me && it?.status === 'active';
+  const offerRequested = useRef(params.openOffer === true);
+  useEffect(() => {
+    if (!offerRequested.current || !ready || !canOffer || !pageActive) return;
+    offerRequested.current = false;
+    setOfferOpen(true);
+  }, [ready, canOffer, pageActive]);
   if (!c) {
     return (
       <Screen header={<Header title="" />}>
@@ -335,9 +347,6 @@ export function ChatThread({ params }: ScreenProps) {
   const otherId = c.buyerId === me ? c.sellerId : c.buyerId;
   const other = repo.user(otherId);
   const otherName = other?.name || (otherId === 'deleted' ? L.t('sDeletedUser') : L.t('bUser'));
-  const local = canMessage(db, c, me);
-  // "You can't send messages in this chat" only when the server clearly said so (never while loading or after a connection error).
-  const canSend = readOnly ? false : isServer() ? (serverCan === false ? false : serverCan === true ? local || st === 'open' : local && c.canSend !== false) : local;
   const phoneTip = hasPhone(text);
   const iBlocked = !!db.users.find((u) => u.id === me)?.blocked.includes(otherId);
   const canOpenProfile = otherId !== 'deleted' && !!other && !blockedWith(db, me, otherId);
@@ -361,7 +370,6 @@ export function ChatThread({ params }: ScreenProps) {
   const holdLine = onHold ? (iSell ? `${joinIso(L.t('hHeldBy', { n: firstName(repo.user(c.buyerId)?.name) || L.t('bUser') }))} · ${L.t('hLeft', { t: countdown(it!.hold!.until - clockNow()) })}` : `${L.t('onHold')} · ${countdown(it!.hold!.until - clockNow())}`) : it?.status === 'sold' ? L.t('sold') : null;
   // A direct message has no offers, hold, item card or item quick replies.
   const quick = direct ? [] : unsentQuick(quickQuestions(it, c.buyerId === me, !!onHold), c, me).map((x) => L.tr(x));
-  const canOffer = !direct && canSend && c.buyerId === me && it?.status === 'active';
   // One small centred line where the hold started: "Ahmed put this on hold for 2 hours".
   const holdInfo = onHold && it?.hold ? it.hold : undefined;
   const mins = db.settings.holdMinutes;
@@ -378,12 +386,12 @@ export function ChatThread({ params }: ScreenProps) {
       <View nativeID={desktop ? 'desktop-chat-thread' : undefined} ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, minWidth: 0, paddingBottom: kb.pad }}>
         <Header leading={otherId !== 'deleted' ? <UserAvatar userId={otherId} name={otherName} size={34} onPress={canOpenProfile && !readOnly ? openProfile : undefined} /> : undefined} title={otherName} sub={direct ? L.t('dDirect') : undefined} onTitlePress={canOpenProfile && !readOnly ? openProfile : undefined} titleLabel={L.t('cViewProfile')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (
-          <Pressable onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', marginHorizontal: PAD, padding: 10, backgroundColor: C.card, borderRadius: 12 }}>
-            <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={48} h={48} radius={8} />
+          <Pressable nativeID={desktop ? 'desktop-chat-listing' : undefined} onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: desktop ? 8 : 12, alignItems: 'center', marginHorizontal: PAD, padding: desktop ? 5 : 10, backgroundColor: C.card, borderRadius: 12 }}>
+            <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={desktop ? 34 : 48} h={desktop ? 34 : 48} radius={8} />
             <View style={{ flex: 1 }}>
-              <T size={15} w="s">{itemTitle}</T>
+              <T size={desktop ? 14 : 15} w="s" lines={desktop ? 1 : undefined}>{itemTitle}</T>
               <T size={14} w="b" color={C.primary}>{agreed != null ? L.t('cAgreed', { p: L.m(agreed) }) : L.m(it.price)}</T>
-              {holdLine ? <T size={13} color={C.sub}>{holdLine}</T> : null}
+              {holdLine ? <T size={desktop ? 12 : 13} color={C.sub} lines={desktop ? 1 : undefined}>{holdLine}</T> : null}
             </View>
             <Icon name="forward" size={18} color={C.sub} rtl={L.rtl} />
           </Pressable>
@@ -400,7 +408,7 @@ export function ChatThread({ params }: ScreenProps) {
             <T size={13}>{!canSend && !readOnly && ready ? stopText : L.t('safetyTip')}</T>
           </View>
         ) : null}
-        <ScrollView ref={sv} style={{ flex: 1, backgroundColor: desktop ? C.tab : undefined }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8, ...(desktop ? { width: '100%', maxWidth: 900, alignSelf: 'center' } : null) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
+        <ScrollView nativeID={desktop ? 'desktop-message-history' : undefined} ref={sv} style={{ flex: 1, backgroundColor: desktop ? C.tab : undefined }} contentContainerStyle={{ padding: desktop ? 14 : PAD, paddingBottom: desktop ? 12 : 20, gap: desktop ? 5 : 8, ...(desktop ? { width: '100%', maxWidth: 900, alignSelf: 'center' } : null) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
           {messages.map((m, i) => (
             <React.Fragment key={m.id}>
               {holdInfo && holdInfo.startedAt && holdInfo.startedAt <= m.at && (i === 0 || messages[i - 1].at < holdInfo.startedAt) ? <HoldLine text={L.t('hPutOnHold', { n: holderName, h: holdLen })} /> : null}
@@ -442,8 +450,8 @@ export function ChatThread({ params }: ScreenProps) {
             </ScrollView>
           </View>
         ) : null}
-        <View nativeID={desktop ? 'desktop-message-composer' : undefined} style={{ flexDirection: L.row, alignItems: 'flex-end', gap: 8, paddingHorizontal: PAD, paddingTop: desktop ? 14 : 8, paddingBottom: kb.shown ? 8 : Math.max(insets.bottom, desktop ? 14 : 10), borderTopWidth: canOffer || quick.length ? 0 : 1, borderTopColor: C.border }}>
-          <Pressable accessibilityLabel={L.t('photo')} onPress={() => dismissThen(() => setPhotoOpen(true))} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border }}>
+        <View nativeID={desktop ? 'desktop-message-composer' : undefined} style={{ flexDirection: L.row, alignItems: 'flex-end', gap: 8, paddingHorizontal: PAD, paddingTop: desktop ? 6 : 8, paddingBottom: kb.shown ? 8 : Math.max(insets.bottom, 10), borderTopWidth: canOffer || quick.length ? 0 : 1, borderTopColor: C.border }}>
+          <Pressable accessibilityLabel={L.t('photo')} onPress={() => dismissThen(() => setPhotoOpen(true))} style={{ width: desktop ? 36 : 48, height: desktop ? 36 : 48, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border }}>
             <Icon name="camera" size={22} color={C.primary} />
           </Pressable>
           <TextInput keyboardAppearance={C.dark ? 'dark' : 'light'}
@@ -452,13 +460,14 @@ export function ChatThread({ params }: ScreenProps) {
             placeholder={attach.length ? L.t('captionPh') : L.t('typeMessage')}
             placeholderTextColor={C.placeholder}
             multiline
+            onContentSizeChange={desktop ? (event) => setComposerHeight(Math.min(120, Math.max(36, event.nativeEvent.contentSize.height))) : undefined}
             style={{
-              flex: 1, minWidth: 0, minHeight: 48, maxHeight: 120, backgroundColor: C.card, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12,
-              fontFamily: F.regular, fontSize: 16, color: C.ink, textAlign: rtlText ? 'right' : 'left', writingDirection: rtlText ? 'rtl' : 'ltr',
+              flex: 1, minWidth: 0, minHeight: desktop ? 36 : 48, height: desktop ? (text ? composerHeight : 36) : undefined, maxHeight: 120, backgroundColor: C.card, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 14, paddingTop: desktop ? 7 : 12, paddingBottom: desktop ? 7 : 12,
+              fontFamily: F.regular, fontSize: desktop ? 14 : 16, color: C.ink, textAlign: rtlText ? 'right' : 'left', writingDirection: rtlText ? 'rtl' : 'ltr',
               ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
             }}
           />
-          <Pressable accessibilityLabel={L.t('send')} onPress={() => send(text)} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: can ? C.primary : C.tab, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable accessibilityLabel={L.t('send')} onPress={() => send(text)} style={{ width: desktop ? 36 : 48, height: desktop ? 36 : 48, borderRadius: 12, backgroundColor: can ? C.primary : C.tab, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="send" size={22} color={can ? C.onPrimary : C.sub} rtl={L.rtl} />
           </Pressable>
         </View>

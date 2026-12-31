@@ -100,6 +100,10 @@ async function main() {
     return { lang: root.lang, dir: root.dir, content: root.clientWidth, scroll: root.scrollWidth, viewport: innerWidth, image: image?.naturalWidth ?? 0 };
   })()`);
   const finalShots = new Set(['landing-1440', 'landing-390', 'marketplace-1440', 'marketplace-768', 'marketplace-ar-1440', 'desktop-sign-in', 'desktop-login-required', 'desktop-email-login', 'desktop-signup', 'desktop-recovery', 'desktop-verification', 'desktop-chats', 'desktop-chat-thread', 'desktop-posts', 'desktop-profile']);
+  for (const width of [1280, 1440, 1920]) {
+    finalShots.add(`product-${width}`);
+    finalShots.add(`messaging-${width}`);
+  }
   const snap = async (name, w, h) => {
     if (!finalShots.has(name)) return;
     if (!await until(() => js(`innerWidth === ${w} && innerHeight === ${h}`))) throw new Error(`Viewport did not settle for ${name}`);
@@ -149,7 +153,8 @@ async function main() {
     return true;
   };
   const isRealHome = (t) => /New near you|جديد بالقرب منك/.test(t) && !/Web preview|Reset demo data|Three phones/.test(t);
-  const desktopOnly = process.argv.includes('--desktop-layout-only');
+  const densityOnly = process.argv.includes('--desktop-density-only');
+  const desktopOnly = densityOnly || process.argv.includes('--desktop-layout-only');
 
   if (!desktopOnly) {
   // 1. Phone width: the real app fills the screen, every file loads from the sub-folder.
@@ -304,6 +309,7 @@ async function main() {
   const desktopHeight = 900;
   win.setContentSize(desktopWidth, desktopHeight);
   if (desktopOnly) await load(APP_URL, 100);
+  if (!densityOnly) {
   await js(`localStorage.setItem('village-session-phone', JSON.stringify({ lang: 'en' }))`);
   await load(APP_URL);
   const checkAuth = async (label, shot) => {
@@ -409,6 +415,85 @@ async function main() {
   ok(rtlSidebar && await js(`[...document.querySelectorAll('[id^="desktop-chat-row-"]')].some(row =>
     [...row.querySelectorAll('*')].some(text => getComputedStyle(text).webkitLineClamp === '2'))`),
   'desktop Arabic conversation previews are limited to two lines');
+  }
+
+  desktopFixtures = true;
+  await js(`localStorage.setItem('village-session-phone', JSON.stringify({ userId: 'u_user2', lang: 'en', role: 'user' }))`);
+  for (const width of [1280, 1440, 1920]) {
+    win.setContentSize(width, desktopHeight);
+    await load(APP_URL + '?test-layout=product', 800);
+    await js(`[...document.querySelectorAll('*')].find(el => !el.children.length && el.textContent.trim() === 'Three-seat sofa')?.scrollIntoView({block:'center'})`);
+    const opened = await tap('Three-seat sofa');
+    const product = opened && await until(() => js(`(() => {
+      const container = document.querySelector('#desktop-product');
+      const bounds = container?.getBoundingClientRect();
+      const gallery = container?.querySelector('#desktop-product-gallery');
+      const actions = container?.querySelector('#desktop-product-actions');
+      return bounds && bounds.width <= 1281 && Math.abs(bounds.left - (innerWidth - bounds.width) / 2) < 3 &&
+        gallery && gallery.clientHeight < 600 && actions && !!gallery.querySelector('#desktop-product-thumbnails [aria-pressed="true"]');
+    })()`));
+    ok(product, `desktop product has a centered gallery, thumbnails and inline actions at ${width}px`, product ? '' : JSON.stringify({
+      opened,
+      details: await js(`(() => {
+        const el = document.querySelector('#desktop-product');
+        return el ? { frame: el.getBoundingClientRect().toJSON(), gallery: el.querySelector('#desktop-product-gallery')?.clientHeight, thumbs: [...el.querySelectorAll('#desktop-product-thumbnails [role=button]')].map(t => t.getAttribute('aria-pressed')) } : document.body.innerText.slice(0, 320);
+      })()`)
+    }));
+    if (product) {
+      const thumbnail = await js(`(() => {
+        const second = document.querySelectorAll('#desktop-product-thumbnails button, #desktop-product-thumbnails [role="button"]')[1];
+        second?.click();
+        return !!second;
+      })()`);
+      ok(thumbnail && await until(() => js(`document.querySelectorAll('#desktop-product-thumbnails [role="button"]')[1]?.getAttribute('aria-pressed') === 'true'`)), `desktop thumbnail selection works at ${width}px`);
+      await snap(`product-${width}`, width, desktopHeight);
+    }
+    const offer = product && await tap('Make an offer');
+    const thread = offer && await until(() => js(`(() => {
+      const history = document.querySelector('#desktop-message-history');
+      const listing = document.querySelector('#desktop-chat-listing');
+      const composer = document.querySelector('#desktop-message-composer');
+      return history && listing && composer && listing.clientHeight < 78 && composer.clientHeight < 66 && !!document.querySelector('#desktop-conversations');
+    })()`));
+    ok(thread, `desktop compact messaging opens from product actions at ${width}px`);
+    if (thread) {
+      const offerSheet = await until(() => js(`[...document.querySelectorAll('input')].some(input => input.getAttribute('placeholder')?.includes('price'))`));
+      ok(offerSheet, `product offer opens the existing offer composer at ${width}px`);
+      if (offerSheet) {
+        await js('history.back()');
+        await until(() => js(`history.state?.vmBack === 1 && ![...document.querySelectorAll('input')].some(input => input.getAttribute('placeholder')?.includes('price'))`));
+      }
+      if (width === 1440) {
+        const before = await js("document.querySelector('#desktop-message-composer textarea').clientHeight");
+        await js("document.querySelector('#desktop-message-composer textarea').focus()");
+        await win.webContents.insertText('First line\nSecond line\nThird line');
+        ok(await until(() => js(`document.querySelector('#desktop-message-composer textarea').clientHeight > ${before}`)), 'desktop message composer grows for multiline drafts');
+        await js("history.back()");
+        await until(() => js("!document.querySelector('#desktop-message-composer')"));
+        await tap('Message');
+        await until(() => js("!!document.querySelector('#desktop-message-composer')"));
+      }
+      await snap(`messaging-${width}`, width, desktopHeight);
+    }
+  }
+  await js(`localStorage.setItem('village-session-phone', JSON.stringify({ userId: 'u_user2', lang: 'ar', role: 'user' }))`);
+  await load(APP_URL + '?test-layout=product-rtl', 800);
+  const sofaName = await js(`(() => {
+    const title = [...document.querySelectorAll('*')].find(el => !el.children.length && ['كنبة ثلاثة مقاعد', 'Three-seat sofa'].includes(el.textContent.trim()));
+    title?.scrollIntoView({ block: 'center' });
+    return title?.textContent.trim();
+  })()`);
+  const rtlProduct = !!sofaName && await tap(sofaName);
+  const rtlMirrored = rtlProduct && await until(() => js(`(() => {
+    const gallery = document.querySelector('#desktop-product-gallery')?.getBoundingClientRect();
+    const actions = document.querySelector('#desktop-product-actions')?.getBoundingClientRect();
+    return document.documentElement.dir === 'rtl' && gallery && actions && gallery.left >= actions.right;
+  })()`));
+  ok(rtlMirrored, 'desktop Arabic product mirrors gallery and information columns', rtlMirrored ? '' : JSON.stringify({
+    sofaName, rtlProduct,
+    direction: await js('document.documentElement.dir'),
+    bounds: await js(`['desktop-product-gallery', 'desktop-product-actions'].map(id => document.getElementById(id)?.getBoundingClientRect().toJSON())`),
+  }));
 
   // 9. Nothing went to the internet.
   ok(outside.length === 0, 'nothing was sent outside this computer', outside.join(', '));
