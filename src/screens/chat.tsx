@@ -102,34 +102,35 @@ function ChatRow({ c, closed, select }: { c: Chat; closed?: boolean; select?: (i
   const gone = !direct && !closed && !it && !paused && looked;
   const preview = last ? (last.text.length > 70 ? last.text.slice(0, 68).trimEnd() + '…' : last.text || (last.offer ? L.t('mOfferX', { p: L.m(last.offer.amount) }) : L.t('photo'))) : '';
   const left = hold ? hm(hold.until - clockNow()) : '';
+  const desktop = desktopWeb(app.width);
   return (
-    <Pressable onPress={() => select ? select(c.id) : app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
+    <Pressable nativeID={desktopWeb(app.width) ? `desktop-chat-row-${c.id}` : undefined} onPress={() => select ? select(c.id) : app.push('chat', { chatId: c.id })} style={{ flexDirection: L.row, gap: 12, paddingVertical: 12, paddingHorizontal: hold ? 10 : 0, marginVertical: hold ? 4 : 0, borderRadius: hold ? 12 : 0, backgroundColor: hold ? C.selBg : 'transparent', borderBottomWidth: hold ? 0 : 1, borderBottomColor: C.border, opacity: closed ? 0.8 : 1 }}>
       {direct || (hold && iSell) ? (
         <UserAvatar userId={otherId} name={otherName} size={60} bg={hold ? C.primary : undefined} color={hold ? C.onPrimary : undefined} />
       ) : closed ? (
         <View style={{ width: 60, height: 60, borderRadius: 10, backgroundColor: C.tab, alignItems: 'center', justifyContent: 'center' }}><Icon name="chat" size={24} color={C.sub} /></View>
       ) : paused ? <NoPic icon="pause" /> : loading ? <NoPic loading /> : gone ? <NoPic icon="gone" /> : <Pic pic={it?.thumbs?.[0] ?? it?.photos[0]} w={60} h={60} radius={10} />}
-      <View style={{ flex: 1 }}>
-        <T size={16} w={unread ? 'b' : 's'}>{otherName}</T>
+      <View style={{ flex: 1, minWidth: desktop ? 0 : undefined }}>
+        <T size={16} w={unread ? 'b' : 's'} lines={desktop ? 1 : undefined}>{otherName}</T>
         {direct ? <T size={13} color={C.sub}>{L.t('dDirect')}</T>
           : closed || gone ? <T size={13} color={C.sub}>{L.t('shGone')}</T>
           : paused ? <T size={13} color={C.sub}>{L.t('lNotNow')}</T>
           : loading ? <View style={{ height: 12, width: '60%', borderRadius: 6, backgroundColor: C.skeleton, marginVertical: 4 }} />
-          : <T size={13} color={C.sub} auto>{title}</T>}
+          : <T size={13} color={C.sub} lines={desktop ? 1 : undefined} auto>{title}</T>}
         {hold ? (
-          <View style={{ alignSelf: L.rtl ? 'flex-end' : 'flex-start', backgroundColor: C.btn, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2, marginTop: 3 }}>
-            <T size={12} w="b" color={C.white}>{iSell ? L.t('hHoldFor', { n: firstName(other?.name) || L.t('bUser'), t: left }) : L.t('hYouHold', { t: left })}</T>
+          <View style={{ alignSelf: desktop ? 'flex-start' : L.rtl ? 'flex-end' : 'flex-start', maxWidth: desktop ? '100%' : undefined, backgroundColor: C.btn, borderRadius: 8, paddingHorizontal: desktop ? 6 : 8, paddingVertical: desktop ? 0 : 2, marginTop: 3 }}>
+            <T size={12} w="b" color={C.white} lines={desktop ? 1 : undefined}>{desktop ? <>{L.t('onHold')} · <T size={12} w="b" color={C.white} ltr>{left}</T></> : iSell ? L.t('hHoldFor', { n: firstName(other?.name) || L.t('bUser'), t: left }) : L.t('hYouHold', { t: left })}</T>
           </View>
         ) : null}
         {preview ? (
-          <T size={14} color={unread ? C.ink : C.sub} w={unread ? 's' : 'r'} auto>
+          <T size={14} color={unread ? C.ink : C.sub} w={unread ? 's' : 'r'} lines={desktop ? 2 : undefined} auto>
             {preview}
           </T>
         ) : null}
       </View>
       <View style={{ alignItems: 'center', gap: 6 }}>
         {last ? (
-          <T size={12} color={C.sub}>
+          <T size={12} color={C.sub} lines={desktop ? 1 : undefined}>
             {ago(last.at, L.lang)}
           </T>
         ) : null}
@@ -140,10 +141,20 @@ function ChatRow({ c, closed, select }: { c: Chat; closed?: boolean; select?: (i
 }
 
 export function Chats(_: ScreenProps) {
-  return <ConversationList />;
+  const app = useApp();
+  const L = useL();
+  if (!desktopWeb(app.width)) return <ConversationList />;
+  return (
+    <View nativeID="desktop-chat-workspace" style={{ flex: 1, flexDirection: L.row, margin: 24, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: C.border }}>
+      <View nativeID="desktop-conversations" style={{ width: 320, [L.end === 'right' ? 'borderRightWidth' : 'borderLeftWidth']: 1, borderColor: C.border }}><ConversationList /></View>
+      <View style={{ flex: 1, justifyContent: 'center', backgroundColor: C.tab, padding: 24 }}>
+        <Empty icon="chat" text={L.rtl ? 'اختر محادثة لعرض رسائلها' : 'Select a conversation to read its messages'} />
+      </View>
+    </View>
+  );
 }
 
-function ConversationList({ select }: { select?: (id: string) => void }) {
+function ConversationList({ select, activeId }: { select?: (id: string) => void; activeId?: string }) {
   const L = useL();
   const db = useDB();
   const app = useApp();
@@ -160,7 +171,7 @@ function ConversationList({ select }: { select?: (id: string) => void }) {
   const closed = list.filter((c) => chatStateOf(db, c) === 'closed');
   return (
     <Screen header={<Header title={L.t('chats')} />}>
-      {open.length ? open.map((c) => <ChatRow key={c.id} c={c} select={select} />) : !closed.length ? (accountLoading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : <Empty text={L.t('noChats')} icon="chat" />) : null}
+      {open.length ? open.map((c) => <View key={c.id} style={activeId === c.id ? { backgroundColor: C.selBg, borderRadius: 10, paddingHorizontal: 8 } : undefined}><ChatRow c={c} select={select} /></View>) : !closed.length ? (accountLoading ? <View style={{ alignItems: 'center', paddingVertical: 40, gap: 12 }}><ActivityIndicator color={C.primary} /><T size={14} color={C.sub}>{L.t('sLoading')}</T></View> : <Empty text={L.t('noChats')} icon="chat" />) : null}
       {closed.length ? (
         <>
           <T size={15} w="b" color={C.sub} style={{ marginTop: 20, marginBottom: 2 }}>{L.t('cClosedChats')}</T>
@@ -360,10 +371,11 @@ export function ChatThread({ params }: ScreenProps) {
   const can = !!text.trim() || attach.length > 0;
   const stopText = st === 'paused' ? L.t('cPaused') : st === 'closed' ? L.t('cClosed') : L.t('bCantSend');
   const messages = withoutRepeatedAccept(c.messages);
+  const desktop = desktopWeb(app.width);
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top, flexDirection: desktopWeb(app.width) ? L.row : 'column' }} {...closeOnTap}>
-      {desktopWeb(app.width) && !readOnly ? <View style={{ width: 340, borderWidth: 1, borderColor: C.border }}><ConversationList select={(id) => { if (id !== c.id) app.replace('chat', { chatId: id }); }} /></View> : null}
-      <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
+    <View nativeID={desktop ? 'desktop-chat-workspace' : undefined} style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top, flexDirection: desktop ? L.row : 'column', ...(desktop ? { margin: 24, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: C.border } : null) }} {...closeOnTap}>
+      {desktop && !readOnly ? <View nativeID="desktop-conversations" style={{ width: 320, [L.end === 'right' ? 'borderRightWidth' : 'borderLeftWidth']: 1, borderColor: C.border }}><ConversationList activeId={c.id} select={(id) => { if (id !== c.id) app.replace('chat', { chatId: id }); }} /></View> : null}
+      <View nativeID={desktop ? 'desktop-chat-thread' : undefined} ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, minWidth: 0, paddingBottom: kb.pad }}>
         <Header leading={otherId !== 'deleted' ? <UserAvatar userId={otherId} name={otherName} size={34} onPress={canOpenProfile && !readOnly ? openProfile : undefined} /> : undefined} title={otherName} sub={direct ? L.t('dDirect') : undefined} onTitlePress={canOpenProfile && !readOnly ? openProfile : undefined} titleLabel={L.t('cViewProfile')} right={<IconBtn name="more" label={L.t('moreActions')} onPress={() => setMenu(true)} bg={C.tab} />} />
         {it ? (
           <Pressable onPress={() => app.push(it.sellerId === me ? 'myPost' : 'item', { itemId: it.id })} style={{ flexDirection: L.row, gap: 12, alignItems: 'center', marginHorizontal: PAD, padding: 10, backgroundColor: C.card, borderRadius: 12 }}>
@@ -388,7 +400,7 @@ export function ChatThread({ params }: ScreenProps) {
             <T size={13}>{!canSend && !readOnly && ready ? stopText : L.t('safetyTip')}</T>
           </View>
         ) : null}
-        <ScrollView ref={sv} style={{ flex: 1 }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
+        <ScrollView ref={sv} style={{ flex: 1, backgroundColor: desktop ? C.tab : undefined }} contentContainerStyle={{ padding: PAD, paddingBottom: 20, gap: 8, ...(desktop ? { width: '100%', maxWidth: 900, alignSelf: 'center' } : null) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" onContentSizeChange={() => sv.current?.scrollToEnd({ animated: true })}>
           {messages.map((m, i) => (
             <React.Fragment key={m.id}>
               {holdInfo && holdInfo.startedAt && holdInfo.startedAt <= m.at && (i === 0 || messages[i - 1].at < holdInfo.startedAt) ? <HoldLine text={L.t('hPutOnHold', { n: holderName, h: holdLen })} /> : null}
@@ -430,7 +442,7 @@ export function ChatThread({ params }: ScreenProps) {
             </ScrollView>
           </View>
         ) : null}
-        <View style={{ flexDirection: L.row, alignItems: 'flex-end', gap: 8, paddingHorizontal: PAD, paddingTop: 8, paddingBottom: kb.shown ? 8 : Math.max(insets.bottom, 10), borderTopWidth: canOffer || quick.length ? 0 : 1, borderTopColor: C.border }}>
+        <View nativeID={desktop ? 'desktop-message-composer' : undefined} style={{ flexDirection: L.row, alignItems: 'flex-end', gap: 8, paddingHorizontal: PAD, paddingTop: desktop ? 14 : 8, paddingBottom: kb.shown ? 8 : Math.max(insets.bottom, desktop ? 14 : 10), borderTopWidth: canOffer || quick.length ? 0 : 1, borderTopColor: C.border }}>
           <Pressable accessibilityLabel={L.t('photo')} onPress={() => dismissThen(() => setPhotoOpen(true))} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border }}>
             <Icon name="camera" size={22} color={C.primary} />
           </Pressable>

@@ -7,6 +7,7 @@
 import React, { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import { useApp, useL } from '../core/ctx';
+import { desktopWeb } from '../core/desktop';
 import { forgetLoginReturn } from '../core/loginGate';
 import { C } from '../theme';
 import { Icon } from '../ui/Icon';
@@ -22,13 +23,13 @@ export function LoginGate(_: ScreenProps) {
   const goingToLogin = useRef(false);
   useEffect(() => () => { if (!goingToLogin.current) forgetLoginReturn(); }, []);
   return (
-    <Screen header={<Header title="" />} footer={(
+    <Screen scrollFooter={desktopWeb(app.width)} header={<Header title="" />} footer={(
       <View style={{ gap: 10 }}>
         <Btn title={L.t('vLogInBtn')} onPress={() => { goingToLogin.current = true; app.replace('welcome'); }} />
         <Btn v="ghost" title={L.t('nNotNow')} onPress={() => { forgetLoginReturn(); app.pop(); }} />
       </View>
     )}>
-      <View style={{ alignItems: 'center', paddingTop: 40, gap: 14 }}>
+      <View style={{ alignItems: 'center', paddingTop: 40, paddingBottom: desktopWeb(app.width) ? 12 : 0, gap: 14 }}>
         <View style={{ width: 88, height: 88, borderRadius: 44, backgroundColor: C.selBg, alignItems: 'center', justifyContent: 'center' }}><Icon name="user" size={40} color={C.primary} /></View>
         <T size={24} w="b" center>{L.t('vLogIn')}</T>
         <T size={16} color={C.sub} center lh={24}>{L.t('vLogInSub')}</T>

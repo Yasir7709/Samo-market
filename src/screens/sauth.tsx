@@ -8,6 +8,7 @@ import { MIN_PASSWORD } from '../config/server';
 import { NewPasswordFields, PasswordInput } from '../ui/PasswordField';
 import { passwordOk } from '../data/password';
 import { useApp, useL } from '../core/ctx';
+import { desktopWeb } from '../core/desktop';
 import { forgotPassword, resendConfirm, setNewPassword, signIn, signUp, type AuthResult } from '../data/server/auth';
 import { useNet } from '../data/server/sync';
 import type { AreaId, Lang } from '../data/types';
@@ -82,6 +83,7 @@ export function ServerWelcome({ top }: ScreenProps & { top?: React.ReactNode }) 
   return (
     <Screen
       pad={false}
+      scrollFooter={desktopWeb(app.width)}
       header={top ? <Header title={L.t('siEmail')} /> : undefined}
       footer={
         <View>

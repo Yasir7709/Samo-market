@@ -291,9 +291,9 @@ type ScrollCtxT = { focus: (node: View | null) => void };
 const ScrollCtx = createContext<ScrollCtxT | null>(null);
 
 export function Screen({
-  children, header, footer, scroll = true, pad = true, bg = C.bg, top = true, contentStyle, refScroll, onRefresh, refreshing, onEndReached, onScrollY,
+  children, header, footer, scroll = true, scrollFooter = false, pad = true, bg = C.bg, top = true, contentStyle, refScroll, onRefresh, refreshing, onEndReached, onScrollY,
 }: {
-  children: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; scroll?: boolean; pad?: boolean; bg?: string; top?: boolean;
+  children: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; scroll?: boolean; scrollFooter?: boolean; pad?: boolean; bg?: string; top?: boolean;
   contentStyle?: StyleProp<ViewStyle>; refScroll?: React.RefObject<ScrollView | null>;
   /** Pull to refresh. */
   onRefresh?: () => void; refreshing?: boolean;
@@ -328,12 +328,13 @@ export function Screen({
   const isSheet = (k: React.ReactNode) => React.isValidElement(k) && !!(k.type as any)?.isSheet;
   const sheets = all.filter(isSheet);
   const page = all.filter((k) => !isSheet(k));
+  const inlineFooter = scroll && scrollFooter && footer;
   const body = scroll ? (
     <ScrollView
       ref={sv}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      contentContainerStyle={{ paddingBottom: 28 }}
+      contentContainerStyle={inlineFooter ? { flexGrow: 1 } : { paddingBottom: 28 }}
       showsVerticalScrollIndicator={false}
       refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.primary} colors={[C.primary]} /> : undefined}
       scrollEventThrottle={onScrollY ? 32 : onEndReached ? 200 : undefined}
@@ -343,6 +344,7 @@ export function Screen({
         {Platform.OS === 'web' && onRefresh ? <WebRefresh onRefresh={onRefresh} busy={!!refreshing} /> : null}
         {page}
       </View>
+      {inlineFooter ? <View style={{ marginTop: 'auto', paddingTop: 16 }}><Footer>{footer}</Footer></View> : null}
     </ScrollView>
   ) : (
     <View ref={content} style={[{ flex: 1 }, pad && { paddingHorizontal: PAD }, contentStyle]}>
@@ -356,7 +358,7 @@ export function Screen({
           <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1, paddingBottom: kb.pad }}>
             {header}
             <View style={{ flex: 1 }}>{body}</View>
-            {footer ? <Footer>{footer}</Footer> : null}
+            {footer && !inlineFooter ? <Footer>{footer}</Footer> : null}
           </View>
         </HostCtx.Provider>
         {sheets}

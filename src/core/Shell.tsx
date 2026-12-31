@@ -44,6 +44,7 @@ import { previewQuery, previewSearch } from './site';
 import { closeTopLayer, connectBrowserBack, onLayersChanged, openLayers } from './webBack';
 import { HomeScreenHint, setPageLanguage } from './web';
 import { desktopWeb } from './desktop';
+import { DesktopPage } from './DesktopPage';
 import { takeWebAuthReturn } from '../data/server/auth';
 
 let keyN = 0;
@@ -594,13 +595,13 @@ export function PhoneApp({ instanceId, preset, width, height = 844 }: { instance
           // Pages slide in and out (and the page behind moves slightly back); swipe from the edge to go back.
           return (
             <StackPage key={r.key} routeKey={r.key} name={r.name} index={i} depth={stack.length - 1 - i} width={width} height={height} rtl={L.rtl} top={topBar} onBack={pop}>
-              <Comp params={r.params ?? {}} route={r} />
+              <DesktopPage width={width} name={r.name}><Comp params={r.params ?? {}} route={r} /></DesktopPage>
             </StackPage>
           );
         })}
         {closing.map((r) => {
           const Comp = r.name === 'main' ? MainTabs : SCREENS[r.name];
-          return Comp ? <ClosingPage key={'x' + r.key} name={r.name} width={width} height={height} rtl={L.rtl} top={topBar}><Comp params={r.params ?? {}} route={r} /></ClosingPage> : null;
+          return Comp ? <ClosingPage key={'x' + r.key} name={r.name} width={width} height={height} rtl={L.rtl} top={topBar}><DesktopPage width={width} name={r.name}><Comp params={r.params ?? {}} route={r} /></DesktopPage></ClosingPage> : null;
         })}
         {storeMode && (!online || !myStore!.sounds || !session.sound || newOrders > 0) ? (
           <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: insets.top, height: 34, justifyContent: 'center', alignItems: 'center', zIndex: 80, backgroundColor: C.bg }}>
@@ -725,7 +726,7 @@ function MainTabs() {
 
   return (
     <View style={{ flex: 1, flexDirection: desktop ? 'column-reverse' : 'column' }}>
-      <Animated.View key={cur.id} entering={motionReduced() ? undefined : FadeIn.duration(140)} style={{ flex: 1 }}>{Comp ? <Comp params={{}} /> : null}</Animated.View>
+      <Animated.View key={cur.id} entering={motionReduced() ? undefined : FadeIn.duration(140)} style={{ flex: 1 }}>{Comp ? <DesktopPage width={app.width} name={cur.id}><Comp params={{}} /></DesktopPage> : null}</Animated.View>
       <View nativeID={desktop ? 'desktop-navigation' : undefined} style={{ flexDirection: L.row, alignItems: desktop ? 'center' : undefined, backgroundColor: desktop ? C.card : C.bg, borderTopWidth: desktop ? 0 : 1, borderBottomWidth: desktop ? 1 : 0, borderColor: C.border, paddingBottom: desktop ? 12 : Math.max(insets.bottom, 8), paddingTop: desktop ? 12 : 8, paddingHorizontal: desktop ? 30 : 6, gap: desktop ? 14 : 0 }}>
         {desktop ? <><View style={{ flexDirection: L.row, alignItems: 'center', gap: 12, width: 170 }}><Mark size={44} /><T size={18} w="b" style={{ flex: 1 }}>{L.rtl ? 'سوق القرية' : 'Village Marketplace'}</T></View><View nativeID="desktop-search-slot" style={{ flex: 1, minWidth: 0 }} /></> : null}
         {tabs.map((t) => {

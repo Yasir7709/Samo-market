@@ -60,6 +60,7 @@ function supabase(req, u) {
   const photo = u.pathname.match(/\/post-photos\/local-fixture\/(chair|espresso|bike|bookshelf)\.jpg$/);
   if (photo) return new Response(fs.readFileSync(path.join(siteDir, `product-${photo[1]}.jpg`)), { headers: { ...cors, 'content-type': 'image/jpeg' } });
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (u.pathname === '/auth/v1/recover') return new Response('{}', { headers: { ...cors, 'content-type': 'application/json' } });
   if (u.pathname.startsWith('/auth/v1/')) return new Response(JSON.stringify({ code: 401, msg: 'no session' }), { status: 401, headers: cors });
   if (u.pathname.includes('/rpc/public_settings')) return new Response(JSON.stringify({ phone_required: false }), { status: 200, headers: cors });
   return new Response('[]', { status: 200, headers: cors });
@@ -69,8 +70,13 @@ async function main() {
   await app.whenReady();
   // A fresh in-memory browser profile every run (a new visitor: nothing saved from an earlier run).
   const ses = session.fromPartition(`website-test-${Date.now()}`);
+  let desktopFixtures = false;
   ses.protocol.handle('https', async (req) => {
     const u = new URL(req.url);
+    if (desktopFixtures && u.hostname === HOST && u.pathname === APP_PATH) {
+      const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+      return new Response(html.replace('<head>', '<head><script>window.__VM_DATA_MODE="demo"</script>'), { headers: { 'content-type': TYPES['.html'], 'cache-control': 'no-store' } });
+    }
     if (u.hostname === HOST) return pages(u);
     if (u.hostname.endsWith('.supabase.co')) return supabase(req, u);
     outside.push(u.hostname);
@@ -93,9 +99,21 @@ async function main() {
     if (image) await image.decode().catch(() => {});
     return { lang: root.lang, dir: root.dir, content: root.clientWidth, scroll: root.scrollWidth, viewport: innerWidth, image: image?.naturalWidth ?? 0 };
   })()`);
-  const finalShots = new Set(['landing-1440', 'landing-390', 'marketplace-1440', 'marketplace-768', 'marketplace-ar-1440']);
+  const finalShots = new Set(['landing-1440', 'landing-390', 'marketplace-1440', 'marketplace-768', 'marketplace-ar-1440', 'desktop-sign-in', 'desktop-login-required', 'desktop-email-login', 'desktop-signup', 'desktop-recovery', 'desktop-verification', 'desktop-chats', 'desktop-chat-thread', 'desktop-posts', 'desktop-profile']);
   const snap = async (name, w, h) => {
-    if (finalShots.has(name)) fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h })).toPNG());
+    if (!finalShots.has(name)) return;
+    if (!await until(() => js(`innerWidth === ${w} && innerHeight === ${h}`))) throw new Error(`Viewport did not settle for ${name}`);
+    let screenshot;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        screenshot = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
+        break;
+      } catch (error) {
+        if (attempt === 2 || !String(error).includes('UnknownVizError')) throw error;
+        await wait(100);
+      }
+    }
+    fs.writeFileSync(path.join(shots, name + '.png'), screenshot.toPNG());
   };
   const info = () => js('JSON.stringify(window.__vmInfo || null)').then((s) => JSON.parse(s));
   const until = async (predicate, timeout = 5000) => {
@@ -131,7 +149,9 @@ async function main() {
     return true;
   };
   const isRealHome = (t) => /New near you|جديد بالقرب منك/.test(t) && !/Web preview|Reset demo data|Three phones/.test(t);
+  const desktopOnly = process.argv.includes('--desktop-layout-only');
 
+  if (!desktopOnly) {
   // 1. Phone width: the real app fills the screen, every file loads from the sub-folder.
   win.setContentSize(390, 844);
   await load('about:blank', 100);
@@ -276,8 +296,121 @@ async function main() {
     await snap(`marketplace-ar-${width}`, width, height);
   }
   ok(/جديد بالقرب منك/.test(await text()) && win.webContents.getURL().startsWith(APP_URL), "Arabic: Back returns to Home in Arabic");
+  }
 
-  // 8. Nothing went to the internet.
+  // 8. Desktop panels use the real exported UI. The signed-in checks below seed local demo data
+  // only inside this isolated browser, after all public-server behavior has been checked.
+  const desktopWidth = 1440;
+  const desktopHeight = 900;
+  win.setContentSize(desktopWidth, desktopHeight);
+  if (desktopOnly) await load(APP_URL, 100);
+  await js(`localStorage.setItem('village-session-phone', JSON.stringify({ lang: 'en' }))`);
+  await load(APP_URL);
+  const checkAuth = async (label, shot) => {
+    const centered = await until(() => js(`(() => {
+      const panel = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('#desktop-auth-panel');
+      if (!panel) return false;
+      const box = panel.getBoundingClientRect();
+      return box.width >= 440 && box.width <= 480 && Math.abs(box.left + box.width / 2 - innerWidth / 2) < 3;
+    })()`));
+    ok(centered, `desktop ${label} uses a centered 440–480 px panel`);
+    if (centered) await snap(shot, desktopWidth, desktopHeight);
+  };
+  await tap('Sell');
+  await checkAuth('login required', 'desktop-login-required');
+  await tap('Log in or create account');
+  await checkAuth('sign-in', 'desktop-sign-in');
+  const authContact = (label) => js(`(() => {
+    const active = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('#desktop-auth-panel');
+    const contact = [...(active?.querySelectorAll('*') ?? [])].find(el => !el.children.length && el.textContent.trim() === ${JSON.stringify(label)});
+    if (!contact) return false;
+    contact.scrollIntoView({ block: 'center' });
+    const rect = contact.getBoundingClientRect();
+    const panel = active.getBoundingClientRect();
+    const node = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return rect.top >= panel.top && rect.bottom <= panel.bottom && !!node && active.contains(node) && (contact.contains(node) || node.contains(contact));
+  })()`);
+  win.setContentSize(desktopWidth, 520);
+  ok(await until(() => authContact('Contact us')), 'main sign-in Contact us remains reachable at 520 px height');
+  await authContact('Continue with email');
+  const emailOpened = await tap('Continue with email');
+  ok(emailOpened && /Forgot password\?/.test(await text()), 'desktop email login route opens');
+  ok(await until(() => authContact('Contact us')), 'email login Contact us scrolls into view above the footer at 520 px height');
+  await authContact('العربية');
+  const arabic = await tap('العربية');
+  ok(arabic && await until(async () => await js("document.documentElement.dir === 'rtl'") && await authContact('تواصل معنا')), 'short Arabic email login keeps Contact us accessible in RTL');
+  await authContact('English');
+  await tap('English');
+  win.setContentSize(desktopWidth, desktopHeight);
+  await authContact('Create account');
+  await checkAuth('email login', 'desktop-email-login');
+  const signupOpened = await tap('Create account');
+  ok(signupOpened && !/Forgot password\?/.test(await text()), 'desktop registration tab opens');
+  await checkAuth('registration', 'desktop-signup');
+  await tap('Log in');
+  const recoveryOpened = await tap('Forgot password?');
+  ok(recoveryOpened && /Send the code/.test(await text()), 'desktop recovery opens');
+  await checkAuth('password recovery', 'desktop-recovery');
+  const focusedEmail = await js(`(() => {
+    const panel = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('#desktop-auth-panel');
+    const email = panel?.querySelector('input');
+    email?.focus();
+    return !!email;
+  })()`);
+  if (focusedEmail) await win.webContents.insertText('desktop-check@example.test');
+  const recoverySent = focusedEmail && await tap('Send the code');
+  ok(recoverySent && /desktop-check@example\.test/.test(await text()), 'desktop email verification opens after mocked recovery');
+  if (recoverySent) await checkAuth('email verification', 'desktop-verification');
+
+  desktopFixtures = true;
+  await js(`localStorage.setItem('village-session-phone', JSON.stringify({ userId: 'u_user1', lang: 'en', role: 'user' }))`);
+  await load(APP_URL + '?test-layout=desktop');
+  const checks = [
+    ['Chats', '#desktop-chat-workspace #desktop-conversations', 'desktop-chats'],
+    ['My posts', '#desktop-content-panel #desktop-posts-dashboard', 'desktop-posts'],
+    ['Me', '#desktop-content-panel', 'desktop-profile'],
+  ];
+  for (const [label, selector, shot] of checks) {
+    const clicked = await tap(label);
+    const visible = clicked && await until(() => js(`!!document.querySelector(${JSON.stringify(selector)})`));
+    ok(visible, `desktop ${label} opens its layout with a local account`);
+    if (visible) await snap(shot, desktopWidth, desktopHeight);
+    if (visible && label === 'Chats') {
+      const opened = await js(`(() => {
+        const row = document.querySelector('[id^="desktop-chat-row-"]');
+        if (row) row.click();
+        return !!row;
+      })()`);
+      const split = opened && await until(() => js(`(() => {
+        const composer = document.querySelector('#desktop-chat-thread #desktop-message-composer');
+        const bounds = composer?.getBoundingClientRect();
+        const workspace = composer?.closest('#desktop-chat-workspace');
+        const frame = workspace?.getBoundingClientRect();
+        if (!bounds || !frame || Math.abs(frame.left - 24) > 2 || Math.abs(innerWidth - frame.right - 24) > 2) return false;
+        const visibleAt = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+        return composer.contains(visibleAt) && !!workspace.querySelector('#desktop-conversations');
+      })()`));
+      ok(split, 'desktop conversation keeps its sidebar, active thread and composer');
+      if (split) await snap('desktop-chat-thread', desktopWidth, desktopHeight);
+      if (opened) {
+        await js('history.back()');
+        await until(() => js("!document.querySelector('#desktop-chat-thread')"));
+      }
+    }
+  }
+  await js(`localStorage.setItem('village-session-phone', JSON.stringify({ userId: 'u_user1', lang: 'ar', role: 'user' }))`);
+  await load(APP_URL + '?test-layout=rtl');
+  const rtlOpened = await tap('المحادثات');
+  const rtlSidebar = rtlOpened && await until(() => js(`(() => {
+    const sidebar = document.querySelector('#desktop-conversations')?.getBoundingClientRect();
+    return document.documentElement.dir === 'rtl' && sidebar && sidebar.left > innerWidth / 2;
+  })()`));
+  ok(rtlSidebar, 'desktop Arabic inbox places the conversation sidebar on the right');
+  ok(rtlSidebar && await js(`[...document.querySelectorAll('[id^="desktop-chat-row-"]')].some(row =>
+    [...row.querySelectorAll('*')].some(text => getComputedStyle(text).webkitLineClamp === '2'))`),
+  'desktop Arabic conversation previews are limited to two lines');
+
+  // 9. Nothing went to the internet.
   ok(outside.length === 0, 'nothing was sent outside this computer', outside.join(', '));
 
   const fails = steps.filter((s) => !s.passed).length;

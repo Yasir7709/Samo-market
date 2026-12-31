@@ -1,4 +1,5 @@
 import { tapFeel } from '../core/haptics';
+import { desktopWeb } from '../core/desktop';
 /**
  * My posts (Active, On hold, Sold) and removing a post: "Who bought it?" (people who messaged + "Someone else",
  * small "I didn't sell it, remove it") → "How much did you sell it for?" (filled in) → "Nice sale!" with a small animation.
@@ -43,14 +44,27 @@ export function MyPosts2(_: ScreenProps) {
   const mine = db.items.filter((x) => x.sellerId === me);
   const shown = mine.filter((x) => x.status === seg).sort((a, b) => b.createdAt - a.createdAt);
   const labels = { active: L.t('active'), hold: L.t('onHold'), sold: L.t('sold') };
+  const desktop = desktopWeb(app.width);
   return (
     <Screen header={<Header title={L.t('mMyPosts')} right={<Btn small icon="plus" title={L.t('mSell')} onPress={() => openSell(app)} />} />}>
       <ChipRow>
         {(['active', 'hold', 'sold'] as const).map((s) => <Chip key={s} selected={seg === s} onPress={() => setSeg(s)} title={`${labels[s]} (${mine.filter((x) => x.status === s).length})`} />)}
       </ChipRow>
-      <View style={{ marginTop: 8 }}>
+      <View nativeID={desktop ? 'desktop-posts-dashboard' : undefined} style={{ marginTop: desktop ? 18 : 8, ...(desktop && shown.length ? { flexDirection: L.row, flexWrap: 'wrap', gap: 14 } : null) }}>
         {shown.length ? shown.map((it) => {
           const sale = it.saleId ? db.sales.find((s) => s.id === it.saleId) : undefined;
+          if (desktop) return (
+            <Pressable key={it.id} accessibilityRole="button" onPress={() => app.push('myPost', { itemId: it.id })}
+              style={({ pressed }) => ({ width: '48%', flexDirection: L.row, alignItems: 'center', gap: 14, padding: 14, backgroundColor: pressed ? C.selBg : C.card, borderWidth: 1, borderColor: C.border, borderRadius: 14 })}>
+              <Pic pic={it.thumbs?.[0] ?? it.photos[0]} w={90} h={90} radius={10} />
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <T size={17} w="b">{it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''}</T>
+                <T size={17} w="b" color={C.primary}>{L.m(sale?.price ?? it.price)}</T>
+                <T size={13} color={C.sub}>{it.hidden ? L.t(it.hiddenBy === 'admin' ? 'mHiddenAdmin' : 'mHiddenStale') : it.askedAt ? L.t('mStillQ') : statusLabel(it, L) ?? labels[seg]}</T>
+              </View>
+              <Icon name="forward" rtl={L.rtl} size={18} color={C.sub} />
+            </Pressable>
+          );
           return (
             <ItemRow key={it.id} pic={it.thumbs?.[0] ?? it.photos[0]} title={it.title[L.lang] ?? it.title.en ?? it.title.ar ?? ''} onPress={() => app.push('myPost', { itemId: it.id })}
               line={<T size={15} w="b" color={C.primary}>{sale ? L.m(sale.price) : L.m(it.price)}</T>}

@@ -12,6 +12,7 @@ import React, { useEffect, useState } from 'react';
 import { Image, Platform, Pressable, View } from 'react-native';
 import { SIGN_IN_WITH } from '../config/server';
 import { useApp, useL } from '../core/ctx';
+import { desktopWeb } from '../core/desktop';
 import { firstTab } from '../core/Shell';
 import { isServer } from '../data/mode';
 import { repo } from '../data/repo';
@@ -97,7 +98,7 @@ export function SignInHome(_: ScreenProps) {
     if (!r.ok && r.kind !== 'cancelled') app.toast(r.kind === 'offline' ? L.t('eOffline') : L.t('siProviderFailed', { p: p === 'google' ? 'Google' : p === 'apple' ? 'Apple' : 'Facebook' }), { ms: 5000 });
   };
   return (
-    <Screen pad={false} header={app.stack.length > 1 ? <Header title="" /> : undefined} footer={<View><LangRow /></View>}>
+    <Screen pad={false} scrollFooter={desktopWeb(app.width)} header={app.stack.length > 1 ? <Header title="" /> : undefined} footer={<View><LangRow /></View>}>
       <View style={{ paddingHorizontal: PAD, paddingTop: 36, alignItems: 'center' }}>
         <Image source={ICON} style={{ width: 88, height: 88 }} resizeMode="contain" accessibilityIgnoresInvertColors />
         <T size={24} w="b" center style={{ marginTop: 16 }}>{L.t('appName')}</T>
