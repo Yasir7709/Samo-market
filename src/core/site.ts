@@ -1,5 +1,5 @@
 /**
- * The public website (https://…/village-marketplace/app/) versus the local preview used for development and tests.
+ * The public website versus the local preview used for development and tests.
  *
  * Public website = a web page that is either built for publishing (EXPO_PUBLIC_VM_WEB=public, set by
  * scripts/build-site.js and the "Website" workflow) or opened from any address that is not this computer.
@@ -36,7 +36,7 @@ export function previewSearch(): string {
 }
 export const previewQuery = () => new URLSearchParams(previewSearch());
 
-/** The folder the website lives in, e.g. "/village-marketplace/app" (no "/" at the end). */
+/** The folder the website lives in, e.g. "/app" (no "/" at the end). */
 export function webBasePath(url = WEB_APP_URL): string {
   try {
     return new URL(url).pathname.replace(/\/+$/, '');

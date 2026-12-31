@@ -16,7 +16,7 @@ const { TERMS } = load('src/terms.ts');
 const { PRIVACY } = load('src/privacy.ts');
 // The website version of the app: its address and the App Store app come from src/config/server.ts (the one place).
 const { WEB_APP_URL, IOS_APP_STORE_ID } = load('src/config/server.ts');
-const APP_PATH = new URL(WEB_APP_URL).pathname; // "/village-marketplace/app/"
+const APP_PATH = new URL(WEB_APP_URL).pathname; // "/app/"
 const SITE_PATH = APP_PATH.replace(/[^/]+\/$/, ''); // "/village-marketplace/"
 const STORE_URL = `https://apps.apple.com/app/id${IOS_APP_STORE_ID}`;
 const SITE = 'https://yasir7709.github.io/village-marketplace/';

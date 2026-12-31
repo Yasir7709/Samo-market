@@ -21,7 +21,7 @@ export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_m5IDSWQyyg-r3pswbqw5OQ_U
  * the Website workflow all read it from here. If you buy a domain, change only this line (keep the "/" at the end),
  * and add the new address in Supabase (see README "Website version").
  */
-export const WEB_APP_URL = 'https://yasir7709.github.io/village-marketplace/app/';
+export const WEB_APP_URL = 'https://villagemarketsa.com/app/';
 /** The iPhone app on the App Store (Apple's Smart App Banner on the website, and the website's "Download" button). */
 export const IOS_APP_STORE_ID = '6852365218';
 

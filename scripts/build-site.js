@@ -1,4 +1,4 @@
-// Builds the PUBLIC website version of the app into dist-site/ (for https://…/village-marketplace/app/).
+// Builds the PUBLIC website version of the app into dist-site/ (for https://…/app/).
 //   node scripts/build-site.js [outDir]
 // - The address comes from WEB_APP_URL in src/config/server.ts (the one place). Its folder becomes Expo's base URL,
 //   so every file, font, picture and icon loads from the sub-folder.
@@ -15,7 +15,7 @@ const out = path.resolve(root, process.argv[2] || 'dist-site');
 const cfg = fs.readFileSync(path.join(root, 'src/config/server.ts'), 'utf8');
 const url = (cfg.match(/export const WEB_APP_URL = '([^']+)'/) || [])[1];
 if (!url || !/^https:\/\/[^/]+\/(.+\/)?$/.test(url)) throw new Error('WEB_APP_URL in src/config/server.ts must be an https address ending with "/"');
-const base = new URL(url).pathname.replace(/\/+$/, ''); // "/village-marketplace/app"
+const base = new URL(url).pathname.replace(/\/+$/, ''); // "/app"
 const build = process.env.VM_BUILD_ID || `${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)}`;
 
 console.log(`Website build ${build} for ${url} (folder ${base || '/'}) → ${path.relative(root, out) || '.'}`);

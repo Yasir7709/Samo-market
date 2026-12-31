@@ -1,7 +1,7 @@
 // Website test in a real browser engine (Electron = Chrome), on this computer:
 //   node scripts/build-site.js /tmp/vm-site
 //   npx electron scripts/website-browser-test.js /tmp/vm-site [results.json]
-// The built website is served at its real address (https://yasir7709.github.io/village-marketplace/app/) INSIDE this
+// The built website is served at its real address (https://villagemarketsa.com/app/) INSIDE this
 // test, the way GitHub Pages does it (the site pages at the root, 404.html for unknown addresses). Supabase is answered
 // here too (no posts, nobody logged in). Nothing is sent to the internet or to your real server.
 // Pictures: shots/web/.
@@ -18,7 +18,7 @@ const cfg = fs.readFileSync(path.join(root, 'src/config/server.ts'), 'utf8');
 const APP_URL = cfg.match(/export const WEB_APP_URL = '([^']+)'/)[1];
 const U = new URL(APP_URL);
 const HOST = U.hostname;
-const APP_PATH = U.pathname; // /village-marketplace/app/
+const APP_PATH = U.pathname; // /app/
 const SITE_PATH = APP_PATH.replace(/[^/]+\/$/, '');
 const shots = path.join(root, 'shots', 'web');
 fs.mkdirSync(shots, { recursive: true });

@@ -3,9 +3,9 @@ name: Website (publish the web version)
 # Runs ONLY when you press "Run workflow" (Actions → Website → Run workflow). Never on push.
 # It installs, type checks, runs the tests, builds the website version and publishes it to the public repository
 # Yasir7709/village-marketplace:
-#   - the built app → the folder app/   (https://yasir7709.github.io/village-marketplace/app/)
+#   - the built app → the folder app/   (https://villagemarketsa.com/app/)
 #   - web/site/      → the root          (index.html, privacy.html, terms.html, support.html, delete-account.html,
-#                                          404.html, logo.png, favicon.png and the empty .nojekyll file)
+#                                          404.html, logo.png, favicon.png, CNAME and the empty .nojekyll file)
 # Nothing else in that repository is deleted. Old app files inside app/ are kept too, so a page that is still open
 # with an older version keeps working until it loads the new one.
 # It needs the secret SITE_DEPLOY_TOKEN (you create it; see README "Website version"). No token is in any file.
@@ -95,7 +95,7 @@ jobs:
           # The app: new files replace old ones with the same name; nothing outside app/ is touched.
           rsync -a dist-site/ site-repo/app/
           # The site pages at the root.
-          for f in index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png .nojekyll; do
+          for f in index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png CNAME .nojekyll; do
             cp "web/site/$f" "site-repo/$f"
           done
 
@@ -105,7 +105,7 @@ jobs:
           set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png .nojekyll
+          git add app index.html privacy.html terms.html support.html delete-account.html 404.html logo.png favicon.png CNAME .nojekyll
           if git diff --cached --quiet; then
             echo "Nothing changed on the website." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -114,8 +114,8 @@ jobs:
           git push -q
           {
             echo "### Website published"
-            echo "- App: https://yasir7709.github.io/village-marketplace/app/"
-            echo "- Home: https://yasir7709.github.io/village-marketplace/"
+            echo "- App: https://villagemarketsa.com/app/"
+            echo "- Home: https://villagemarketsa.com/"
             echo "- Build: ${GITHUB_SHA::7} (GitHub Pages can take a few minutes to show it)"
           } >> "$GITHUB_STEP_SUMMARY"
 

@@ -94,7 +94,7 @@ const realSetInterval = global.setInterval;
 (async () => {
   global.setInterval = () => 0; // initServer's 30-second check is not needed here
   // ---------------------------------------------------------------- 1. where the website lives
-  ok(APP_URL === 'https://yasir7709.github.io/village-marketplace/app/' && /export const WEB_APP_URL = /.test(file('src/config/server.ts')), 'WEB_APP_URL in src/config/server.ts is the one place for the address (https://yasir7709.github.io/village-marketplace/app/)');
+  ok(APP_URL === 'https://villagemarketsa.com/app/' && /export const WEB_APP_URL = /.test(file('src/config/server.ts')), 'WEB_APP_URL in src/config/server.ts is the one place for the address (https://villagemarketsa.com/app/)');
   const others = ['src', 'scripts', '.github', 'app.config.js', 'public'].flatMap(function walk(p) { const a = path.join(root, p); return fs.statSync(a).isDirectory() ? fs.readdirSync(a).flatMap((f) => walk(path.join(p, f))) : [p]; })
     .filter((p) => /\.(ts|tsx|js|yml|html|json|webmanifest)$/.test(p) && p !== 'src/config/server.ts' && !p.startsWith('scripts/fixtures'))
     .filter((p) => /['"`]https:\/\/[^'"`]*village-marketplace\/app/.test(file(p).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')));
@@ -105,7 +105,7 @@ const realSetInterval = global.setInterval;
     && !site.computePublicSite('web', { hostname: '127.0.0.1', protocol: 'http:' }, false) && !site.computePublicSite('web', { hostname: 'localhost', protocol: 'http:' }, false)
     && !site.computePublicSite('ios', { hostname: 'yasir7709.github.io', protocol: 'https:' }, true) && !site.computePublicSite('android', null, true),
     'public website = the published build, or any address that is not this computer; never the iPhone or Android app');
-  ok(site.webBasePath() === '/village-marketplace/app', 'the build folder (Expo base URL) comes from WEB_APP_URL: /village-marketplace/app');
+  ok(site.webBasePath() === '/app', 'the build folder (Expo base URL) comes from WEB_APP_URL: /app');
   // app.config.js: the base URL only for the website build.
   const conf = require(path.join(root, 'app.config.js'));
   const base = JSON.parse(file('app.json')).expo;
@@ -114,7 +114,7 @@ const realSetInterval = global.setInterval;
   process.env.VM_WEB = 'public';
   const pub = conf({ config: base });
   delete process.env.VM_WEB;
-  ok(!normal.experiments?.baseUrl && pub.experiments?.baseUrl === '/village-marketplace/app' && normal.ios.bundleIdentifier === pub.ios.bundleIdentifier, 'the sub-folder is used only for the website build (the iPhone and Android builds are unchanged)');
+  ok(!normal.experiments?.baseUrl && pub.experiments?.baseUrl === '/app' && normal.ios.bundleIdentifier === pub.ios.bundleIdentifier, 'the sub-folder is used only for the website build (the iPhone and Android builds are unchanged)');
 
   // ---------------------------------------------------------------- 2. demo switches do nothing on the public website
   const S0 = { os: 'web' };
@@ -122,7 +122,7 @@ const realSetInterval = global.setInterval;
     ['public website, ?data=demo', APP_URL + '?data=demo', null, 'server'],
     ['public website, ?as=u_user1&scene=moderation', APP_URL + '?as=u_user1&scene=moderation&single', null, 'server'],
     ['public website, wide PC window', APP_URL, null, 'server'],
-    ['published build opened from this computer, ?data=demo', 'http://127.0.0.1:8080/village-marketplace/app/?data=demo&as=u_user1', 'public', 'server'],
+    ['published build opened from this computer, ?data=demo', 'http://127.0.0.1:8080/app/?data=demo&as=u_user1', 'public', 'server'],
     ['local preview, ?data=demo (still works for tests)', 'http://127.0.0.1:8080/?data=demo', null, 'demo'],
     ['local preview, wide window (three phones)', 'http://127.0.0.1:8080/', null, 'demo'],
   ]) {
@@ -293,13 +293,14 @@ const realSetInterval = global.setInterval;
   ok(/<a class="btn main" href="app\/">Open Village Marketplace<\/a>/.test(idx) && /<a class="btn main" href="app\/">افتح سوق القرية<\/a>/.test(idx) && /href="https:\/\/apps\.apple\.com\/app\/id6852365218">Download on the App Store</.test(idx)
     && ['privacy.html', 'terms.html', 'support.html', 'delete-account.html'].every((p) => idx.includes(`href="${p}"`)), 'site home: "Open Village Marketplace" and "Download on the App Store" (Arabic and English), with Privacy, Terms, Support and Delete account');
   ok(fs.existsSync(path.join(root, 'web/site/.nojekyll')), 'web/site/.nojekyll (GitHub Pages must not hide the app\'s _expo folder)');
+  ok(file('web/site/CNAME').trim() === new URL(APP_URL).hostname, 'CNAME matches the public app domain');
   // 404.html: run its script with different addresses.
   const nf = file('web/site/404.html');
   const script = nf.match(/<script>([\s\S]*?)<\/script>/)[1];
   const run404 = (p, search = '', hash = '') => { let to = null; new Function('location', script)({ pathname: p, search, hash, replace: (u) => { to = u; } }); return to; };
-  ok(run404(APP_PATH + 'chat/12') === APP_PATH && run404(APP_PATH.slice(0, -1)) === APP_PATH && run404(APP_PATH + 'x', '?a=1', '#b') === APP_PATH + '?a=1#b' && run404('/village-marketplace/nothing.html') === null,
+  ok(run404(APP_PATH + 'chat/12') === APP_PATH && run404(APP_PATH.slice(0, -1)) === APP_PATH && run404(APP_PATH + 'x', '?a=1', '#b') === APP_PATH + '?a=1#b' && run404('/nothing.html') === null,
     '404.html: any address in the app folder goes back to the app (refresh never shows a 404); other addresses show a short page');
-  ok(/href="\/village-marketplace\/privacy\.html"/.test(nf) && /src="\/village-marketplace\/logo\.png"/.test(nf), '404.html links work from any depth');
+  ok(/href="\/privacy\.html"/.test(nf) && /src="\/logo\.png"/.test(nf), '404.html links work from any depth');
 
   // ---------------------------------------------------------------- 9. privacy text (app and website)
   const pr = require(compile('src/privacy.ts')).PRIVACY;
@@ -332,6 +333,7 @@ const realSetInterval = global.setInterval;
   ok(steps.some((s) => s.with?.repository === '${{ env.SITE_REPO }}') && wf.env.SITE_REPO === 'Yasir7709/village-marketplace' && /rsync -a dist-site\/ site-repo\/app\//.test(all) && !/--delete/.test(all) && !/git rm|rm -rf site-repo/.test(all),
     'it publishes the app into app/ of Yasir7709/village-marketplace without deleting anything else');
   ok(['index.html', 'privacy.html', 'terms.html', 'support.html', 'delete-account.html', 'logo.png', 'favicon.png'].every((f) => all.includes(f)) && /cp "web\/site\/\$f" "site-repo\/\$f"/.test(all), 'the site pages go to the root of the public repository');
+  ok(/for f in .*\bCNAME\b/.test(all) && /git add .*\bCNAME\b/.test(all), 'the workflow copies and stages CNAME at the Pages root');
 
   global.setInterval = realSetInterval;
   console.log(fails ? `\n${fails} website checks failed.` : `\nAll ${passes} website checks passed.`);

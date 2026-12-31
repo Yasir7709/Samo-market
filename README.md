@@ -286,7 +286,7 @@ Nothing was run on your real Supabase. No keys or passwords are in the project.
 - **Test:** `node scripts/version-test.js` (11 checks). It fails if the version line contains "demo" (or test, sample, preview, beta) or does not match the app's version. It also fails if a new text with these words appears, or if a demo text on a page real users see is not hidden behind demo mode. It also runs in the Website workflow.
 
 ### Website version (30 December 2026, app version 1.0.1)
-The same app now works as a public website: **https://yasir7709.github.io/village-marketplace/app/** (phone browsers and PCs). The iPhone app behaves exactly as before; only its version is now 1.0.1, because the privacy text inside the app changed.
+The same app now works as a public website: **https://villagemarketsa.com/app/** (phone browsers and PCs). The iPhone app behaves exactly as before; only its version is now 1.0.1, because the privacy text inside the app changed.
 
 **The address** is in one place: `WEB_APP_URL` in `src/config/server.ts`. The website build's folder, Google's return address, email links started on the website, the manifest's start address and the 404 page all read it. If you buy a domain, change that line (keep the "/" at the end) and add the new address in Supabase (below).
 
@@ -345,7 +345,11 @@ Nothing else in that repository is deleted. The database test is not part of it,
    - Permissions: **Contents: Read and write**.
    - Copy the token, then in your **app repository** (the private one with this project): Settings → Secrets and variables → Actions → New repository secret. Name **`SITE_DEPLOY_TOKEN`**, value = the token. The token is never in any file.
 2. **GitHub Pages** in Yasir7709/village-marketplace: Settings → Pages → Source **Deploy from a branch**, branch **main**, folder **/ (root)** (it already is if the current site works).
-3. **Supabase** (Authentication → URL Configuration → **Redirect URLs**), add both:
+3. **Supabase** (Authentication → URL Configuration → **Redirect URLs**), the custom-domain entries are:
+   - `https://villagemarketsa.com/app/`
+   - `https://villagemarketsa.com/app/**`
+
+   Keep the existing GitHub Pages entries:
    - `https://yasir7709.github.io/village-marketplace/app/`
    - `https://yasir7709.github.io/village-marketplace/app/**`
 
@@ -621,7 +625,7 @@ Nothing was run on your real Supabase in this round. Everything below is ready; 
 3. **Secrets** — Edge Functions → Secrets → add: `APNS_KEY` (full text of the APNs .p8 file), `APNS_KEY_ID`, `APPLE_TEAM_ID`, `TRANSLATOR_KEY`, `TRANSLATOR_REGION`, and (recommended) `SIWA_KEY` + `SIWA_KEY_ID` (a key with "Sign in with Apple"; if missing, the APNs key is used, which works only if that key also has Sign in with Apple ticked). Never put any of these in the app or GitHub.
 4. **Sign in with Apple** — developer.apple.com → Identifiers → `com.villagemarketplace.app` → tick **Push Notifications** and **Sign in with Apple** → Save. Keys → + → tick "Apple Push Notifications service (APNs)" and "Sign in with Apple" (choose the app id) → download the .p8 once (that is APNS_KEY / SIWA_KEY; the Key ID is shown). Supabase → Authentication → Sign In / Providers → **Apple** → Enable → "Client IDs": `com.villagemarketplace.app` → Save (no Services ID or secret needed for the iPhone's own window). Turn on automatic identity linking if your project shows the option (same verified email → one account, never a second).
    **Google (ON since 26 December 2026; see "Google sign-in turned on")** — Google Cloud Console → APIs & Services → OAuth consent screen (External, app name, support email) → Credentials → Create OAuth client ID → **Web application** → Authorized redirect URI `https://hogpituryxkzjykkrkya.supabase.co/auth/v1/callback` → copy the Client ID and Secret → Supabase → Providers → Google → paste, Enable. Authentication → URL Configuration → Redirect URLs: `villagemarket://auth`. `google: true` is already set in `SIGN_IN_WITH` (`src/config/server.ts`). Facebook stays OFF.
-5. **Website** — on GitHub: Settings → Pages → "Deploy from a branch" → choose your branch and the folder that contains `web/site` (if Pages only offers `/` or `/docs`, copy the files of `app/web/site` into a `docs` folder at the top of the repository). The address becomes `https://yasir7709.github.io/village-marketplace/` with `logo.png`, `privacy.html`, `terms.html`, `support.html`, `delete-account.html`. Put the Privacy and Support addresses in App Store Connect (App Privacy / Support URL).
+5. **Website** — on GitHub: Settings → Pages → "Deploy from a branch" → choose your branch and the folder that contains `web/site` (if Pages only offers `/` or `/docs`, copy the files of `app/web/site` into a `docs` folder at the top of the repository). The address becomes `https://villagemarketsa.com/` with `logo.png`, `privacy.html`, `terms.html`, `support.html`, `delete-account.html`. Put the Privacy and Support addresses in App Store Connect (App Privacy / Support URL).
 6. **Email** —
    - Gmail: turn on 2-Step Verification for villagemarket.help@gmail.com → Google Account → Security → **App passwords** → make one for "Supabase" (16 letters).
    - Supabase → Authentication → Emails → **SMTP Settings** → Enable custom SMTP: Sender email `villagemarket.help@gmail.com`, Sender name `Village Marketplace | سوق القرية`, Host `smtp.gmail.com`, Port `465`, Username `villagemarket.help@gmail.com`, Password = the app password (only here, never in the app, GitHub or setup.sql).
