@@ -98,19 +98,32 @@ async function main() {
     if (finalShots.has(name)) fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h })).toPNG());
   };
   const info = () => js('JSON.stringify(window.__vmInfo || null)').then((s) => JSON.parse(s));
+  const until = async (predicate, timeout = 5000) => {
+    const deadline = Date.now() + timeout;
+    do {
+      if (await predicate()) return true;
+      await wait(50);
+    } while (Date.now() < deadline);
+    return false;
+  };
   const tap = async (label) => {
-    const at = await js(`(() => {
+    let at;
+    const ready = await until(async () => {
+      at = await js(`(() => {
       const want = ${JSON.stringify(label)};
-      let hit = null;
       for (const el of document.querySelectorAll('*')) {
         const own = el.getAttribute('aria-label') === want || (el.childElementCount === 0 && (el.textContent || '').trim() === want);
         if (!own) continue;
         const r = el.getBoundingClientRect();
-        if (r.width && r.height && r.top >= 0 && r.top < innerHeight) hit = r;
+        const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+        const hit = document.elementFromPoint(x, y);
+        if (r.width && r.height && hit && el.contains(hit)) return { x, y };
       }
-      return hit ? { x: Math.round(hit.left + hit.width / 2), y: Math.round(hit.top + hit.height / 2) } : null;
+      return null;
     })()`);
-    if (!at) return false;
+      return !!at;
+    });
+    if (!ready) return false;
     win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
     await wait(60);
     win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
@@ -149,27 +162,32 @@ async function main() {
 
   // 3. The Back button: goes back inside the app (sheet, page), and leaves the website only from Home.
   const state = () => js("JSON.stringify(history.state)");
-  await tap("RSI Airport");
+  const onSite = () => win.webContents.getURL().startsWith(APP_URL);
+  const marker = '{"vmBack":1}';
+  const areaOpen = async () => /Choose your area/i.test(await text());
+  const areaTapped = await tap("RSI Airport");
+  const sheetReady = areaTapped && await until(async () => onSite() && await areaOpen() && await state() === marker);
+  if (sheetReady) await js("history.back()");
+  const sheetClosed = sheetReady && await until(async () => onSite() && !await areaOpen() && await state() === "null");
+  ok(sheetClosed, "Back closes an open bottom sheet (the area picker) and stays on the website",
+    `clicked=${areaTapped}, guard ready=${sheetReady}, url=${win.webContents.getURL()}, state=${await state()}`);
+  if (!sheetClosed) {
+    await load('about:blank', 100);
+    await load(APP_URL);
+  }
+  const meTapped = await tap("Me");
+  const loginTapped = meTapped && await tap("Log in or create account");
+  const loginVisible = loginTapped && await until(async () => onSite() && /Continue with email/.test(await text()));
   t = await text();
-  const sheetOpen = /Choose your area|اختر منطقتك/i.test(t) || (await js("document.body.innerText.split(\"Al Wajh\").length > 1"));
-  await js("history.back()");
-  await wait(1200);
-  t = await text();
-  ok(sheetOpen && win.webContents.getURL().startsWith(APP_URL) && (await state()) === "null", "Back closes an open bottom sheet (the area picker) and stays on the website");
-  await tap("Me");
-  await tap("Log in or create account");
-  t = await text();
-  const onLogin = /Continue with email/.test(t);
-  ok(onLogin && !/Apple/.test(t) && /Continue with Google/.test(t), "the sign-in page on the website: Google and email, no \"Sign in with Apple\"");
+  ok(loginVisible && !/Apple/.test(t) && /Continue with Google/.test(t), "the sign-in page on the website: Google and email, no \"Sign in with Apple\"",
+    `profile clicked=${meTapped}, login clicked=${loginTapped}, url=${win.webContents.getURL()}`);
   await snap("phone-signin-en", 390, 844);
-  const guard = await state();
-  await js("history.back()");
-  await wait(1500);
-  t = await text();
-  ok(onLogin && guard === "{\"vmBack\":1}" && !/Continue with email/.test(t) && win.webContents.getURL().startsWith(APP_URL), "Back closes the sign-in page and goes back to Home (still on the website)", win.webContents.getURL());
-  await js("history.back()");
-  await wait(1500);
-  ok(win.webContents.getURL() === "about:blank", "on Home, Back leaves the website");
+  const loginReady = loginVisible && await until(async () => onSite() && await state() === marker);
+  if (loginReady) await js("history.back()");
+  const loginClosed = loginReady && await until(async () => onSite() && await state() === "null" && !/Continue with email/.test(await text()) && isRealHome(await text()));
+  ok(loginClosed, "Back closes the sign-in page and goes back to Home (still on the website)", win.webContents.getURL());
+  if (loginClosed) await js("history.back()");
+  ok(loginClosed && await until(() => win.webContents.getURL() === "about:blank"), "on Home, Back leaves the website");
 
 
   // 4. Refresh: any address inside the app folder works (no 404 left on screen).
