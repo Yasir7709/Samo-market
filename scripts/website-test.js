@@ -305,9 +305,13 @@ const realSetInterval = global.setInterval;
   // ---------------------------------------------------------------- 9. privacy text (app and website)
   const pr = require(compile('src/privacy.ts')).PRIVACY;
   const prHtml = file('web/site/privacy.html');
-  ok(pr.en.updated === 'Last updated: 30 December 2026' && pr.ar.updated === 'آخر تحديث: 30 ديسمبر 2026' && prHtml.includes('Last updated: 30 December 2026') && prHtml.includes('آخر تحديث: 30 ديسمبر 2026'),
-    'privacy "last updated" is 30 December 2026 in the app and on the website, in both languages');
+  ok(pr.en.updated === 'Last updated: 1 January 2027' && pr.ar.updated === 'آخر تحديث: 1 يناير 2027' && prHtml.includes('Last updated: 1 January 2027') && prHtml.includes('آخر تحديث: 1 يناير 2027'),
+    'privacy "last updated" is 1 January 2027 in the app and on the website, in both languages');
   const has = (d, i, s) => d.sections[i].p.includes(s) && prHtml.includes(s.replace(/'/g, '&#39;')) || (d.sections[i].p.includes(s) && prHtml.includes(s));
+  ok(has(pr.en, 4, 'Brevo sends authentication emails through Supabase SMTP. We use Gmail for support correspondence.')
+    && has(pr.ar, 4, 'ترسل Brevo رسائل المصادقة عبر خدمة SMTP في Supabase، ونستخدم Gmail لمراسلات الدعم.')
+    && [pr.en, pr.ar].every((doc) => prHtml.includes(`<h2>${doc.sections[4].h}</h2><p>${doc.sections[4].p}</p>`)),
+  'privacy section 5 describes Brevo and Gmail and matches the app and website in both languages');
   ok(has(pr.en, 0, 'The app is meant for people living in or visiting the areas shown in the app, in Saudi Arabia.') && has(pr.ar, 0, 'والتطبيق مخصص لمن يسكنون في المناطق الظاهرة فيه أو يزورونها، في المملكة العربية السعودية.'), 'privacy a) "Who we are": for people living in or visiting the areas in the app, in Saudi Arabia (both languages, app and website)');
   ok(has(pr.en, 2, 'We use your data because it is needed to give you the service you asked for; with your consent for the optional things (phone number, profile photo, notifications and translation); and to keep users safe and meet legal duties.')
     && has(pr.ar, 2, 'ونستخدم بياناتك لأنها لازمة لتقديم الخدمة التي طلبتها، وبموافقتك للأمور الاختيارية (رقم الجوال والصورة الشخصية والإشعارات والترجمة)، ولحماية المستخدمين والوفاء بالالتزامات النظامية.'), 'privacy b) "How we use it": needed for the service, consent for the optional things, safety and legal duties');
