@@ -190,12 +190,25 @@ async function main() {
   const onSite = () => win.webContents.getURL().startsWith(APP_URL);
   const marker = '{"vmBack":1}';
   const areaOpen = async () => /Choose your area/i.test(await text());
-  const areaTapped = await tap("RSI Airport");
-  const sheetReady = areaTapped && await until(async () => onSite() && await areaOpen() && await state() === marker);
+  const areaExpanded = () => js("document.querySelector('#market-area-picker')?.getAttribute('aria-expanded') === 'true'");
+  // Activate the actual control through its click handler. Offscreen mouse input can
+  // be lost between hit testing and dispatch, and tap() only confirms it queued input.
+  const areaActivated = await until(() => js(`(() => {
+    const button = document.querySelector('#market-area-picker[role="button"]');
+    const rect = button?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height || button.getAttribute('aria-expanded') !== 'false') return false;
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (!hit || !button.contains(hit)) return false;
+    button.click();
+    return true;
+  })()`));
+  const sheetReady = areaActivated && await until(async () => onSite() && await areaExpanded() && await areaOpen() && await state() === marker);
+  const openedBeforeBack = await areaExpanded();
+  const guardBeforeBack = await state();
   if (sheetReady) await js("history.back()");
-  const sheetClosed = sheetReady && await until(async () => onSite() && !await areaOpen() && await state() === "null");
+  const sheetClosed = sheetReady && await until(async () => onSite() && !await areaExpanded() && !await areaOpen() && await state() === "null");
   ok(sheetClosed, "Back closes an open bottom sheet (the area picker) and stays on the website",
-    `clicked=${areaTapped}, guard ready=${sheetReady}, url=${win.webContents.getURL()}, state=${await state()}`);
+    `activated=${areaActivated}, expanded before Back=${openedBeforeBack}, history before Back=${guardBeforeBack}, url=${win.webContents.getURL()}, history after Back=${await state()}`);
   if (!sheetClosed) {
     await load('about:blank', 100);
     await load(APP_URL);

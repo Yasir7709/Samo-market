@@ -75,7 +75,7 @@ function AreaPill() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Pressable onPress={() => setOpen(true)} style={{ flexDirection: L.row, alignItems: 'center', gap: 6, backgroundColor: C.selBg, borderRadius: 20, paddingHorizontal: 12, height: 38, maxWidth: 170 }}>
+      <Pressable {...(Platform.OS === 'web' ? { nativeID: 'market-area-picker', accessibilityRole: 'button' as const, 'aria-expanded': open } : {})} onPress={() => setOpen(true)} style={{ flexDirection: L.row, alignItems: 'center', gap: 6, backgroundColor: C.selBg, borderRadius: 20, paddingHorizontal: 12, height: 38, maxWidth: 170 }}>
         <Icon name="pin" size={16} color={C.primary} />
         <T size={14} w="s" color={C.primary} style={{ flexShrink: 1 }}>{areaShort(app.session.area, L.lang)}</T>
         <Icon name="down" size={16} color={C.primary} />
