@@ -8,7 +8,7 @@ import { clockNow } from '../core/clock';
 import { DAY, notify, notifyAdmins, state, uid, update } from './core';
 import type { L10n, Lang, Pic, Ticket, TicketSubject } from './types';
 
-export const HELP_EMAIL = 'villagemarket.help@gmail.com';
+export const HELP_EMAIL = 'support@villagemarketsa.com';
 export const TICKET_SUBJECTS: { id: TicketSubject; name: L10n }[] = [
   { id: 'account', name: { en: 'Account problem', ar: 'مشكلة في الحساب' } },
   { id: 'post', name: { en: 'Problem with a post', ar: 'مشكلة في إعلان' } },

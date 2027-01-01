@@ -22,7 +22,7 @@ const STORE_URL = `https://apps.apple.com/app/id${IOS_APP_STORE_ID}`;
 const SITE = 'https://yasir7709.github.io/village-marketplace/';
 const LOGO = SITE + 'logo.png';
 const OLIVE = '#5C6B3C';
-const HELP = 'villagemarket.help@gmail.com';
+const HELP = 'support@villagemarketsa.com';
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // ---------------------------------------------------------------- emails
@@ -190,8 +190,8 @@ fs.writeFileSync(path.join(siteDir, 'privacy.html'), page('Privacy', both(docHtm
 const termsHtml = (d) => `<h1>${esc(d.title)}</h1><p class="sub">${esc(d.updated)}</p><p>${esc(d.intro)}</p>` + d.sections.map((x) => `<h2>${esc(x.h)}</h2><ul>${x.items.map((i) => `<li>${esc(i).replace(HELP, `<a href="mailto:${HELP}">${HELP}</a>`)}</li>`).join('')}</ul>`).join('');
 fs.writeFileSync(path.join(siteDir, 'terms.html'), page('Terms', both(termsHtml(TERMS.ar), termsHtml(TERMS.en))));
 fs.writeFileSync(path.join(siteDir, 'support.html'), page('Support', both(
-  `<h1>الدعم</h1><p>راسلنا على <a href="mailto:${HELP}">${HELP}</a>، أو افتح تذكرة من داخل التطبيق: أنا ← تواصل معنا.</p><p>للإبلاغ عن إعلان أو مستخدم: اضغط "إبلاغ" في الإعلان أو الملف الشخصي أو المحادثة. نسعى إلى مراجعة البلاغات خلال 24 ساعة.</p>`,
-  `<h1>Support</h1><p>Write to <a href="mailto:${HELP}">${HELP}</a>, or open a ticket in the app: Me → Contact us.</p><p>To report a post or a user, tap "Report" on the post, profile or chat. We aim to review reports within 24 hours.</p>`)));
+  `<h1>الدعم</h1><p>راسلنا على <a href="mailto:${HELP}">${HELP}</a>، أو افتح تذكرة من داخل التطبيق: أنا ← تواصل معنا.</p><p>للإبلاغ عن إعلان أو مستخدم: اضغط "إبلاغ" في الإعلان أو الملف الشخصي أو المحادثة. نسعى إلى مراجعة البلاغات خلال 24 ساعة.</p><p>للاستفسارات التجارية العامة: <a href="mailto:info@villagemarketsa.com">info@villagemarketsa.com</a>.</p>`,
+  `<h1>Support</h1><p>Write to <a href="mailto:${HELP}">${HELP}</a>, or open a ticket in the app: Me → Contact us.</p><p>To report a post or a user, tap "Report" on the post, profile or chat. We aim to review reports within 24 hours.</p><p>General business inquiries: <a href="mailto:info@villagemarketsa.com">info@villagemarketsa.com</a>.</p>`)));
 fs.writeFileSync(path.join(siteDir, 'delete-account.html'), page('Delete account', both(
   `<h1>كيف تحذف حسابك</h1><ol><li>افتح التطبيق وسجّل الدخول.</li><li>اضغط "أنا" في الأسفل.</li><li>اضغط "حذف الحساب" ثم أكّد.</li></ol><p>نحذف ملفك ورقمك وبريدك وإعلاناتك وصورك، وتبقى الرسائل التي أرسلتها لدى الطرف الآخر دون اسمك. إذا سجلت عبر Apple نلغي ربط Apple أيضًا.</p><p>لا تستطيع الدخول؟ راسلنا من بريد حسابك على <a href="mailto:${HELP}">${HELP}</a> وسنحذفه لك.</p>`,
   `<h1>How to delete your account</h1><ol><li>Open the app and log in.</li><li>Tap "Me" at the bottom.</li><li>Tap "Delete account" and confirm.</li></ol><p>We delete your profile, phone number, email, posts and photos. Messages you sent stay with the other person without your name. If you signed in with Apple, the Apple sign-in is cancelled too.</p><p>Can't log in? Write to <a href="mailto:${HELP}">${HELP}</a> from your account's email and we will delete it for you.</p>`)));
