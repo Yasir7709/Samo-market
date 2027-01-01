@@ -1,4 +1,4 @@
-// PREPARED, OFF: emails a copy of each new ticket to villagemarket.help@gmail.com.
+// PREPARED, OFF: emails a copy of each new ticket to support@villagemarketsa.com.
 // It needs an email service; nothing is sent until you turn it on (README, "Ticket emails").
 // Runs on Supabase (Edge Functions), started by a Database Webhook on new rows in public.tickets.
 // Secrets are set in Supabase (never in the app): RESEND_API_KEY, TICKET_EMAIL_FROM.
@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from, to: ['villagemarket.help@gmail.com'], subject, text }),
+    body: JSON.stringify({ from, to: ['support@villagemarketsa.com'], subject, text }),
   });
   return new Response(r.ok ? 'sent' : 'failed', { status: r.ok ? 200 : 502 });
 });

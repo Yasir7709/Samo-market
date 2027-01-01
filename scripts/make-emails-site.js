@@ -19,8 +19,7 @@ const { WEB_APP_URL, IOS_APP_STORE_ID } = load('src/config/server.ts');
 const APP_PATH = new URL(WEB_APP_URL).pathname; // "/app/"
 const SITE_PATH = APP_PATH.replace(/[^/]+\/$/, ''); // "/village-marketplace/"
 const STORE_URL = `https://apps.apple.com/app/id${IOS_APP_STORE_ID}`;
-const SITE = 'https://yasir7709.github.io/village-marketplace/';
-const LOGO = SITE + 'logo.png';
+const LOGO = new URL('/logo.png', WEB_APP_URL).href;
 const OLIVE = '#5C6B3C';
 const HELP = 'support@villagemarketsa.com';
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

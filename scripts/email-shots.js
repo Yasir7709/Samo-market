@@ -11,7 +11,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mail-'));
 // Fill the template like Supabase does: a sample code; language: saved Arabic, saved English, and unknown (both).
 const fill = (html, lang) => {
   // Picture only: the logo from web/site (the live address works once the website is published).
-  let h = html.replace('https://yasir7709.github.io/village-marketplace/logo.png', 'file://' + path.join(root, 'web', 'site', 'logo.png')).replace(/\{\{ \.Token \}\}/g, '482913').replace(/\{\{ \.NewEmail \}\}/g, 'sara@example.com').replace(/\{\{ \.OldEmail \}\}/g, 'sara.old@example.com').replace(/\{\{ \.Email \}\}/g, 'sara@example.com');
+  let h = html.replace('https://villagemarketsa.com/logo.png', 'file://' + path.join(root, 'web', 'site', 'logo.png')).replace(/\{\{ \.Token \}\}/g, '482913').replace(/\{\{ \.NewEmail \}\}/g, 'sara@example.com').replace(/\{\{ \.OldEmail \}\}/g, 'sara.old@example.com').replace(/\{\{ \.Email \}\}/g, 'sara@example.com');
   const m = h.match(/\{\{ if \.Data\.lang \}\}\{\{ if eq \.Data\.lang "en" \}\}([\s\S]*?)\{\{ else \}\}([\s\S]*?)\{\{ end \}\}\{\{ else \}\}([\s\S]*?)\{\{ end \}\}/);
   if (!m) return h;
   return h.replace(m[0], lang === 'en' ? m[1] : lang === 'ar' ? m[2] : m[3]);

@@ -1643,7 +1643,7 @@ grant select on public.tickets, public.ticket_messages, public.ticket_notes to a
 revoke all on sequence public.ticket_number_seq from anon, authenticated;
 
 -- The email copy of each new ticket is prepared but OFF (it needs an email service; see the README).
-insert into public.settings (key, value) values ('ticket_email', '{"enabled": false, "to": "villagemarket.help@gmail.com"}') on conflict (key) do nothing;
+insert into public.settings (key, value) values ('ticket_email', '{"enabled": false, "to": "support@villagemarketsa.com"}') on conflict (key) do nothing;
 
 -- Photos must be in my own folder of this ticket: "<my id>/<ticket id>/<file>", at most 3 per message.
 create or replace function public.ticket_photos_ok(p_ticket uuid, p_photos text[]) returns boolean
